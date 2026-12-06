@@ -1,0 +1,76 @@
+import Foundation
+
+/// Turns a freshly recorded, unsigned file into a signed evidence item.
+///
+/// The unsigned capture is removed once the signed copy is safely in the store, so the
+/// only copy that survives is the one carrying Content Credentials.
+public struct EvidenceIngestor: Sendable {
+    public let store: EvidenceStore
+    public let signer: ProvenanceSigner
+
+    public init(store: EvidenceStore, signer: ProvenanceSigner) {
+        self.store = store
+        self.signer = signer
+    }
+
+    public func ingest(unsignedFile: URL, kind: EvidenceItem.Kind, format: MediaFormat, context: CaptureContext) async throws -> EvidenceItem {
+        let id = UUID()
+        let stamp = context.capturedAt.formatted(
+            Date.VerbatimFormatStyle(
+                format: "\(year: .defaultDigits)\(month: .twoDigits)\(day: .twoDigits)-\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased))\(minute: .twoDigits)\(second: .twoDigits)",
+                timeZone: .gmt, calendar: Calendar(identifier: .gregorian)
+            )
+        )
+        let fileName = "\(kind.rawValue)-\(stamp)Z.\(format.fileExtension)"
+        let title = "\(kind.rawValue.capitalized) \(stamp)"
+        let dir = store.directory(for: id)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: EvidenceStore.protection)
+        let destination = dir.appendingPathComponent(fileName)
+
+        do {
+            let manifest = try ManifestFactory.manifestJSON(kind: kind, format: format, title: title, context: context)
+            let outcome = try signer.sign(
+                source: unsignedFile, destination: destination, mimeType: format.mimeType, manifestJSON: manifest
+            )
+            let signedAt = Date()
+            let sha = try Hashing.sha256Hex(ofFileAt: destination)
+            let size = (try FileManager.default.attributesOfItem(atPath: destination.path)[.size] as? NSNumber)?.int64Value ?? 0
+            let report = try? ProvenanceVerifier.verify(fileAt: destination, mimeType: format.mimeType)
+
+            var custody = [
+                CustodyEvent(.captured, at: context.capturedAt, detail: "\(context.deviceModel), \(context.systemVersion)"),
+                CustodyEvent(.signed, at: signedAt, detail: "C2PA manifest embedded; SHA-256 \(sha)")
+            ]
+            if let tsaError = outcome.timestampError {
+                custody.append(CustodyEvent(.timestampUnavailable, at: signedAt, detail: tsaError))
+            }
+            let item = EvidenceItem(
+                id: id,
+                kind: kind,
+                createdAt: context.capturedAt,
+                fileName: fileName,
+                mimeType: format.mimeType,
+                sha256: sha,
+                byteCount: size,
+                duration: context.duration,
+                location: context.location,
+                signature: SignatureRecord(
+                    signedAt: signedAt,
+                    timestamped: outcome.timestamped,
+                    timestampAuthority: outcome.timestamped ? signer.timestampAuthority?.absoluteString : nil,
+                    signerFingerprint: signer.identity.fingerprint,
+                    manifestLabel: report?.activeManifestLabel
+                ),
+                title: title,
+                custody: custody
+            )
+            try await store.save(item)
+            try? FileManager.default.removeItem(at: unsignedFile)
+            // Return the record as stored, so callers see exactly what is on disk.
+            return try await store.item(id: id) ?? item
+        } catch {
+            try? FileManager.default.removeItem(at: dir)
+            throw error
+        }
+    }
+}

@@ -1,0 +1,53 @@
+import Foundation
+import MoriartyKit
+import Observation
+
+/// User preferences. Defaults favour raw data and the journalist's safety: location is
+/// off until turned on, and the signing certificate names no one.
+@MainActor @Observable
+final class AppSettings {
+    enum PhotoFormat: String, CaseIterable, Identifiable {
+        case raw, jpeg
+        var id: String { rawValue }
+        var label: String { self == .raw ? "RAW (DNG)" : "JPEG" }
+    }
+
+    private let defaults: UserDefaults
+
+    var photoFormat: PhotoFormat { didSet { defaults.set(photoFormat.rawValue, forKey: "photoFormat") } }
+    var preferProRes: Bool { didSet { defaults.set(preferProRes, forKey: "preferProRes") } }
+    var recordLocation: Bool { didSet { defaults.set(recordLocation, forKey: "recordLocation") } }
+    var useTimestamp: Bool { didSet { defaults.set(useTimestamp, forKey: "useTimestamp") } }
+    var timestampURL: String { didSet { defaults.set(timestampURL, forKey: "timestampURL") } }
+    var signerName: String { didSet { defaults.set(signerName, forKey: "signerName") } }
+    var signerOrganization: String { didSet { defaults.set(signerOrganization, forKey: "signerOrganization") } }
+    var signerCountry: String { didSet { defaults.set(signerCountry, forKey: "signerCountry") } }
+
+    static let defaultTimestampURL = "http://timestamp.digicert.com"
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        let anon = SigningIdentity.SubjectInfo.anonymous
+        photoFormat = PhotoFormat(rawValue: defaults.string(forKey: "photoFormat") ?? "") ?? .raw
+        preferProRes = defaults.object(forKey: "preferProRes") as? Bool ?? true
+        recordLocation = defaults.object(forKey: "recordLocation") as? Bool ?? false
+        useTimestamp = defaults.object(forKey: "useTimestamp") as? Bool ?? true
+        timestampURL = defaults.string(forKey: "timestampURL") ?? Self.defaultTimestampURL
+        signerName = defaults.string(forKey: "signerName") ?? anon.commonName
+        signerOrganization = defaults.string(forKey: "signerOrganization") ?? anon.organization
+        signerCountry = defaults.string(forKey: "signerCountry") ?? anon.country
+    }
+
+    var subject: SigningIdentity.SubjectInfo {
+        SigningIdentity.SubjectInfo(
+            commonName: signerName.trimmingCharacters(in: .whitespaces).isEmpty ? "Moriarty Field Device" : signerName,
+            organization: signerOrganization.trimmingCharacters(in: .whitespaces).isEmpty ? "Moriarty" : signerOrganization,
+            country: String(signerCountry.uppercased().prefix(2))
+        )
+    }
+
+    var timestampAuthority: URL? {
+        guard useTimestamp, let url = URL(string: timestampURL), url.scheme?.hasPrefix("http") == true else { return nil }
+        return url
+    }
+}

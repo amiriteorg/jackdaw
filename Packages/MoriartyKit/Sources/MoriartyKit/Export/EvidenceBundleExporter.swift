@@ -1,0 +1,138 @@
+import Foundation
+
+/// Builds a self-describing evidence bundle that an editor or lawyer can check without
+/// this app:
+///
+///     Moriarty-Evidence-<timestamp>/
+///       README.txt              how to verify
+///       SHA256SUMS              `shasum -a 256 -c SHA256SUMS`
+///       signer-chain.pem        the certificate chain that signed the media
+///       bundle.json             exporter, time, item index
+///       <item>/<signed media>   the original signed file, byte for byte
+///       <item>/item.json        metadata and custody log
+///       <item>/content-credentials.json   the C2PA manifest store as read back
+///       <item>/transcript.txt   (audio, when transcribed)
+public struct EvidenceBundleExporter: Sendable {
+    public let store: EvidenceStore
+    public let signerChainPEM: String
+    public let appVersion: String
+
+    public init(store: EvidenceStore, signerChainPEM: String, appVersion: String) {
+        self.store = store
+        self.signerChainPEM = signerChainPEM
+        self.appVersion = appVersion
+    }
+
+    /// Writes the bundle folder inside `workDirectory` and returns its URL. Each item's
+    /// file is re-hashed first; a file that no longer matches its record stops the export.
+    public func makeBundle(items: [EvidenceItem], in workDirectory: URL, now: Date = Date()) async throws -> URL {
+        let fm = FileManager.default
+        let stamp = now.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false).timeSeparator(.omitted).dateSeparator(.omitted))
+        let bundle = workDirectory.appendingPathComponent("Moriarty-Evidence-\(stamp)", isDirectory: true)
+        if fm.fileExists(atPath: bundle.path) { try fm.removeItem(at: bundle) }
+        try fm.createDirectory(at: bundle, withIntermediateDirectories: true)
+
+        var sums: [(String, String)] = []
+        var index: [[String: String]] = []
+
+        for item in items {
+            let source = store.mediaURL(for: item)
+            let actual = try Hashing.sha256Hex(ofFileAt: source)
+            guard actual == item.sha256 else {
+                throw EvidenceStoreError.hashMismatch(expected: item.sha256, actual: actual)
+            }
+            let folderName = "\(item.kind.rawValue)-\(item.id.uuidString.prefix(8))"
+            let folder = bundle.appendingPathComponent(folderName, isDirectory: true)
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+
+            try fm.copyItem(at: source, to: folder.appendingPathComponent(item.fileName))
+            sums.append((item.sha256, "\(folderName)/\(item.fileName)"))
+
+            var exported = item
+            exported.appendCustody(CustodyEvent(.exported, at: now, detail: "Evidence bundle \(bundle.lastPathComponent)"))
+            try write(JSONCoding.encoder().encode(exported), to: folder, name: "item.json", sums: &sums, prefix: folderName)
+
+            if let report = try? ProvenanceVerifier.verify(fileAt: source, mimeType: item.mimeType), !report.rawJSON.isEmpty {
+                try write(Data(report.rawJSON.utf8), to: folder, name: "content-credentials.json", sums: &sums, prefix: folderName)
+            }
+            if let transcript = item.transcript {
+                let text = """
+                Machine transcript (\(transcript.onDevice ? "on-device" : "server") speech recognition, \(transcript.localeIdentifier)).
+                Not part of the signed recording. Made from the audio with SHA-256 \(transcript.sourceSHA256).
+
+                \(transcript.text)
+
+                """
+                try write(Data(text.utf8), to: folder, name: "transcript.txt", sums: &sums, prefix: folderName)
+            }
+            index.append(["id": item.id.uuidString, "kind": item.kind.rawValue, "folder": folderName, "sha256": item.sha256])
+            _ = try? await store.update(id: item.id) {
+                $0.appendCustody(CustodyEvent(.exported, at: now, detail: "Evidence bundle \(bundle.lastPathComponent)"))
+            }
+        }
+
+        try write(Data(signerChainPEM.utf8), to: bundle, name: "signer-chain.pem", sums: &sums, prefix: nil)
+        let meta: [String: Any] = [
+            "exporter": "Moriarty \(appVersion)",
+            "exported_at": now.formatted(.iso8601),
+            "items": index
+        ]
+        try write(JSONSerialization.data(withJSONObject: meta, options: [.prettyPrinted, .sortedKeys]),
+                  to: bundle, name: "bundle.json", sums: &sums, prefix: nil)
+        try write(Data(Self.readme.utf8), to: bundle, name: "README.txt", sums: &sums, prefix: nil)
+
+        let lines = sums.sorted { $0.1 < $1.1 }.map { "\($0.0)  \($0.1)" }.joined(separator: "\n") + "\n"
+        try Data(lines.utf8).write(to: bundle.appendingPathComponent("SHA256SUMS"))
+        return bundle
+    }
+
+    /// Zips a bundle folder. Uses the system's own archiver (NSFileCoordinator), so no
+    /// third-party zip code handles evidence.
+    public static func zip(_ folder: URL, to destination: URL) throws -> URL {
+        var coordinationError: NSError?
+        var thrown: Error?
+        NSFileCoordinator().coordinate(readingItemAt: folder, options: [.forUploading], error: &coordinationError) { zipped in
+            do {
+                if FileManager.default.fileExists(atPath: destination.path) {
+                    try FileManager.default.removeItem(at: destination)
+                }
+                try FileManager.default.copyItem(at: zipped, to: destination)
+            } catch {
+                thrown = error
+            }
+        }
+        if let error = coordinationError ?? thrown { throw error }
+        return destination
+    }
+
+    private func write(_ data: Data, to folder: URL, name: String, sums: inout [(String, String)], prefix: String?) throws {
+        try data.write(to: folder.appendingPathComponent(name), options: .atomic)
+        sums.append((Hashing.sha256Hex(of: data), prefix.map { "\($0)/\(name)" } ?? name))
+    }
+
+    static let readme = """
+    MORIARTY EVIDENCE BUNDLE
+
+    Each folder holds one capture: the signed original file, exactly as it left the
+    device, with its Content Credentials (C2PA manifest) embedded in it.
+
+    1. Check that nothing in this bundle changed since export:
+
+           shasum -a 256 -c SHA256SUMS
+
+    2. Check each media file's Content Credentials. Either upload it to
+       https://contentcredentials.org/verify or run the open-source c2patool:
+
+           c2patool <file>
+
+       Any edit to the pixels or audio after capture breaks the signature.
+
+    3. The signer is a self-signed certificate held in the capturing device's Secure
+       Enclave (see signer-chain.pem). Validators will report it as "untrusted"
+       because it is not on the C2PA trust list. That says who vouches for the signer,
+       not whether the file was altered: an altered file fails the hash checks above.
+
+    item.json holds the capture metadata and custody log. transcript.txt, where present,
+    is a machine transcript and is not part of the signed recording.
+    """
+}

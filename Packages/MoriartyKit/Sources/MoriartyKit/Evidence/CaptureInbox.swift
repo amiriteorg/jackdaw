@@ -1,0 +1,90 @@
+import Foundation
+
+/// A durable queue of captures waiting to be signed.
+///
+/// The shutter only has to move the recorded file in here, which is instant; signing
+/// happens afterwards. Signing needs the device unlocked (the key is
+/// `WhenUnlockedThisDeviceOnly`), so a dictaphone recording stopped from the lock screen
+/// waits here, on disk, until the next unlock, and survives the app being killed.
+public actor CaptureInbox {
+    public struct Entry: Codable, Sendable, Identifiable, Hashable {
+        public var id: UUID
+        public var kind: EvidenceItem.Kind
+        public var format: MediaFormat
+        public var context: CaptureContext
+        public var attempts: Int
+        public var lastError: String?
+    }
+
+    public nonisolated let root: URL
+    private var processing = false
+
+    public init(root: URL) throws {
+        self.root = root
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: Self.protection)
+    }
+
+    private nonisolated func mediaURL(_ entry: Entry) -> URL {
+        root.appendingPathComponent("\(entry.id.uuidString).\(entry.format.fileExtension)")
+    }
+
+    private nonisolated func entryURL(_ id: UUID) -> URL {
+        root.appendingPathComponent("\(id.uuidString).json")
+    }
+
+    /// Moves `file` into the inbox. After this returns the capture is safe on disk.
+    @discardableResult
+    public func enqueue(file: URL, kind: EvidenceItem.Kind, format: MediaFormat, context: CaptureContext) throws -> Entry {
+        let entry = Entry(id: UUID(), kind: kind, format: format, context: context, attempts: 0, lastError: nil)
+        try FileManager.default.moveItem(at: file, to: mediaURL(entry))
+        try write(entry)
+        return entry
+    }
+
+    public func pending() -> [Entry] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+        return files.filter { $0.pathExtension == "json" }
+            .compactMap { try? JSONCoding.decoder().decode(Entry.self, from: Data(contentsOf: $0)) }
+            .sorted { $0.context.capturedAt < $1.context.capturedAt }
+    }
+
+    /// Signs everything waiting, oldest first. Entries that fail stay queued with the
+    /// error recorded. Returns the items signed in this pass.
+    public func process(with ingestor: EvidenceIngestor) async -> [EvidenceItem] {
+        guard !processing else { return [] }
+        processing = true
+        defer { processing = false }
+
+        var signed: [EvidenceItem] = []
+        for var entry in pending() {
+            let media = mediaURL(entry)
+            guard FileManager.default.fileExists(atPath: media.path) else {
+                try? FileManager.default.removeItem(at: entryURL(entry.id))
+                continue
+            }
+            do {
+                let item = try await ingestor.ingest(unsignedFile: media, kind: entry.kind, format: entry.format, context: entry.context)
+                try? FileManager.default.removeItem(at: entryURL(entry.id))
+                signed.append(item)
+            } catch {
+                entry.attempts += 1
+                entry.lastError = error.localizedDescription
+                try? write(entry)
+            }
+        }
+        return signed
+    }
+
+    private func write(_ entry: Entry) throws {
+        try JSONCoding.encoder().encode(entry).write(to: entryURL(entry.id), options: .atomic)
+    }
+
+    /// Readable after first unlock, so the queue can be listed and written while locked.
+    static var protection: [FileAttributeKey: Any]? {
+        #if os(iOS)
+        [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
+        #else
+        nil
+        #endif
+    }
+}

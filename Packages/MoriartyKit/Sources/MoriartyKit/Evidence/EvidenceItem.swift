@@ -1,0 +1,168 @@
+import Foundation
+
+/// One captured piece of evidence: a signed media file plus everything recorded about it.
+///
+/// The media file on disk is the signed original. Nothing in this record replaces the
+/// C2PA manifest embedded in that file; it is an index and a custody log around it.
+public struct EvidenceItem: Codable, Identifiable, Hashable, Sendable {
+    public enum Kind: String, Codable, CaseIterable, Sendable {
+        case photo, video, audio
+    }
+
+    public let id: UUID
+    public let kind: Kind
+    public let createdAt: Date
+    /// File name of the signed media inside the item's directory.
+    public let fileName: String
+    public let mimeType: String
+    /// Lowercase hex SHA-256 of the signed file, taken right after signing.
+    public let sha256: String
+    public let byteCount: Int64
+    public var duration: TimeInterval?
+    public var location: CaptureLocation?
+    public var signature: SignatureRecord
+    public var title: String
+    public var notes: String
+    public var transcript: Transcript?
+    /// Append-only record of what happened to this item. Use `appendCustody` to add.
+    public private(set) var custody: [CustodyEvent]
+
+    public init(
+        id: UUID,
+        kind: Kind,
+        createdAt: Date,
+        fileName: String,
+        mimeType: String,
+        sha256: String,
+        byteCount: Int64,
+        duration: TimeInterval? = nil,
+        location: CaptureLocation? = nil,
+        signature: SignatureRecord,
+        title: String,
+        notes: String = "",
+        transcript: Transcript? = nil,
+        custody: [CustodyEvent] = []
+    ) {
+        self.id = id
+        self.kind = kind
+        self.createdAt = createdAt
+        self.fileName = fileName
+        self.mimeType = mimeType
+        self.sha256 = sha256
+        self.byteCount = byteCount
+        self.duration = duration
+        self.location = location
+        self.signature = signature
+        self.title = title
+        self.notes = notes
+        self.transcript = transcript
+        self.custody = custody
+    }
+
+    public mutating func appendCustody(_ event: CustodyEvent) {
+        custody.append(event)
+    }
+}
+
+/// A container format the app records and can embed Content Credentials into.
+public struct MediaFormat: Codable, Hashable, Sendable {
+    public var mimeType: String
+    public var fileExtension: String
+
+    public init(mimeType: String, fileExtension: String) {
+        self.mimeType = mimeType
+        self.fileExtension = fileExtension
+    }
+
+    /// Unprocessed Bayer sensor data.
+    public static let dng = MediaFormat(mimeType: "image/x-adobe-dng", fileExtension: "dng")
+    public static let jpeg = MediaFormat(mimeType: "image/jpeg", fileExtension: "jpg")
+    public static let quickTime = MediaFormat(mimeType: "video/quicktime", fileExtension: "mov")
+    /// Uncompressed linear PCM.
+    public static let wav = MediaFormat(mimeType: "audio/wav", fileExtension: "wav")
+    public static let m4a = MediaFormat(mimeType: "audio/mp4", fileExtension: "m4a")
+}
+
+public struct CaptureLocation: Codable, Hashable, Sendable {
+    public var latitude: Double
+    public var longitude: Double
+    public var horizontalAccuracy: Double
+    public var altitude: Double?
+    public var timestamp: Date
+
+    public init(latitude: Double, longitude: Double, horizontalAccuracy: Double, altitude: Double?, timestamp: Date) {
+        self.latitude = latitude
+        self.longitude = longitude
+        self.horizontalAccuracy = horizontalAccuracy
+        self.altitude = altitude
+        self.timestamp = timestamp
+    }
+}
+
+public struct SignatureRecord: Codable, Hashable, Sendable {
+    public var signedAt: Date
+    /// Whether an RFC 3161 timestamp authority countersigned the manifest.
+    public var timestamped: Bool
+    public var timestampAuthority: String?
+    /// SHA-256 of the signing certificate (DER), lowercase hex.
+    public var signerFingerprint: String
+    public var manifestLabel: String?
+
+    public init(signedAt: Date, timestamped: Bool, timestampAuthority: String?, signerFingerprint: String, manifestLabel: String?) {
+        self.signedAt = signedAt
+        self.timestamped = timestamped
+        self.timestampAuthority = timestampAuthority
+        self.signerFingerprint = signerFingerprint
+        self.manifestLabel = manifestLabel
+    }
+}
+
+/// A machine transcript of an audio item. It is derived data, bound to the exact
+/// audio it came from by `sourceSHA256`; it is not part of the signed manifest.
+public struct Transcript: Codable, Hashable, Sendable {
+    public var text: String
+    public var localeIdentifier: String
+    public var createdAt: Date
+    public var onDevice: Bool
+    public var sourceSHA256: String
+    public var segments: [Segment]
+
+    public struct Segment: Codable, Hashable, Sendable {
+        public var text: String
+        public var start: TimeInterval
+        public var duration: TimeInterval
+        public var confidence: Float
+
+        public init(text: String, start: TimeInterval, duration: TimeInterval, confidence: Float) {
+            self.text = text
+            self.start = start
+            self.duration = duration
+            self.confidence = confidence
+        }
+    }
+
+    public init(text: String, localeIdentifier: String, createdAt: Date, onDevice: Bool, sourceSHA256: String, segments: [Segment]) {
+        self.text = text
+        self.localeIdentifier = localeIdentifier
+        self.createdAt = createdAt
+        self.onDevice = onDevice
+        self.sourceSHA256 = sourceSHA256
+        self.segments = segments
+    }
+}
+
+public struct CustodyEvent: Codable, Hashable, Sendable {
+    public enum Action: String, Codable, Sendable {
+        case captured, signed, timestampUnavailable, verified, transcribed, annotated, exported
+    }
+
+    public var action: Action
+    public var at: Date
+    public var detail: String
+
+    public init(_ action: Action, at: Date = Date(), detail: String = "") {
+        self.action = action
+        self.at = at
+        self.detail = detail
+    }
+}

@@ -1,0 +1,49 @@
+name: Moriarty
+options:
+  bundleIdPrefix: com.amiriteorg
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ""
+packages:
+  MoriartyKit:
+    path: Packages/MoriartyKit
+targets:
+  Moriarty:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+    dependencies:
+      - package: MoriartyKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.amiriteorg.moriarty
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_PREVIEWS: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Moriarty
+        UILaunchScreen: {}
+        UIApplicationSupportsIndirectInputEvents: true
+        UIRequiresFullScreen: true
+        UIStatusBarStyle: UIStatusBarStyleLightContent
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown]
+        UIBackgroundModes: [audio]
+        ITSAppUsesNonExemptEncryption: false
+        NSCameraUsageDescription: Moriarty records photos and video and signs them with Content Credentials the moment they are captured.
+        NSMicrophoneUsageDescription: Moriarty records audio for the dictaphone and for video, and signs each recording when it stops.
+        NSSpeechRecognitionUsageDescription: Moriarty transcribes recordings on this device. Audio is never sent to a server.
+        NSLocationWhenInUseUsageDescription: Only when you turn it on, Moriarty records where a capture was made inside its signed Content Credentials.

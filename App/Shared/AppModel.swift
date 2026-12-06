@@ -1,0 +1,160 @@
+import Foundation
+import MoriartyKit
+import Observation
+import UIKit
+
+/// App-wide state: the store, the signing identity and the queue between them.
+@MainActor @Observable
+final class AppModel {
+    let settings = AppSettings()
+    private(set) var items: [EvidenceItem] = []
+    private(set) var pendingCount = 0
+    private(set) var identity: SigningIdentity?
+    private(set) var identityError: String?
+    private(set) var lastSigningError: String?
+
+    let store: EvidenceStore
+    let inbox: CaptureInbox
+    let identityStore: IdentityStore
+    let scratch: URL
+
+    init() {
+        let fm = FileManager.default
+        let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Moriarty", isDirectory: true)
+        scratch = fm.temporaryDirectory.appendingPathComponent("captures", isDirectory: true)
+        try? fm.createDirectory(at: scratch, withIntermediateDirectories: true)
+        // Evidence stays on this device: no iCloud backup of originals or keys.
+        var supportURL = support
+        try? fm.createDirectory(at: support, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? supportURL.setResourceValues(values)
+
+        do {
+            store = try EvidenceStore(root: support.appendingPathComponent("Evidence", isDirectory: true))
+            inbox = try CaptureInbox(root: support.appendingPathComponent("Inbox", isDirectory: true))
+        } catch {
+            fatalError("Cannot create the evidence store: \(error)")
+        }
+        identityStore = IdentityStore(directory: support.appendingPathComponent("Identity", isDirectory: true))
+
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in await self?.processInbox() }
+        }
+    }
+
+    var appVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+    }
+
+    func start() async {
+        await loadIdentity()
+        await reload()
+        await processInbox()
+    }
+
+    func loadIdentity() async {
+        let store = identityStore
+        let subject = settings.subject
+        do {
+            identity = try await Task.detached { try store.loadOrCreate(subject: subject) }.value
+            identityError = nil
+        } catch {
+            identityError = error.localizedDescription
+        }
+    }
+
+    func reload() async {
+        items = (try? await store.all()) ?? []
+        pendingCount = await inbox.pending().count
+    }
+
+    /// Hands a finished recording to the inbox and returns at once; signing follows.
+    func submit(file: URL, kind: EvidenceItem.Kind, format: MediaFormat, context: CaptureContext) {
+        Task {
+            do {
+                try await inbox.enqueue(file: file, kind: kind, format: format, context: context)
+                pendingCount = await inbox.pending().count
+                await processInbox()
+            } catch {
+                lastSigningError = "Could not save the capture: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    func processInbox() async {
+        if identity == nil { await loadIdentity() }
+        guard let identity, UIApplication.shared.isProtectedDataAvailable else {
+            pendingCount = await inbox.pending().count
+            return
+        }
+        let ingestor = EvidenceIngestor(
+            store: store,
+            signer: ProvenanceSigner(identity: identity, timestampAuthority: settings.timestampAuthority)
+        )
+        let signed = await inbox.process(with: ingestor)
+        let pending = await inbox.pending()
+        lastSigningError = pending.compactMap(\.lastError).last
+        if !signed.isEmpty { await reload() } else { pendingCount = pending.count }
+    }
+
+    func captureContext(at date: Date, location: CaptureLocation?, duration: TimeInterval? = nil, settings captureSettings: [String: String]) -> CaptureContext {
+        CaptureContext(
+            capturedAt: date,
+            location: location,
+            deviceModel: DeviceInfo.modelIdentifier,
+            systemVersion: "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)",
+            appVersion: appVersion,
+            duration: duration,
+            captureSettings: captureSettings
+        )
+    }
+
+    func newScratchURL(extension ext: String) -> URL {
+        scratch.appendingPathComponent("\(UUID().uuidString).\(ext)")
+    }
+
+    // MARK: - Item operations
+
+    func update(_ id: UUID, _ change: @escaping @Sendable (inout EvidenceItem) -> Void) async throws {
+        let updated = try await store.update(id: id, change)
+        if let index = items.firstIndex(where: { $0.id == id }) { items[index] = updated }
+    }
+
+    func delete(_ ids: Set<UUID>) async {
+        for id in ids { try? await store.delete(id: id) }
+        await reload()
+    }
+
+    func mediaURL(for item: EvidenceItem) -> URL { store.mediaURL(for: item) }
+
+    /// Builds and zips an evidence bundle; returns the zip's URL.
+    func exportBundle(_ items: [EvidenceItem]) async throws -> URL {
+        guard let identity else { throw CocoaError(.featureUnsupported) }
+        let exporter = EvidenceBundleExporter(store: store, signerChainPEM: identity.certificateChainPEM, appVersion: appVersion)
+        let work = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(UUID().uuidString)", isDirectory: true)
+        let folder = try await exporter.makeBundle(items: items, in: work)
+        let zip = try await Task.detached {
+            try EvidenceBundleExporter.zip(folder, to: work.appendingPathComponent("\(folder.lastPathComponent).zip"))
+        }.value
+        await reload()
+        return zip
+    }
+
+    func reissueCertificate() async {
+        await loadIdentity()
+    }
+}
+
+enum DeviceInfo {
+    static var modelIdentifier: String {
+        var info = utsname()
+        uname(&info)
+        return withUnsafeBytes(of: &info.machine) { raw in
+            String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
+        }
+    }
+}
