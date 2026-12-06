@@ -12,7 +12,7 @@ struct JackdawControls: WidgetBundle {
 /// Control Center, lock-screen and Action button control that opens the Jackdaw camera.
 struct JackdawCaptureControl: ControlWidget {
     var body: some ControlWidgetConfiguration {
-        StaticControlConfiguration(kind: "com.amiriteorg.jackdaw.capture") {
+        StaticControlConfiguration(kind: "org.amirite.jackdaw.capture") {
             ControlWidgetButton(action: JackdawCaptureIntent()) {
                 Label("Jackdaw", systemImage: "camera.aperture")
             }

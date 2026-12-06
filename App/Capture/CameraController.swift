@@ -84,7 +84,7 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
     struct Info: Sendable { var rawSupported: Bool; var codec: String }
     enum ConfigureResult: Sendable { case success(Info), failure(String) }
 
-    let queue = DispatchQueue(label: "com.amiriteorg.jackdaw.camera")
+    let queue = DispatchQueue(label: "org.amirite.jackdaw.camera")
     private let photoOutput = AVCapturePhotoOutput()
     private let movieOutput = AVCaptureMovieFileOutput()
     private var videoInput: AVCaptureDeviceInput?

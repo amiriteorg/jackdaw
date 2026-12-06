@@ -10,7 +10,7 @@ final class AppLock {
     private(set) var lock = PINLock()
     private(set) var isUnlocked = false
 
-    private static let service = "com.amiriteorg.jackdaw.pin"
+    private static let service = "org.amirite.jackdaw.pin"
 
     init() {
         lock = Self.load() ?? PINLock()

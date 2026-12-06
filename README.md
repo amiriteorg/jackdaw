@@ -49,7 +49,7 @@ capture and the signing key, and *Erase everything now* does the same on demand.
   the signer, not about tampering: any change to the content still breaks the signature.
   Replacing it with a certificate from a trust-list CA is the upgrade path.
 - **Manifest.** `c2pa.created` with IPTC `digitalCapture`, plus a
-  `com.amiriteorg.jackdaw.capture` assertion: capture time, device model, OS, capture
+  `org.amirite.jackdaw.capture` assertion: capture time, device model, OS, capture
   pipeline settings (RAW or not, codec, ISO and exposure, audio mode), and location
   *only if you turned it on*.
 - **Timestamp.** Optional RFC 3161 countersignature (default

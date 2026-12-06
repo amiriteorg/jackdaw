@@ -1,6 +1,6 @@
 name: Jackdaw
 options:
-  bundleIdPrefix: com.amiriteorg
+  bundleIdPrefix: org.amirite
   deploymentTarget:
     iOS: "18.0"
   createIntermediateGroups: true
@@ -10,7 +10,7 @@ settings:
     SWIFT_STRICT_CONCURRENCY: complete
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
-    DEVELOPMENT_TEAM: ""
+    DEVELOPMENT_TEAM: XKA8CGC2AB
 packages:
   JackdawKit:
     path: Packages/JackdawKit
@@ -30,7 +30,7 @@ targets:
       - target: JackdawControls
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.amiriteorg.jackdaw
+        PRODUCT_BUNDLE_IDENTIFIER: org.amirite.jackdaw
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_STYLE: Automatic
         ENABLE_PREVIEWS: YES
@@ -74,7 +74,7 @@ targets:
         product: JackdawCore
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.amiriteorg.jackdaw.lockedcapture
+        PRODUCT_BUNDLE_IDENTIFIER: org.amirite.jackdaw.lockedcapture
         CODE_SIGN_STYLE: Automatic
     info:
       path: Extensions/LockedCapture/Info.plist
@@ -93,7 +93,7 @@ targets:
       - path: Extensions/Shared
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.amiriteorg.jackdaw.controls
+        PRODUCT_BUNDLE_IDENTIFIER: org.amirite.jackdaw.controls
         CODE_SIGN_STYLE: Automatic
     info:
       path: Extensions/Controls/Info.plist
