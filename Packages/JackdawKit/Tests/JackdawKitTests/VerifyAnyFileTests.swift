@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 import UniformTypeIdentifiers
-@testable import MoriartyKit
+@testable import JackdawKit
 
 @Suite("Verify any file")
 struct VerifyAnyFileTests {

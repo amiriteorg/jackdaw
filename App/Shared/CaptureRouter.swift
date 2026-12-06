@@ -33,7 +33,7 @@ final class CaptureRouter {
 
 struct OpenCaptureIntent: AppIntent {
     static let title: LocalizedStringResource = "Capture Evidence"
-    static let description = IntentDescription("Opens Moriarty in the chosen mode.")
+    static let description = IntentDescription("Opens Jackdaw in the chosen mode.")
     static let openAppWhenRun = true
 
     @Parameter(title: "Mode", default: .photo) var mode: CaptureMode
@@ -47,7 +47,7 @@ struct OpenCaptureIntent: AppIntent {
 
 struct StartDictaphoneIntent: AppIntent {
     static let title: LocalizedStringResource = "Start Dictaphone"
-    static let description = IntentDescription("Opens Moriarty and starts recording audio at once.")
+    static let description = IntentDescription("Opens Jackdaw and starts recording audio at once.")
     static let openAppWhenRun = true
 
     @MainActor
@@ -58,7 +58,7 @@ struct StartDictaphoneIntent: AppIntent {
     }
 }
 
-struct MoriartyShortcuts: AppShortcutsProvider {
+struct JackdawShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
             intent: StartDictaphoneIntent(),

@@ -1,4 +1,4 @@
-import MoriartyKit
+import JackdawKit
 import SwiftUI
 
 struct SettingsView: View {

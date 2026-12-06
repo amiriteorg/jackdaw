@@ -1,5 +1,5 @@
 import Foundation
-import MoriartyKit
+import JackdawKit
 @preconcurrency import Speech
 
 /// On-device transcription. Refuses rather than fall back to Apple's servers: a source's
@@ -9,7 +9,7 @@ enum Transcriber {
         case notAuthorized, onDeviceUnavailable(String), noResult
         var errorDescription: String? {
             switch self {
-            case .notAuthorized: "Speech recognition is off. Turn it on in Settings › Moriarty."
+            case .notAuthorized: "Speech recognition is off. Turn it on in Settings › Jackdaw."
             case .onDeviceUnavailable(let locale):
                 "On-device transcription is not available for \(locale). Download the language in Settings › General › Keyboard › Dictation Languages. Audio is never sent to a server."
             case .noResult: "No speech was recognised."

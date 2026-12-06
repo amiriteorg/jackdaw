@@ -1,4 +1,4 @@
-import MoriartyKit
+import JackdawKit
 import SwiftUI
 
 /// PIN entry. Gives the same response for the real and the duress PIN, so someone

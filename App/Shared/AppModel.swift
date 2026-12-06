@@ -1,5 +1,5 @@
 import Foundation
-import MoriartyKit
+import JackdawKit
 import Observation
 import UIKit
 
@@ -22,7 +22,7 @@ final class AppModel {
     init() {
         let fm = FileManager.default
         let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Moriarty", isDirectory: true)
+            .appendingPathComponent("Jackdaw", isDirectory: true)
         scratch = fm.temporaryDirectory.appendingPathComponent("captures", isDirectory: true)
         try? fm.createDirectory(at: scratch, withIntermediateDirectories: true)
         // Evidence stays on this device: no iCloud backup of originals or keys.

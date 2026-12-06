@@ -1,5 +1,5 @@
 import Foundation
-import MoriartyKit
+import JackdawKit
 import Observation
 import Security
 
@@ -10,7 +10,7 @@ final class AppLock {
     private(set) var lock = PINLock()
     private(set) var isUnlocked = false
 
-    private static let service = "com.amiriteorg.moriarty.pin"
+    private static let service = "com.amiriteorg.jackdaw.pin"
 
     init() {
         lock = Self.load() ?? PINLock()

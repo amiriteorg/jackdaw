@@ -1,4 +1,4 @@
-name: Moriarty
+name: Jackdaw
 options:
   bundleIdPrefix: com.amiriteorg
   deploymentTarget:
@@ -12,19 +12,19 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     DEVELOPMENT_TEAM: ""
 packages:
-  MoriartyKit:
-    path: Packages/MoriartyKit
+  JackdawKit:
+    path: Packages/JackdawKit
 targets:
-  Moriarty:
+  Jackdaw:
     type: application
     platform: iOS
     sources:
       - path: App
     dependencies:
-      - package: MoriartyKit
+      - package: JackdawKit
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.amiriteorg.moriarty
+        PRODUCT_BUNDLE_IDENTIFIER: com.amiriteorg.jackdaw
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_STYLE: Automatic
         ENABLE_PREVIEWS: YES
@@ -34,7 +34,7 @@ targets:
     info:
       path: App/Info.plist
       properties:
-        CFBundleDisplayName: Moriarty
+        CFBundleDisplayName: Jackdaw
         UILaunchScreen: {}
         UIApplicationSupportsIndirectInputEvents: true
         UIRequiresFullScreen: true
@@ -48,9 +48,9 @@ targets:
             CFBundleTypeRole: Viewer
             LSHandlerRank: Alternate
             LSItemContentTypes: [public.image, public.movie, public.audio, com.adobe.pdf]
-        NSPhotoLibraryUsageDescription: Moriarty reads a photo or video you pick to check its Content Credentials. It does not copy your library.
+        NSPhotoLibraryUsageDescription: Jackdaw reads a photo or video you pick to check its Content Credentials. It does not copy your library.
         ITSAppUsesNonExemptEncryption: false
-        NSCameraUsageDescription: Moriarty records photos and video and signs them with Content Credentials the moment they are captured.
-        NSMicrophoneUsageDescription: Moriarty records audio for the dictaphone and for video, and signs each recording when it stops.
-        NSSpeechRecognitionUsageDescription: Moriarty transcribes recordings on this device. Audio is never sent to a server.
-        NSLocationWhenInUseUsageDescription: Only when you turn it on, Moriarty records where a capture was made inside its signed Content Credentials.
+        NSCameraUsageDescription: Jackdaw records photos and video and signs them with Content Credentials the moment they are captured.
+        NSMicrophoneUsageDescription: Jackdaw records audio for the dictaphone and for video, and signs each recording when it stops.
+        NSSpeechRecognitionUsageDescription: Jackdaw transcribes recordings on this device. Audio is never sent to a server.
+        NSLocationWhenInUseUsageDescription: Only when you turn it on, Jackdaw records where a capture was made inside its signed Content Credentials.

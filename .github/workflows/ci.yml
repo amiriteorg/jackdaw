@@ -14,18 +14,18 @@ concurrency:
 
 jobs:
   kit:
-    name: MoriartyKit tests (macOS, real C2PA signing)
+    name: JackdawKit tests (macOS, real C2PA signing)
     runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: Packages/MoriartyKit/.build
-          key: kit-${{ runner.os }}-${{ hashFiles('Packages/MoriartyKit/Package.resolved') }}
+          path: Packages/JackdawKit/.build
+          key: kit-${{ runner.os }}-${{ hashFiles('Packages/JackdawKit/Package.resolved') }}
       - run: xcodebuild -version && swift --version
       - name: Test
-        working-directory: Packages/MoriartyKit
+        working-directory: Packages/JackdawKit
         run: swift test
 
   app:
@@ -38,6 +38,6 @@ jobs:
       - run: xcodegen generate
       - name: Build
         run: >
-          xcodebuild -project Moriarty.xcodeproj -scheme Moriarty
+          xcodebuild -project Jackdaw.xcodeproj -scheme Jackdaw
           -destination 'generic/platform=iOS Simulator'
           CODE_SIGNING_ALLOWED=NO build

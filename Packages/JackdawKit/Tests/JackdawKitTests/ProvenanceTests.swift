@@ -2,7 +2,7 @@ import C2PA
 import Foundation
 import Testing
 import UniformTypeIdentifiers
-@testable import MoriartyKit
+@testable import JackdawKit
 
 @Suite("Provenance signing and verification")
 struct ProvenanceTests {
@@ -50,7 +50,7 @@ struct ProvenanceTests {
         #expect(report.isIntact, "failures: \(report.failures)")
         #expect(report.rawJSON.contains(ManifestFactory.captureAssertionLabel))
         #expect(report.rawJSON.contains("c2pa.created"))
-        #expect(report.commonName == "Moriarty Field Device" || report.issuer != nil)
+        #expect(report.commonName == "Jackdaw Field Device" || report.issuer != nil)
     }
 
     @Test("TIFF-structured raw photo signs as DNG")

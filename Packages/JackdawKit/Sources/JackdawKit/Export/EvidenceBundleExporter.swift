@@ -3,7 +3,7 @@ import Foundation
 /// Builds a self-describing evidence bundle that an editor or lawyer can check without
 /// this app:
 ///
-///     Moriarty-Evidence-<timestamp>/
+///     Jackdaw-Evidence-<timestamp>/
 ///       README.txt              how to verify
 ///       SHA256SUMS              `shasum -a 256 -c SHA256SUMS`
 ///       signer-chain.pem        the certificate chain that signed the media
@@ -28,7 +28,7 @@ public struct EvidenceBundleExporter: Sendable {
     public func makeBundle(items: [EvidenceItem], in workDirectory: URL, now: Date = Date()) async throws -> URL {
         let fm = FileManager.default
         let stamp = now.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false).timeSeparator(.omitted).dateSeparator(.omitted))
-        let bundle = workDirectory.appendingPathComponent("Moriarty-Evidence-\(stamp)", isDirectory: true)
+        let bundle = workDirectory.appendingPathComponent("Jackdaw-Evidence-\(stamp)", isDirectory: true)
         if fm.fileExists(atPath: bundle.path) { try fm.removeItem(at: bundle) }
         try fm.createDirectory(at: bundle, withIntermediateDirectories: true)
 
@@ -73,7 +73,7 @@ public struct EvidenceBundleExporter: Sendable {
 
         try write(Data(signerChainPEM.utf8), to: bundle, name: "signer-chain.pem", sums: &sums, prefix: nil)
         let meta: [String: Any] = [
-            "exporter": "Moriarty \(appVersion)",
+            "exporter": "Jackdaw \(appVersion)",
             "exported_at": now.formatted(.iso8601),
             "items": index
         ]
@@ -111,7 +111,7 @@ public struct EvidenceBundleExporter: Sendable {
     }
 
     static let readme = """
-    MORIARTY EVIDENCE BUNDLE
+    JACKDAW EVIDENCE BUNDLE
 
     Each folder holds one capture: the signed original file, exactly as it left the
     device, with its Content Credentials (C2PA manifest) embedded in it.

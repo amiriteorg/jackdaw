@@ -2,10 +2,10 @@
 import PackageDescription
 
 let package = Package(
-    name: "MoriartyKit",
+    name: "JackdawKit",
     platforms: [.iOS(.v18), .macOS(.v15)],
     products: [
-        .library(name: "MoriartyKit", targets: ["MoriartyKit"])
+        .library(name: "JackdawKit", targets: ["JackdawKit"])
     ],
     dependencies: [
         // Content Authenticity Initiative bindings to c2pa-rs. Pinned exactly: a
@@ -14,12 +14,12 @@ let package = Package(
     ],
     targets: [
         .target(
-            name: "MoriartyKit",
+            name: "JackdawKit",
             dependencies: [.product(name: "C2PA", package: "c2pa-swift")]
         ),
         .testTarget(
-            name: "MoriartyKitTests",
-            dependencies: ["MoriartyKit"]
+            name: "JackdawKitTests",
+            dependencies: ["JackdawKit"]
         )
     ]
 )

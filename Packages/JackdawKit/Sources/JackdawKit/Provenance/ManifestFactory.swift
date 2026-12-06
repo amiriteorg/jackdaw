@@ -36,7 +36,7 @@ public struct CaptureContext: Codable, Sendable, Hashable {
 /// Built as a dictionary and serialised with JSONSerialization so no user-supplied
 /// value (a title, say) can break out of a string and inject manifest fields.
 public enum ManifestFactory {
-    public static let captureAssertionLabel = "com.amiriteorg.moriarty.capture"
+    public static let captureAssertionLabel = "com.amiriteorg.jackdaw.capture"
     static let digitalCapture = "http://cv.iptc.org/newscodes/digitalsourcetype/digitalCapture"
 
     public static func manifestJSON(kind: EvidenceItem.Kind, format: MediaFormat, title: String, context: CaptureContext) throws -> String {
@@ -67,7 +67,7 @@ public enum ManifestFactory {
         }
 
         let manifest: [String: Any] = [
-            "claim_generator_info": [["name": "Moriarty", "version": context.appVersion]],
+            "claim_generator_info": [["name": "Jackdaw", "version": context.appVersion]],
             "title": title,
             "format": format.mimeType,
             "assertions": [

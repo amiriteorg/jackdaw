@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct MoriartyApp: App {
+struct JackdawApp: App {
     @State private var model = AppModel()
     @State private var router = CaptureRouter.shared
 

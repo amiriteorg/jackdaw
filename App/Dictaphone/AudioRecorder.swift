@@ -1,5 +1,5 @@
 @preconcurrency import AVFoundation
-import MoriartyKit
+import JackdawKit
 import Observation
 
 /// The dictaphone: uncompressed 24-bit/48 kHz PCM, recorded in `.measurement` mode,
@@ -107,7 +107,7 @@ final class AudioRecorder: NSObject {
         case permissionDenied, couldNotStart
         var errorDescription: String? {
             switch self {
-            case .permissionDenied: "Microphone access is off. Turn it on in Settings › Moriarty."
+            case .permissionDenied: "Microphone access is off. Turn it on in Settings › Jackdaw."
             case .couldNotStart: "The recording could not start."
             }
         }

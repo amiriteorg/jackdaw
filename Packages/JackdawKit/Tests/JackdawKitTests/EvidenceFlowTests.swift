@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import MoriartyKit
+@testable import JackdawKit
 
 @Suite("Ingest, store and export")
 struct EvidenceFlowTests {

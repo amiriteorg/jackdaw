@@ -1,6 +1,6 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# Moriarty
+# Jackdaw
 
 Field capture for journalists. An iPhone app that records photos, video and audio
 with as little processing as the hardware allows, and signs every capture with
@@ -34,7 +34,7 @@ which also works from the Action button.
   the signer, not about tampering: any change to the content still breaks the signature.
   Replacing it with a certificate from a trust-list CA is the upgrade path.
 - **Manifest.** `c2pa.created` with IPTC `digitalCapture`, plus a
-  `com.amiriteorg.moriarty.capture` assertion: capture time, device model, OS, capture
+  `com.amiriteorg.jackdaw.capture` assertion: capture time, device model, OS, capture
   pipeline settings (RAW or not, codec, ISO and exposure, audio mode), and location
   *only if you turned it on*.
 - **Timestamp.** Optional RFC 3161 countersignature (default
@@ -44,7 +44,7 @@ which also works from the Action button.
   surviving an app kill) and is signed at the next unlock. The unsigned file is deleted
   once its signed copy is stored.
 
-**Privacy defaults.** Location is off. The certificate names no one ("Moriarty Field
+**Privacy defaults.** Location is off. The certificate names no one ("Jackdaw Field
 Device") unless you change it, because it travels inside every file you sign. Evidence
 is excluded from iCloud backup and stored with iOS data protection
 (`completeUnlessOpen`).
@@ -58,7 +58,7 @@ App/                      SwiftUI app (iOS 18+)
   Library/                evidence list, detail, verification, export
   Settings/
   Shared/                 app model, settings, location, App Intents
-Packages/MoriartyKit/     signing, verification, store, inbox, export (tested on macOS)
+Packages/JackdawKit/     signing, verification, store, inbox, export (tested on macOS)
 project.yml               XcodeGen spec (the .xcodeproj is generated, not committed)
 ```
 
@@ -67,8 +67,8 @@ project.yml               XcodeGen spec (the .xcodeproj is generated, not commit
 Requires Xcode 26.4+ and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
 
 ```sh
-make test       # MoriartyKit tests: real C2PA signing of JPEG, DNG, WAV, MOV; tamper detection
-make project    # generate Moriarty.xcodeproj
+make test       # JackdawKit tests: real C2PA signing of JPEG, DNG, WAV, MOV; tamper detection
+make project    # generate Jackdaw.xcodeproj
 make open       # open in Xcode; set your team to run on a device
 ```
 

@@ -1,4 +1,4 @@
-import MoriartyKit
+import JackdawKit
 import SwiftUI
 
 /// Checks the Content Credentials of any file: one a source sent, one found online, or
@@ -148,7 +148,7 @@ struct VerifyFileView: View {
         guard let result else { throw CocoaError(.fileWriteUnknown) }
         let report = result.report
         var object: [String: Any] = [
-            "tool": "Moriarty verify",
+            "tool": "Jackdaw verify",
             "checked_at": Date().formatted(.iso8601),
             "file": ["name": url.lastPathComponent, "sha256": result.sha256 ?? "", "bytes": result.byteCount],
             "verdict": summary(result).0,
