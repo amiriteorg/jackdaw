@@ -42,6 +42,13 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown]
         UIBackgroundModes: [audio]
+        LSSupportsOpeningDocumentsInPlace: false
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Media to verify
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [public.image, public.movie, public.audio, com.adobe.pdf]
+        NSPhotoLibraryUsageDescription: Moriarty reads a photo or video you pick to check its Content Credentials. It does not copy your library.
         ITSAppUsesNonExemptEncryption: false
         NSCameraUsageDescription: Moriarty records photos and video and signs them with Content Credentials the moment they are captured.
         NSMicrophoneUsageDescription: Moriarty records audio for the dictaphone and for video, and signs each recording when it stops.

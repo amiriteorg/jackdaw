@@ -6,6 +6,24 @@
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
 	<string>Moriarty</string>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Media to verify</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.image</string>
+				<string>public.movie</string>
+				<string>public.audio</string>
+				<string>com.adobe.pdf</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -22,12 +40,16 @@
 	<string>1</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<false/>
 	<key>NSCameraUsageDescription</key>
 	<string>Moriarty records photos and video and signs them with Content Credentials the moment they are captured.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Only when you turn it on, Moriarty records where a capture was made inside its signed Content Credentials.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Moriarty records audio for the dictaphone and for video, and signs each recording when it stops.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Moriarty reads a photo or video you pick to check its Content Credentials. It does not copy your library.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Moriarty transcribes recordings on this device. Audio is never sent to a server.</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>

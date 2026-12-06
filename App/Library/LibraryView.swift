@@ -11,6 +11,7 @@ struct LibraryView: View {
     @State private var exportError: String?
     @State private var confirmDelete = false
     @State private var path: [UUID] = []
+    @State private var verifyURL: URL?
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -49,6 +50,7 @@ struct LibraryView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() } }
                 ToolbarItem(placement: .topBarTrailing) { EditButton().disabled(model.items.isEmpty) }
+                ToolbarItem(placement: .topBarTrailing) { VerifyMenu(target: $verifyURL) }
                 if editMode.isEditing {
                     ToolbarItemGroup(placement: .bottomBar) {
                         Button(role: .destructive) { confirmDelete = true } label: { Image(systemName: "trash") }
@@ -70,6 +72,7 @@ struct LibraryView: View {
                 }
             }
             .sheet(item: $exportURL) { url in ShareSheet(items: [url]) }
+            .sheet(item: $verifyURL) { url in VerifyFileView(url: url) }
             .alert("Export failed", isPresented: Binding(get: { exportError != nil }, set: { if !$0 { exportError = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: { Text(exportError ?? "") }

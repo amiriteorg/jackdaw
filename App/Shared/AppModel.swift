@@ -7,6 +7,7 @@ import UIKit
 @MainActor @Observable
 final class AppModel {
     let settings = AppSettings()
+    let appLock = AppLock()
     private(set) var items: [EvidenceItem] = []
     private(set) var pendingCount = 0
     private(set) var identity: SigningIdentity?
@@ -142,6 +143,28 @@ final class AppModel {
         }.value
         await reload()
         return zip
+    }
+
+    /// Erases all evidence, queued captures, scratch and export files, and the signing
+    /// key, and resets the certificate name (it can identify the journalist). The PIN
+    /// stays, so after a duress wipe the app looks exactly as before, only empty.
+    @discardableResult
+    func panicWipe() async -> PanicWipe.Report {
+        let tmp = FileManager.default.temporaryDirectory
+        let directories = [store.root, inbox.root, identityStore.directory, scratch, tmp]
+        let identityStore = identityStore
+        let report = await Task.detached {
+            PanicWipe.wipe(directories: directories) { try identityStore.destroyKey() }
+        }.value
+        let anon = SigningIdentity.SubjectInfo.anonymous
+        settings.signerName = anon.commonName
+        settings.signerOrganization = anon.organization
+        settings.signerCountry = anon.country
+        identity = nil
+        try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        await reload()
+        await loadIdentity()
+        return report
     }
 
     func reissueCertificate() async {

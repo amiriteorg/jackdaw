@@ -12,6 +12,9 @@ struct CaptureScreen: View {
     @State private var location = LocationProvider()
     @State private var showLibrary = false
     @State private var showSettings = false
+    @State private var pinFor: Gate?
+
+    enum Gate: String, Identifiable { case library, settings; var id: String { rawValue } }
     @State private var flash = false
     @State private var error: String?
 
@@ -24,13 +27,33 @@ struct CaptureScreen: View {
             viewfinder
             if flash { Color.white.opacity(0.6).ignoresSafeArea().allowsHitTesting(false) }
             VStack(spacing: 0) {
-                StatusBar(mode: mode, camera: camera, recorder: recorder, onSettings: { showSettings = true })
+                StatusBar(mode: mode, camera: camera, recorder: recorder, onSettings: { open(.settings) })
                 Spacer()
                 controls
             }
         }
         .sheet(isPresented: $showLibrary) { LibraryView() }
         .sheet(isPresented: $showSettings) { SettingsView() }
+        .sheet(item: $pinFor) { gate in
+            PINPad(title: "Enter PIN") { pin in
+                switch await model.appLock.check(pin) {
+                case .wrong:
+                    return false
+                case .duress:
+                    await model.panicWipe()
+                    fallthrough
+                case .unlocked:
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(350))
+                        if gate == .library { showLibrary = true } else { showSettings = true }
+                    }
+                    return true
+                }
+            }
+        }
+        .sheet(item: Binding(get: { router.verifyURL }, set: { router.verifyURL = $0 })) { url in
+            VerifyFileView(url: url)
+        }
         .alert("Capture failed", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(error ?? "") }
@@ -45,7 +68,12 @@ struct CaptureScreen: View {
         }
         .onChange(of: scenePhase) { _, phase in
             // Keep the dictaphone running in the background; release the camera.
-            if phase == .background, !recorder.isRecording { camera.stop() }
+            if phase == .background {
+                model.appLock.relock()
+                showLibrary = false
+                showSettings = false
+                if !recorder.isRecording { camera.stop() }
+            }
             if phase == .active { Task { await configureForMode(); await model.processInbox() } }
         }
     }
@@ -74,7 +102,7 @@ struct CaptureScreen: View {
                 ModePicker(mode: Binding(get: { router.mode }, set: { router.mode = $0 }))
             }
             HStack {
-                LibraryButton(latest: model.items.first, pending: model.pendingCount) { showLibrary = true }
+                LibraryButton(latest: model.appLock.needsPIN ? nil : model.items.first, pending: model.pendingCount) { open(.library) }
                     .opacity(busy ? 0 : 1)
                 Spacer()
                 ShutterButton(mode: mode, recording: busy, action: shutter)
@@ -86,6 +114,16 @@ struct CaptureScreen: View {
         .padding(.bottom, 24)
         .padding(.top, 16)
         .background(.black.opacity(0.55))
+    }
+
+    private func open(_ gate: Gate) {
+        if model.appLock.needsPIN {
+            pinFor = gate
+        } else if gate == .library {
+            showLibrary = true
+        } else {
+            showSettings = true
+        }
     }
 
     private func configureForMode() async {

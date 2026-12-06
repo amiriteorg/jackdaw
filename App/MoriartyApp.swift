@@ -12,6 +12,10 @@ struct MoriartyApp: App {
                 .environment(router)
                 .preferredColorScheme(.dark)
                 .task { await model.start() }
+                .onOpenURL { url in
+                    guard url.isFileURL else { return }
+                    router.verifyURL = (try? ReceivedFile(copying: url).url) ?? url
+                }
         }
     }
 }

@@ -5,6 +5,11 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var reissuing = false
+    @State private var pinSheet: PINSheet?
+    @State private var confirmErase = false
+    @State private var wipeReport: PanicWipe.Report?
+
+    enum PINSheet: String, Identifiable { case set, duress; var id: String { rawValue } }
 
     var body: some View {
         @Bindable var settings = model.settings
@@ -65,6 +70,24 @@ struct SettingsView: View {
                     Text("The certificate is embedded in every file you sign, so anything you put here travels with your evidence. The default names no one. The key never leaves this device. The certificate is self-issued, so validators show the signer as untrusted until a certificate from a C2PA trust-list authority is installed.")
                 }
 
+                Section {
+                    if model.appLock.isEnabled {
+                        Button("Change PIN") { pinSheet = .set }
+                        Button(model.appLock.hasDuress ? "Change duress PIN" : "Set duress PIN") { pinSheet = .duress }
+                        if model.appLock.hasDuress {
+                            Button("Remove duress PIN", role: .destructive) { Task { await model.appLock.setDuressPIN(nil) } }
+                        }
+                        Button("Remove PIN", role: .destructive) { model.appLock.removePIN() }
+                    } else {
+                        Button("Set app PIN") { pinSheet = .set }
+                    }
+                    Button("Erase everything now", role: .destructive) { confirmErase = true }
+                } header: {
+                    Text("Protection")
+                } footer: {
+                    Text("The PIN guards the evidence list, export and settings. The camera and dictaphone stay one tap away without it. Entering the duress PIN unlocks normally but first erases every capture and the signing key, without any sign that it did. Erasing can't be undone; bundles already exported are not affected.")
+                }
+
                 Section("About") {
                     LabeledContent("Version", value: model.appVersion)
                     Link("Verify a file at contentcredentials.org", destination: URL(string: "https://contentcredentials.org/verify")!)
@@ -73,6 +96,34 @@ struct SettingsView: View {
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .sheet(item: $pinSheet) { sheet in
+                switch sheet {
+                case .set:
+                    NewPINView(title: "App PIN", validate: { pin in
+                        model.appLock.lock.duress.map { PINLock(unlock: $0).check(pin) == .unlocked } == true
+                            ? "Must differ from the duress PIN." : nil
+                    }) { await model.appLock.setPIN($0) }
+                case .duress:
+                    NewPINView(title: "Duress PIN", validate: { pin in
+                        model.appLock.lock.check(pin) == .unlocked ? "Must differ from the app PIN." : nil
+                    }) { await model.appLock.setDuressPIN($0) }
+                }
+            }
+            .confirmationDialog("Erase every capture, the capture queue and the signing key? This can't be undone.",
+                                isPresented: $confirmErase, titleVisibility: .visible) {
+                Button("Erase everything", role: .destructive) {
+                    Task { wipeReport = await model.panicWipe() }
+                }
+            }
+            .alert("Erased", isPresented: Binding(get: { wipeReport != nil }, set: { if !$0 { wipeReport = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                if let report = wipeReport {
+                    Text(report.failures.isEmpty
+                         ? "Removed \(report.removedItems) items and destroyed the signing key. A new key is in place."
+                         : "Removed \(report.removedItems) items. Not removed: \(report.failures.joined(separator: "; "))")
+                }
+            }
         }
     }
 }

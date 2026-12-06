@@ -27,6 +27,8 @@ final class CaptureRouter {
     var mode: CaptureMode = .photo
     /// Set by an intent that asks to start recording; the capture screen consumes it.
     var startRequested = false
+    /// A file another app sent with "Open in…", waiting to be verified.
+    var verifyURL: URL?
 }
 
 struct OpenCaptureIntent: AppIntent {

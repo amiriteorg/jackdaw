@@ -1,0 +1,67 @@
+import CoreTransferable
+import PhotosUI
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// A file handed to the app for checking, copied into a private temporary folder so it
+/// can be read after the picker or the sending app lets go of it.
+struct ReceivedFile: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .image) { try ReceivedFile(copying: $0.file) }
+        FileRepresentation(importedContentType: .movie) { try ReceivedFile(copying: $0.file) }
+        FileRepresentation(importedContentType: .item) { try ReceivedFile(copying: $0.file) }
+    }
+
+    init(copying source: URL) throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("received/\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let destination = folder.appendingPathComponent(source.lastPathComponent)
+        let scoped = source.startAccessingSecurityScopedResource()
+        defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+        try FileManager.default.copyItem(at: source, to: destination)
+        url = destination
+    }
+}
+
+/// "Verify a file" menu: from Files or from Photos. Photos hands over the original bytes
+/// (`.current` encoding), not a transcoded copy that would have lost its credentials.
+struct VerifyMenu: View {
+    @Binding var target: URL?
+    @State private var importing = false
+    @State private var photo: PhotosPickerItem?
+    @State private var showPhotos = false
+    @State private var error: String?
+
+    var body: some View {
+        Menu {
+            Button { importing = true } label: { Label("From Files", systemImage: "folder") }
+            Button { showPhotos = true } label: { Label("From Photos", systemImage: "photo.on.rectangle") }
+        } label: {
+            Label("Verify a file", systemImage: "checkmark.shield")
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.item]) { result in
+            switch result {
+            case .success(let url):
+                do { target = try ReceivedFile(copying: url).url } catch { self.error = error.localizedDescription }
+            case .failure(let failure):
+                error = failure.localizedDescription
+            }
+        }
+        .photosPicker(isPresented: $showPhotos, selection: $photo, matching: .any(of: [.images, .videos]),
+                      preferredItemEncoding: .current)
+        .onChange(of: photo) { _, item in
+            guard let item else { return }
+            Task {
+                do { target = try await item.loadTransferable(type: ReceivedFile.self)?.url }
+                catch { self.error = error.localizedDescription }
+                photo = nil
+            }
+        }
+        .alert("Could not open the file", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(error ?? "") }
+    }
+}
