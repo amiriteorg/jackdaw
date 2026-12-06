@@ -1,0 +1,107 @@
+import CommonCrypto
+import Foundation
+import Security
+
+/// Erases everything the app holds: signed evidence, the capture inbox, scratch files
+/// and the signing key.
+///
+/// On iOS each file is encrypted with its own key under data protection, and deleting
+/// the file discards that key, so the bytes left on flash can't be decrypted. Destroying
+/// the signing key means a seized device can't sign anything as this journalist again.
+/// Files already exported or sent elsewhere are, of course, out of reach.
+public enum PanicWipe {
+    public struct Report: Sendable, Equatable {
+        public var removedItems: Int
+        public var keyDestroyed: Bool
+        /// Paths that could not be removed, with the reason. Empty on a clean wipe.
+        public var failures: [String]
+    }
+
+    /// Removes the contents of each directory (the directories themselves stay, so the
+    /// app keeps working), then calls `destroyKey`. Carries on past individual failures
+    /// and reports them: a partial wipe beats stopping at the first error.
+    public static func wipe(directories: [URL], destroyKey: () throws -> Void) -> Report {
+        let fm = FileManager.default
+        var removed = 0
+        var failures: [String] = []
+        for directory in directories {
+            guard let children = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { continue }
+            for child in children {
+                do {
+                    try fm.removeItem(at: child)
+                    removed += 1
+                } catch {
+                    failures.append("\(child.lastPathComponent): \(error.localizedDescription)")
+                }
+            }
+        }
+        var keyDestroyed = false
+        do {
+            try destroyKey()
+            keyDestroyed = true
+        } catch {
+            failures.append("signing key: \(error.localizedDescription)")
+        }
+        return Report(removedItems: removed, keyDestroyed: keyDestroyed, failures: failures)
+    }
+}
+
+/// An optional app PIN, with an optional duress PIN that wipes everything instead.
+///
+/// The PINs are stored only as PBKDF2-SHA256 hashes with a random salt. Capture never
+/// needs the PIN; it guards viewing, exporting and settings.
+public struct PINLock: Sendable {
+    public enum Outcome: Sendable, Equatable { case unlocked, duress, wrong }
+
+    public struct Hash: Codable, Sendable, Equatable {
+        public var salt: Data
+        public var digest: Data
+        public var rounds: Int
+    }
+
+    public var unlock: Hash?
+    public var duress: Hash?
+
+    public init(unlock: Hash? = nil, duress: Hash? = nil) {
+        self.unlock = unlock
+        self.duress = duress
+    }
+
+    public var isEnabled: Bool { unlock != nil }
+
+    public func check(_ pin: String) -> Outcome {
+        if let duress, Self.matches(pin, duress) { return .duress }
+        if let unlock, Self.matches(pin, unlock) { return .unlocked }
+        return .wrong
+    }
+
+    public static func hash(_ pin: String, rounds: Int = 210_000) -> Hash {
+        var salt = Data(count: 16)
+        salt.withUnsafeMutableBytes { _ = SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!) }
+        return Hash(salt: salt, digest: derive(pin, salt: salt, rounds: rounds), rounds: rounds)
+    }
+
+    static func matches(_ pin: String, _ hash: Hash) -> Bool {
+        let candidate = derive(pin, salt: hash.salt, rounds: hash.rounds)
+        // Constant-time comparison.
+        guard candidate.count == hash.digest.count else { return false }
+        return zip(candidate, hash.digest).reduce(UInt8(0)) { $0 | ($1.0 ^ $1.1) } == 0
+    }
+
+    static func derive(_ pin: String, salt: Data, rounds: Int) -> Data {
+        var out = Data(count: 32)
+        let password = Array(pin.utf8)
+        out.withUnsafeMutableBytes { outBytes in
+            salt.withUnsafeBytes { saltBytes in
+                _ = CCKeyDerivationPBKDF(
+                    CCPBKDFAlgorithm(kCCPBKDF2),
+                    password.map { CChar(bitPattern: $0) }, password.count,
+                    saltBytes.bindMemory(to: UInt8.self).baseAddress, salt.count,
+                    CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256), UInt32(rounds),
+                    outBytes.bindMemory(to: UInt8.self).baseAddress, 32
+                )
+            }
+        }
+        return out
+    }
+}
