@@ -1,5 +1,6 @@
 import Foundation
 import JackdawKit
+import LockedCameraCapture
 import Observation
 import UIKit
 
@@ -86,7 +87,19 @@ final class AppModel {
         }
     }
 
+    /// Moves captures made from the lock screen into the inbox, then clears each
+    /// lock-screen session once it is empty.
+    func importLockedCaptures() async {
+        let manager = LockedCameraCaptureManager.shared
+        for folder in manager.sessionContentURLs {
+            _ = await LockedCaptureImporter.importAll(from: folder, into: inbox)
+            let left = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            if left.isEmpty { try? await manager.invalidateSessionContent(at: folder) }
+        }
+    }
+
     func processInbox() async {
+        await importLockedCaptures()
         if identity == nil { await loadIdentity() }
         guard let identity, UIApplication.shared.isProtectedDataAvailable else {
             pendingCount = await inbox.pending().count
@@ -169,15 +182,5 @@ final class AppModel {
 
     func reissueCertificate() async {
         await loadIdentity()
-    }
-}
-
-enum DeviceInfo {
-    static var modelIdentifier: String {
-        var info = utsname()
-        uname(&info)
-        return withUnsafeBytes(of: &info.machine) { raw in
-            String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
-        }
     }
 }

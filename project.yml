@@ -20,8 +20,14 @@ targets:
     platform: iOS
     sources:
       - path: App
+      - path: Extensions/Shared
     dependencies:
       - package: JackdawKit
+        product: JackdawKit
+      - package: JackdawKit
+        product: JackdawCore
+      - target: JackdawLockedCapture
+      - target: JackdawControls
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.amiriteorg.jackdaw
@@ -54,3 +60,44 @@ targets:
         NSMicrophoneUsageDescription: Jackdaw records audio for the dictaphone and for video, and signs each recording when it stops.
         NSSpeechRecognitionUsageDescription: Jackdaw transcribes recordings on this device. Audio is never sent to a server.
         NSLocationWhenInUseUsageDescription: Only when you turn it on, Jackdaw records where a capture was made inside its signed Content Credentials.
+
+  JackdawLockedCapture:
+    type: extensionkit-extension
+    platform: iOS
+    sources:
+      - path: Extensions/LockedCapture
+      - path: Extensions/Shared
+      - path: App/Capture/CameraController.swift
+      - path: App/Capture/CameraPreview.swift
+    dependencies:
+      - package: JackdawKit
+        product: JackdawCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.amiriteorg.jackdaw.lockedcapture
+        CODE_SIGN_STYLE: Automatic
+    info:
+      path: Extensions/LockedCapture/Info.plist
+      properties:
+        CFBundleDisplayName: Jackdaw
+        EXAppExtensionAttributes:
+          EXExtensionPointIdentifier: com.apple.securecapture
+        NSCameraUsageDescription: Jackdaw records photos and video from the lock screen; they are signed with Content Credentials at the next unlock.
+        NSMicrophoneUsageDescription: Jackdaw records audio with video from the lock screen.
+
+  JackdawControls:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Extensions/Controls
+      - path: Extensions/Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.amiriteorg.jackdaw.controls
+        CODE_SIGN_STYLE: Automatic
+    info:
+      path: Extensions/Controls/Info.plist
+      properties:
+        CFBundleDisplayName: Jackdaw Controls
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension

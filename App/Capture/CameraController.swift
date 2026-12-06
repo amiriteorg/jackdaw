@@ -1,5 +1,5 @@
 @preconcurrency import AVFoundation
-import JackdawKit
+import JackdawCore
 import Observation
 import UIKit
 
