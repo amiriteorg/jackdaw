@@ -53,6 +53,7 @@ public struct EvidenceIngestor: Sendable {
                 sha256: sha,
                 byteCount: size,
                 duration: context.duration,
+                markers: context.markers,
                 location: context.location,
                 signature: SignatureRecord(
                     signedAt: signedAt,

@@ -11,6 +11,9 @@ public struct CaptureContext: Codable, Sendable, Hashable {
     /// How the capture pipeline was set up (e.g. "Bayer RAW, no processing"), recorded
     /// in the manifest so a reader knows what kind of data they are looking at.
     public var captureSettings: [String: String]
+    /// Seconds into a recording where the operator dropped a marker (an interview
+    /// question, an incident). Optional so queued captures from older builds still decode.
+    public var markers: [TimeInterval]?
 
     public init(
         capturedAt: Date,
@@ -19,7 +22,8 @@ public struct CaptureContext: Codable, Sendable, Hashable {
         systemVersion: String,
         appVersion: String,
         duration: TimeInterval? = nil,
-        captureSettings: [String: String] = [:]
+        captureSettings: [String: String] = [:],
+        markers: [TimeInterval]? = nil
     ) {
         self.capturedAt = capturedAt
         self.location = location
@@ -28,6 +32,7 @@ public struct CaptureContext: Codable, Sendable, Hashable {
         self.appVersion = appVersion
         self.duration = duration
         self.captureSettings = captureSettings
+        self.markers = markers
     }
 }
 
@@ -51,6 +56,9 @@ public enum ManifestFactory {
         ]
         if !context.captureSettings.isEmpty {
             capture["capture_settings"] = context.captureSettings
+        }
+        if let markers = context.markers, !markers.isEmpty {
+            capture["markers_seconds"] = markers.map { ($0 * 1000).rounded() / 1000 }
         }
         if let duration = context.duration {
             capture["duration_seconds"] = duration

@@ -19,6 +19,8 @@ public struct EvidenceItem: Codable, Identifiable, Hashable, Sendable {
     public let sha256: String
     public let byteCount: Int64
     public var duration: TimeInterval?
+    /// Markers dropped while recording, in seconds from the start. Signed into the manifest.
+    public var markers: [TimeInterval]?
     public var location: CaptureLocation?
     public var signature: SignatureRecord
     public var title: String
@@ -36,6 +38,7 @@ public struct EvidenceItem: Codable, Identifiable, Hashable, Sendable {
         sha256: String,
         byteCount: Int64,
         duration: TimeInterval? = nil,
+        markers: [TimeInterval]? = nil,
         location: CaptureLocation? = nil,
         signature: SignatureRecord,
         title: String,
@@ -51,6 +54,7 @@ public struct EvidenceItem: Codable, Identifiable, Hashable, Sendable {
         self.sha256 = sha256
         self.byteCount = byteCount
         self.duration = duration
+        self.markers = markers
         self.location = location
         self.signature = signature
         self.title = title
