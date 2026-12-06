@@ -16,6 +16,9 @@ final class AppSettings {
 
     var photoFormat: PhotoFormat { didSet { defaults.set(photoFormat.rawValue, forKey: "photoFormat") } }
     var preferProRes: Bool { didSet { defaults.set(preferProRes, forKey: "preferProRes") } }
+    var showGrid: Bool { didSet { defaults.set(showGrid, forKey: "showGrid") } }
+    /// The volume buttons work as the shutter (also with gloves, and when the screen is dark).
+    var volumeShutter: Bool { didSet { defaults.set(volumeShutter, forKey: "volumeShutter") } }
     var recordLocation: Bool { didSet { defaults.set(recordLocation, forKey: "recordLocation") } }
     var useTimestamp: Bool { didSet { defaults.set(useTimestamp, forKey: "useTimestamp") } }
     var timestampURL: String { didSet { defaults.set(timestampURL, forKey: "timestampURL") } }
@@ -30,6 +33,8 @@ final class AppSettings {
         let anon = SigningIdentity.SubjectInfo.anonymous
         photoFormat = PhotoFormat(rawValue: defaults.string(forKey: "photoFormat") ?? "") ?? .raw
         preferProRes = defaults.object(forKey: "preferProRes") as? Bool ?? true
+        showGrid = defaults.object(forKey: "showGrid") as? Bool ?? false
+        volumeShutter = defaults.object(forKey: "volumeShutter") as? Bool ?? true
         recordLocation = defaults.object(forKey: "recordLocation") as? Bool ?? false
         useTimestamp = defaults.object(forKey: "useTimestamp") as? Bool ?? true
         timestampURL = defaults.string(forKey: "timestampURL") ?? Self.defaultTimestampURL

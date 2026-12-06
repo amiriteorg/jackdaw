@@ -6,21 +6,38 @@ import UIKit
 /// Drives the camera for photo and video evidence.
 ///
 /// The pipeline is set up to keep as much of the original signal as the hardware allows:
-/// the physical wide camera rather than a virtual multi-camera, Bayer RAW (not ProRAW,
-/// which is computational) when available, no flash, no distortion correction, no video
-/// stabilization (it crops and warps frames), and ProRes when the device offers it.
+/// one physical lens at a time rather than a virtual multi-camera that switches and fuses,
+/// Bayer RAW (not ProRAW, which is computational) when available, no flash, no distortion
+/// correction, no video stabilization (it crops and warps frames), and ProRes when the
+/// device offers it.
 @MainActor @Observable
 final class CameraController {
     enum State: Equatable { case idle, unavailable(String), ready }
+
+    /// A physical back camera.
+    struct Lens: Identifiable, Equatable, Sendable {
+        let id: String          // AVCaptureDevice.uniqueID
+        let label: String       // ".5", "1", "3"
+        let name: String        // "Ultra Wide", "Wide", "Telephoto"
+    }
 
     private(set) var state: State = .idle
     private(set) var isRecording = false
     private(set) var recordingStarted: Date?
     private(set) var rawSupported = false
     private(set) var videoCodecLabel = ""
+    private(set) var lenses: [Lens] = []
+    private(set) var currentLensID: String?
+    /// Focus and exposure are held at the point last long-pressed.
+    private(set) var isLocked = false
+    private(set) var exposureBias: Float = 0
+    private(set) var biasRange: ClosedRange<Float> = -2...2
+    /// Average input level while recording video, 0…1.
+    private(set) var audioLevel: Float = 0
 
     nonisolated let session = AVCaptureSession()
     private let worker = CameraWorker()
+    private var meterTask: Task<Void, Never>?
 
     func configure(forVideo: Bool, preferProRes: Bool) async {
         guard await Self.authorize(.video) else {
@@ -28,14 +45,29 @@ final class CameraController {
             return
         }
         if forVideo { _ = await Self.authorize(.audio) }
-        let session = session
-        let result = await worker.configure(session: session, forVideo: forVideo, preferProRes: preferProRes)
+        let result = await worker.configure(session: session, forVideo: forVideo, preferProRes: preferProRes, lensID: currentLensID)
+        apply(result)
+    }
+
+    func selectLens(_ lens: Lens, forVideo: Bool, preferProRes: Bool) async {
+        guard lens.id != currentLensID, !isRecording else { return }
+        currentLensID = lens.id
+        let result = await worker.configure(session: session, forVideo: forVideo, preferProRes: preferProRes, lensID: lens.id, force: true)
+        apply(result)
+    }
+
+    private func apply(_ result: CameraWorker.ConfigureResult) {
         switch result {
         case .failure(let message):
             state = .unavailable(message)
         case .success(let info):
             rawSupported = info.rawSupported
             videoCodecLabel = info.codec
+            lenses = info.lenses
+            currentLensID = info.lensID
+            biasRange = info.biasRange
+            exposureBias = 0
+            isLocked = false
             state = .ready
         }
     }
@@ -45,8 +77,22 @@ final class CameraController {
         worker.queue.async { if session.isRunning { session.stopRunning() } }
     }
 
-    /// Takes a photo. `completion` gets the unsigned file, its format and a description
-    /// of the capture settings, or an error.
+    /// Focuses and meters at `point` (device coordinates, 0…1). With `lock`, holds focus and
+    /// exposure there until the next tap.
+    func focus(at point: CGPoint, lock: Bool) {
+        isLocked = lock
+        exposureBias = 0
+        worker.focus(at: point, lock: lock)
+    }
+
+    func setExposureBias(_ bias: Float) {
+        let clamped = min(max(bias, biasRange.lowerBound), biasRange.upperBound)
+        exposureBias = clamped
+        worker.setExposureBias(clamped)
+    }
+
+    /// Takes a photo. `completion` gets the unsigned file's format and a description of the
+    /// capture settings, or an error.
     func capturePhoto(raw: Bool, to url: URL, completion: @escaping @MainActor @Sendable (Result<(MediaFormat, [String: String]), Error>) -> Void) {
         worker.capturePhoto(raw: raw, to: url) { result in
             Task { @MainActor in completion(result) }
@@ -56,10 +102,13 @@ final class CameraController {
     func startRecording(to url: URL, completion: @escaping @MainActor @Sendable (Result<(TimeInterval, [String: String]), Error>) -> Void) {
         isRecording = true
         recordingStarted = Date()
+        startMetering()
         worker.startRecording(to: url) { [weak self] result in
             Task { @MainActor in
                 self?.isRecording = false
                 self?.recordingStarted = nil
+                self?.meterTask?.cancel()
+                self?.audioLevel = 0
                 completion(result)
             }
         }
@@ -67,6 +116,18 @@ final class CameraController {
 
     func stopRecording() {
         worker.stopRecording()
+    }
+
+    private func startMetering() {
+        meterTask?.cancel()
+        meterTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                let db = await self.worker.audioPower()
+                self.audioLevel = db.map { max(0, min(1, ($0 + 60) / 60)) } ?? 0
+                try? await Task.sleep(for: .milliseconds(80))
+            }
+        }
     }
 
     static func authorize(_ media: AVMediaType) async -> Bool {
@@ -81,7 +142,13 @@ final class CameraController {
 /// Owns the capture outputs and does all session work on one serial queue.
 private final class CameraWorker: NSObject, @unchecked Sendable {
     // @unchecked: every mutable property is touched only on `queue`.
-    struct Info: Sendable { var rawSupported: Bool; var codec: String }
+    struct Info: Sendable {
+        var rawSupported: Bool
+        var codec: String
+        var lenses: [CameraController.Lens]
+        var lensID: String
+        var biasRange: ClosedRange<Float>
+    }
     enum ConfigureResult: Sendable { case success(Info), failure(String) }
 
     let queue = DispatchQueue(label: "org.amirite.jackdaw.camera")
@@ -94,27 +161,53 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
     private var movieSettings: [String: String] = [:]
     private var configuredForVideo: Bool?
 
-    func configure(session: AVCaptureSession, forVideo: Bool, preferProRes: Bool) async -> ConfigureResult {
+    private static let physicalTypes: [AVCaptureDevice.DeviceType] = [.builtInUltraWideCamera, .builtInWideAngleCamera, .builtInTelephotoCamera]
+
+    func configure(session: AVCaptureSession, forVideo: Bool, preferProRes: Bool, lensID: String?, force: Bool = false) async -> ConfigureResult {
         await withCheckedContinuation { continuation in
             queue.async {
-                continuation.resume(returning: self.configureOnQueue(session: session, forVideo: forVideo, preferProRes: preferProRes))
+                continuation.resume(returning: self.configureOnQueue(session: session, forVideo: forVideo, preferProRes: preferProRes, lensID: lensID, force: force))
             }
         }
     }
 
-    private func configureOnQueue(session: AVCaptureSession, forVideo: Bool, preferProRes: Bool) -> ConfigureResult {
-        if configuredForVideo == forVideo {
-            if !session.isRunning { session.startRunning() }
-            return .success(Info(rawSupported: rawFormat != nil, codec: codecLabel))
+    private func availableLenses() -> [AVCaptureDevice] {
+        AVCaptureDevice.DiscoverySession(deviceTypes: Self.physicalTypes, mediaType: .video, position: .back).devices
+    }
+
+    private func lensInfo(_ devices: [AVCaptureDevice]) -> [CameraController.Lens] {
+        guard let wide = devices.first(where: { $0.deviceType == .builtInWideAngleCamera }) else { return [] }
+        let wideFOV = Double(wide.activeFormat.videoFieldOfView)
+        return devices.map { device in
+            let factor = wideFOV / Double(device.activeFormat.videoFieldOfView)
+            let label: String
+            switch device.deviceType {
+            case .builtInUltraWideCamera: label = ".5"
+            case .builtInWideAngleCamera: label = "1"
+            default: label = factor.rounded() >= 2 ? String(Int(factor.rounded())) : String(format: "%.1f", factor)
+            }
+            let name = device.deviceType == .builtInUltraWideCamera ? "Ultra Wide"
+                : device.deviceType == .builtInTelephotoCamera ? "Telephoto" : "Wide"
+            return CameraController.Lens(id: device.uniqueID, label: label, name: name)
         }
-        guard let camera = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) else {
+    }
+
+    private func configureOnQueue(session: AVCaptureSession, forVideo: Bool, preferProRes: Bool, lensID: String?, force: Bool) -> ConfigureResult {
+        let devices = availableLenses()
+        if configuredForVideo == forVideo, !force, let current = videoInput?.device {
+            if !session.isRunning { session.startRunning() }
+            return .success(info(devices: devices, current: current))
+        }
+        guard let camera = devices.first(where: { $0.uniqueID == lensID })
+                ?? devices.first(where: { $0.deviceType == .builtInWideAngleCamera }) else {
             return .failure("No camera on this device. The dictaphone still works.")
         }
 
         session.beginConfiguration()
         defer { session.commitConfiguration() }
 
-        if videoInput == nil {
+        if videoInput?.device.uniqueID != camera.uniqueID {
+            if let old = videoInput { session.removeInput(old); videoInput = nil }
             guard let input = try? AVCaptureDeviceInput(device: camera), session.canAddInput(input) else {
                 return .failure("The camera could not be opened.")
             }
@@ -148,10 +241,61 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
             photoOutput.maxPhotoQualityPrioritization = .quality
             if photoOutput.isAutoDeferredPhotoDeliverySupported { photoOutput.isAutoDeferredPhotoDeliveryEnabled = false }
         }
+        resetFocus(camera)
         configuredForVideo = forVideo
         if !session.isRunning { session.startRunning() }
-        return .success(Info(rawSupported: rawFormat != nil, codec: codecLabel))
+        return .success(info(devices: devices, current: camera))
     }
+
+    private func info(devices: [AVCaptureDevice], current: AVCaptureDevice) -> Info {
+        Info(rawSupported: rawFormat != nil, codec: codecLabel, lenses: lensInfo(devices), lensID: current.uniqueID,
+             biasRange: current.minExposureTargetBias...current.maxExposureTargetBias)
+    }
+
+    // MARK: Focus and exposure
+
+    private func resetFocus(_ device: AVCaptureDevice) {
+        guard (try? device.lockForConfiguration()) != nil else { return }
+        if device.isFocusModeSupported(.continuousAutoFocus) { device.focusMode = .continuousAutoFocus }
+        if device.isExposureModeSupported(.continuousAutoExposure) { device.exposureMode = .continuousAutoExposure }
+        device.setExposureTargetBias(0)
+        device.unlockForConfiguration()
+    }
+
+    func focus(at point: CGPoint, lock: Bool) {
+        queue.async {
+            guard let device = self.videoInput?.device, (try? device.lockForConfiguration()) != nil else { return }
+            if device.isFocusPointOfInterestSupported { device.focusPointOfInterest = point }
+            if device.isExposurePointOfInterestSupported { device.exposurePointOfInterest = point }
+            // Lock by focusing once at the point and then holding (.autoFocus / .autoExpose
+            // settle and stay); unlocked, keep tracking continuously from that point.
+            let focus: AVCaptureDevice.FocusMode = lock ? .autoFocus : .continuousAutoFocus
+            let exposure: AVCaptureDevice.ExposureMode = lock ? .autoExpose : .continuousAutoExposure
+            if device.isFocusModeSupported(focus) { device.focusMode = focus }
+            if device.isExposureModeSupported(exposure) { device.exposureMode = exposure }
+            device.setExposureTargetBias(0)
+            device.unlockForConfiguration()
+        }
+    }
+
+    func setExposureBias(_ bias: Float) {
+        queue.async {
+            guard let device = self.videoInput?.device, (try? device.lockForConfiguration()) != nil else { return }
+            device.setExposureTargetBias(bias)
+            device.unlockForConfiguration()
+        }
+    }
+
+    func audioPower() async -> Float? {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                let channel = self.movieOutput.connection(with: .audio)?.audioChannels.first
+                continuation.resume(returning: channel?.averagePowerLevel)
+            }
+        }
+    }
+
+    // MARK: Capture
 
     /// Bayer RAW only: Apple ProRAW is excluded because it is the output of the
     /// computational pipeline, not the sensor.
@@ -171,10 +315,24 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
         }
     }
 
+    private func describe(_ device: AVCaptureDevice?) -> [String: String] {
+        guard let device else { return [:] }
+        var out: [String: String] = [
+            "camera": "\(device.localizedName) (physical)",
+            "exposure_duration_s": String(format: "%.5f", device.exposureDuration.seconds),
+            "iso": String(format: "%.0f", device.iso),
+            "lens_position": String(format: "%.3f", device.lensPosition),
+            "focus_exposure": device.focusMode == .continuousAutoFocus ? "auto" : "locked at point"
+        ]
+        if device.exposureTargetBias != 0 { out["exposure_bias_ev"] = String(format: "%+.1f", device.exposureTargetBias) }
+        return out
+    }
+
     func capturePhoto(raw: Bool, to url: URL, completion: @escaping @Sendable (Result<(MediaFormat, [String: String]), Error>) -> Void) {
         queue.async {
             let settings: AVCapturePhotoSettings
-            var described: [String: String] = ["camera": "back wide (physical)", "flash": "off"]
+            var described = self.describe(self.videoInput?.device)
+            described["flash"] = "off"
             let format: MediaFormat
             if raw, let rawType = self.rawFormat {
                 settings = AVCapturePhotoSettings(rawPixelFormatType: rawType)
@@ -193,11 +351,6 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
                 settings.isAutoContentAwareDistortionCorrectionEnabled = false
                 described["distortion_correction"] = "off"
             }
-            if let device = self.videoInput?.device {
-                described["exposure_duration_s"] = String(format: "%.5f", device.exposureDuration.seconds)
-                described["iso"] = String(format: "%.0f", device.iso)
-                described["lens_position"] = String(format: "%.3f", device.lensPosition)
-            }
             let handler = PhotoHandler(url: url, format: format, settings: described) { id, result in
                 self.queue.async { self.photoHandlers[id] = nil }
                 completion(result)
@@ -210,11 +363,9 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
     func startRecording(to url: URL, completion: @escaping @Sendable (Result<(TimeInterval, [String: String]), Error>) -> Void) {
         queue.async {
             self.movieHandler = completion
-            var described: [String: String] = [
-                "camera": "back wide (physical)",
-                "stabilization": "off",
-                "codec": self.codecLabel
-            ]
+            var described = self.describe(self.videoInput?.device)
+            described["stabilization"] = "off"
+            described["codec"] = self.codecLabel
             if let format = self.videoInput?.device.activeFormat {
                 let dims = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
                 described["resolution"] = "\(dims.width)x\(dims.height)"

@@ -68,6 +68,9 @@ final class AudioRecorder: NSObject {
         }
     }
 
+    /// Seconds recorded so far, from the recorder's own clock.
+    var currentTime: TimeInterval { recorder?.currentTime ?? 0 }
+
     func stop() {
         recorder?.stop()
     }

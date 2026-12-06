@@ -115,7 +115,7 @@ final class AppModel {
         if !signed.isEmpty { await reload() } else { pendingCount = pending.count }
     }
 
-    func captureContext(at date: Date, location: CaptureLocation?, duration: TimeInterval? = nil, settings captureSettings: [String: String]) -> CaptureContext {
+    func captureContext(at date: Date, location: CaptureLocation?, duration: TimeInterval? = nil, settings captureSettings: [String: String], markers: [TimeInterval] = []) -> CaptureContext {
         CaptureContext(
             capturedAt: date,
             location: location,
@@ -123,7 +123,8 @@ final class AppModel {
             systemVersion: "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)",
             appVersion: appVersion,
             duration: duration,
-            captureSettings: captureSettings
+            captureSettings: captureSettings,
+            markers: markers.isEmpty ? nil : markers
         )
     }
 
@@ -174,6 +175,7 @@ final class AppModel {
         settings.signerOrganization = anon.organization
         settings.signerCountry = anon.country
         identity = nil
+        ThumbnailCache.shared.clear()
         try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
         await reload()
         await loadIdentity()
