@@ -5,7 +5,9 @@ let package = Package(
     name: "JackdawKit",
     platforms: [.iOS(.v18), .macOS(.v15)],
     products: [
-        .library(name: "JackdawKit", targets: ["JackdawKit"])
+        .library(name: "JackdawKit", targets: ["JackdawKit"]),
+        // No C2PA: small enough for the lock-screen capture extension.
+        .library(name: "JackdawCore", targets: ["JackdawCore"])
     ],
     dependencies: [
         // Content Authenticity Initiative bindings to c2pa-rs. Pinned exactly: a
@@ -13,13 +15,14 @@ let package = Package(
         .package(url: "https://github.com/contentauth/c2pa-swift.git", exact: "0.1.0")
     ],
     targets: [
+        .target(name: "JackdawCore"),
         .target(
             name: "JackdawKit",
-            dependencies: [.product(name: "C2PA", package: "c2pa-swift")]
+            dependencies: ["JackdawCore", .product(name: "C2PA", package: "c2pa-swift")]
         ),
         .testTarget(
             name: "JackdawKitTests",
-            dependencies: ["JackdawKit"]
+            dependencies: ["JackdawKit", "JackdawCore"]
         )
     ]
 )
