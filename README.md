@@ -7,6 +7,11 @@ with as little processing as the hardware allows, and signs every capture with
 [C2PA Content Credentials](https://c2pa.org) the moment it is made. The aim is to
 capture reality, and to be able to prove later that it was not changed.
 
+Jackdaw is the field companion to [Darkh](https://github.com/amiriteorg/darkh), the OSINT
+workbench that traces a claim back to the earliest material it can find. Darkh works
+backwards from what was posted; Jackdaw makes first-hand originals that carry their own
+proof from the moment of capture.
+
 ## What it does
 
 | | Capture | Signed as |
@@ -15,6 +20,7 @@ capture reality, and to be able to prove later that it was not changed.
 | **Video** | Physical wide camera, stabilization off (it crops and warps frames), ProRes 422 HQ where the device has it, otherwise HEVC, 4K. | QuickTime |
 | **Dictaphone** | Uncompressed 24-bit / 48 kHz PCM in `.measurement` mode: no automatic gain, noise suppression or voice processing. Keeps recording with the screen locked. | WAV |
 | **Transcription** | On-device speech recognition only; it refuses rather than send audio to a server. Bound to the recording by its SHA-256. | (sidecar) |
+| **Verify** | Check the Content Credentials of any file (from Files, from Photos as the original bytes, or sent with *Open in…*): intact or altered, who signed it, what it declares, including AI generation. Exports a JSON report; stores nothing. | |
 | **Export** | Evidence bundle (zip): the signed originals byte for byte, `SHA256SUMS`, the signer's certificate chain, each file's Content Credentials as JSON, metadata and custody log, transcripts, and a README telling the recipient how to verify. | |
 
 **Built for speed.** The app opens on the viewfinder. One shutter, three modes
@@ -22,6 +28,15 @@ capture reality, and to be able to prove later that it was not changed.
 returns immediately; signing happens behind it, so you can keep shooting.
 Siri and Shortcuts can open the app straight into the dictaphone and start recording,
 which also works from the Action button.
+
+**From the lock screen.** The *Jackdaw Capture* control (Control Center, lock screen or
+Action button) opens Jackdaw's camera over the lock screen without unlocking. That camera
+can't reach the signing key, so it saves each capture with its SHA-256; at the next unlock
+the app checks the hash, then signs, and records both in the manifest and custody log.
+
+**Protection.** An optional PIN guards the evidence list, export and settings; capture
+never waits for it. A **duress PIN** unlocks normally after silently erasing every
+capture and the signing key, and *Erase everything now* does the same on demand.
 
 ## How signing works
 
@@ -53,12 +68,19 @@ is excluded from iCloud backup and stored with iOS data protection
 
 ```
 App/                      SwiftUI app (iOS 18+)
+  Verify/                 verify any file
+  Security/               app PIN, duress PIN
   Capture/                camera pipeline, capture screen
   Dictaphone/             PCM recorder, on-device transcriber
   Library/                evidence list, detail, verification, export
   Settings/
   Shared/                 app model, settings, location, App Intents
-Packages/JackdawKit/     signing, verification, store, inbox, export (tested on macOS)
+Extensions/
+  LockedCapture/          camera over the lock screen (LockedCameraCapture)
+  Controls/               Control Center / lock screen / Action button control
+  Shared/                 the capture intent all three targets share
+Packages/JackdawKit/      JackdawKit: signing, verification, store, inbox, export, wipe
+                          JackdawCore: models and hashing, no C2PA (used by the extension)
 project.yml               XcodeGen spec (the .xcodeproj is generated, not committed)
 ```
 
