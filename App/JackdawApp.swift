@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct MoriartyApp: App {
+struct JackdawApp: App {
     @State private var model = AppModel()
     @State private var router = CaptureRouter.shared
 
@@ -12,6 +12,10 @@ struct MoriartyApp: App {
                 .environment(router)
                 .preferredColorScheme(.dark)
                 .task { await model.start() }
+                .onOpenURL { url in
+                    guard url.isFileURL else { return }
+                    router.verifyURL = (try? ReceivedFile(copying: url).url) ?? url
+                }
         }
     }
 }

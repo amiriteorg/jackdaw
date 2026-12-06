@@ -63,7 +63,7 @@ public final class SigningIdentity: @unchecked Sendable {
 
         /// Deliberately anonymous: a certificate is embedded in every file the app signs.
         public static let anonymous = SubjectInfo(
-            commonName: "Moriarty Field Device", organization: "Moriarty", country: "ZZ"
+            commonName: "Jackdaw Field Device", organization: "Jackdaw", country: "ZZ"
         )
     }
 

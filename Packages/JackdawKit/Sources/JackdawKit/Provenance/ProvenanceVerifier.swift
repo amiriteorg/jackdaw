@@ -1,5 +1,6 @@
 import C2PA
 import Foundation
+import UniformTypeIdentifiers
 
 /// The result of reading back a file's Content Credentials.
 public struct VerificationReport: Sendable, Hashable {
@@ -19,6 +20,24 @@ public struct VerificationReport: Sendable, Hashable {
         public var explanation: String?
     }
 
+    /// One entry of the active manifest's `c2pa.actions` assertion.
+    public struct Action: Sendable, Hashable {
+        public var action: String
+        public var digitalSourceType: String?
+        public var softwareAgent: String?
+        public var when: String?
+
+        /// True when the signer itself declares the content as made or altered by a
+        /// generative model (IPTC digital source types for algorithmic media).
+        public var declaresGenerativeAI: Bool {
+            guard let type = digitalSourceType?.lowercased() else { return false }
+            return type.hasSuffix("/trainedalgorithmicmedia")
+                || type.hasSuffix("/compositewithtrainedalgorithmicmedia")
+                || type.hasSuffix("/algorithmicmedia")
+                || type.hasSuffix("/compositesynthetic")
+        }
+    }
+
     public var state: State
     public var activeManifestLabel: String?
     public var issuer: String?
@@ -30,6 +49,17 @@ public struct VerificationReport: Sendable, Hashable {
     public var failures: [Status]
     public var informational: [Status]
     public var rawJSON: String
+    public var title: String? = nil
+    public var actions: [Action] = []
+    /// Number of ingredients (earlier assets this one was made from) in the active manifest.
+    public var ingredientCount: Int = 0
+    /// Number of manifests in the store: more than one means a recorded edit history.
+    public var manifestCount: Int = 0
+    /// True when the active manifest carries this app's capture assertion.
+    public var isOwnCapture: Bool = false
+
+    /// True when any action in the active manifest declares generative-AI content.
+    public var declaresGenerativeAI: Bool { actions.contains(where: \.declaresGenerativeAI) }
 
     /// A report for a file that could not be read at all.
     public static func unreadable(_ reason: String) -> VerificationReport {
@@ -44,6 +74,18 @@ public enum ProvenanceVerifier {
     /// Status codes that mean "the signer's certificate is not on a trust list".
     /// They are expected for this app's self-signed identity and do not mean tampering.
     static let trustCodes: Set<String> = ["signingCredential.untrusted"]
+
+    /// The format string to hand the reader for `url`, or nil when c2pa-rs can't read
+    /// that kind of file. The reader takes file extensions as well as MIME types.
+    public static func format(forFileAt url: URL) -> String? {
+        let supported = Set(Reader.supportedMimeTypes.map { $0.lowercased() })
+        let ext = url.pathExtension.lowercased()
+        if !ext.isEmpty, supported.contains(ext) { return ext }
+        if let mime = UTType(filenameExtension: ext)?.preferredMIMEType?.lowercased(), supported.contains(mime) {
+            return mime
+        }
+        return nil
+    }
 
     public static func verify(fileAt url: URL, mimeType: String) throws -> VerificationReport {
         let json: String
@@ -66,6 +108,26 @@ public enum ProvenanceVerifier {
         let manifest = active.flatMap { manifests?[$0] as? [String: Any] }
         let signature = manifest?["signature_info"] as? [String: Any]
         let generator = (manifest?["claim_generator_info"] as? [[String: Any]])?.first
+        let assertions = manifest?["assertions"] as? [[String: Any]] ?? []
+        let actions: [VerificationReport.Action] = assertions
+            .filter { ($0["label"] as? String)?.hasPrefix("c2pa.actions") == true }
+            .flatMap { (($0["data"] as? [String: Any])?["actions"] as? [[String: Any]]) ?? [] }
+            .map { entry in
+                let agent: String?
+                if let name = entry["softwareAgent"] as? String {
+                    agent = name
+                } else if let info = entry["softwareAgent"] as? [String: Any] {
+                    agent = [info["name"] as? String, info["version"] as? String].compactMap { $0 }.joined(separator: " ")
+                } else {
+                    agent = nil
+                }
+                return VerificationReport.Action(
+                    action: entry["action"] as? String ?? "",
+                    digitalSourceType: entry["digitalSourceType"] as? String,
+                    softwareAgent: agent,
+                    when: entry["when"] as? String
+                )
+            }
 
         let statuses = (object["validation_status"] as? [[String: Any]] ?? []).map {
             VerificationReport.Status(code: $0["code"] as? String ?? "", explanation: $0["explanation"] as? String)
@@ -91,7 +153,12 @@ public enum ProvenanceVerifier {
                 .compactMap { $0 }.joined(separator: " "),
             failures: failures,
             informational: informational,
-            rawJSON: json
+            rawJSON: json,
+            title: manifest?["title"] as? String,
+            actions: actions,
+            ingredientCount: (manifest?["ingredients"] as? [Any])?.count ?? 0,
+            manifestCount: manifests?.count ?? 0,
+            isOwnCapture: assertions.contains { ($0["label"] as? String) == ManifestFactory.captureAssertionLabel }
         )
     }
 }

@@ -1,5 +1,5 @@
 import Foundation
-import MoriartyKit
+import JackdawKit
 import Observation
 
 /// User preferences. Defaults favour raw data and the journalist's safety: location is
@@ -40,8 +40,8 @@ final class AppSettings {
 
     var subject: SigningIdentity.SubjectInfo {
         SigningIdentity.SubjectInfo(
-            commonName: signerName.trimmingCharacters(in: .whitespaces).isEmpty ? "Moriarty Field Device" : signerName,
-            organization: signerOrganization.trimmingCharacters(in: .whitespaces).isEmpty ? "Moriarty" : signerOrganization,
+            commonName: signerName.trimmingCharacters(in: .whitespaces).isEmpty ? "Jackdaw Field Device" : signerName,
+            organization: signerOrganization.trimmingCharacters(in: .whitespaces).isEmpty ? "Jackdaw" : signerOrganization,
             country: String(signerCountry.uppercased().prefix(2))
         )
     }

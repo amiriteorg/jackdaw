@@ -1,5 +1,5 @@
 import CoreLocation
-import MoriartyKit
+import JackdawKit
 
 /// Keeps a recent location fix while location recording is on, so the shutter never
 /// waits for GPS. Runs only while the setting is enabled.

@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 enum Fixtures {
     static func tempDirectory() throws -> URL {
         let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("moriarty-tests-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("jackdaw-tests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }

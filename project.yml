@@ -1,4 +1,4 @@
-name: Moriarty
+name: Jackdaw
 options:
   bundleIdPrefix: com.amiriteorg
   deploymentTarget:
@@ -12,19 +12,25 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     DEVELOPMENT_TEAM: ""
 packages:
-  MoriartyKit:
-    path: Packages/MoriartyKit
+  JackdawKit:
+    path: Packages/JackdawKit
 targets:
-  Moriarty:
+  Jackdaw:
     type: application
     platform: iOS
     sources:
       - path: App
+      - path: Extensions/Shared
     dependencies:
-      - package: MoriartyKit
+      - package: JackdawKit
+        product: JackdawKit
+      - package: JackdawKit
+        product: JackdawCore
+      - target: JackdawLockedCapture
+      - target: JackdawControls
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.amiriteorg.moriarty
+        PRODUCT_BUNDLE_IDENTIFIER: com.amiriteorg.jackdaw
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_STYLE: Automatic
         ENABLE_PREVIEWS: YES
@@ -34,7 +40,7 @@ targets:
     info:
       path: App/Info.plist
       properties:
-        CFBundleDisplayName: Moriarty
+        CFBundleDisplayName: Jackdaw
         UILaunchScreen: {}
         UIApplicationSupportsIndirectInputEvents: true
         UIRequiresFullScreen: true
@@ -42,8 +48,56 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown]
         UIBackgroundModes: [audio]
+        LSSupportsOpeningDocumentsInPlace: false
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Media to verify
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [public.image, public.movie, public.audio, com.adobe.pdf]
+        NSPhotoLibraryUsageDescription: Jackdaw reads a photo or video you pick to check its Content Credentials. It does not copy your library.
         ITSAppUsesNonExemptEncryption: false
-        NSCameraUsageDescription: Moriarty records photos and video and signs them with Content Credentials the moment they are captured.
-        NSMicrophoneUsageDescription: Moriarty records audio for the dictaphone and for video, and signs each recording when it stops.
-        NSSpeechRecognitionUsageDescription: Moriarty transcribes recordings on this device. Audio is never sent to a server.
-        NSLocationWhenInUseUsageDescription: Only when you turn it on, Moriarty records where a capture was made inside its signed Content Credentials.
+        NSCameraUsageDescription: Jackdaw records photos and video and signs them with Content Credentials the moment they are captured.
+        NSMicrophoneUsageDescription: Jackdaw records audio for the dictaphone and for video, and signs each recording when it stops.
+        NSSpeechRecognitionUsageDescription: Jackdaw transcribes recordings on this device. Audio is never sent to a server.
+        NSLocationWhenInUseUsageDescription: Only when you turn it on, Jackdaw records where a capture was made inside its signed Content Credentials.
+
+  JackdawLockedCapture:
+    type: extensionkit-extension
+    platform: iOS
+    sources:
+      - path: Extensions/LockedCapture
+      - path: Extensions/Shared
+      - path: App/Capture/CameraController.swift
+      - path: App/Capture/CameraPreview.swift
+    dependencies:
+      - package: JackdawKit
+        product: JackdawCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.amiriteorg.jackdaw.lockedcapture
+        CODE_SIGN_STYLE: Automatic
+    info:
+      path: Extensions/LockedCapture/Info.plist
+      properties:
+        CFBundleDisplayName: Jackdaw
+        EXAppExtensionAttributes:
+          EXExtensionPointIdentifier: com.apple.securecapture
+        NSCameraUsageDescription: Jackdaw records photos and video from the lock screen; they are signed with Content Credentials at the next unlock.
+        NSMicrophoneUsageDescription: Jackdaw records audio with video from the lock screen.
+
+  JackdawControls:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Extensions/Controls
+      - path: Extensions/Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.amiriteorg.jackdaw.controls
+        CODE_SIGN_STYLE: Automatic
+    info:
+      path: Extensions/Controls/Info.plist
+      properties:
+        CFBundleDisplayName: Jackdaw Controls
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension

@@ -1,5 +1,5 @@
 @preconcurrency import AVFoundation
-import MoriartyKit
+import JackdawCore
 import Observation
 import UIKit
 
@@ -24,7 +24,7 @@ final class CameraController {
 
     func configure(forVideo: Bool, preferProRes: Bool) async {
         guard await Self.authorize(.video) else {
-            state = .unavailable("Camera access is off. Turn it on in Settings › Moriarty.")
+            state = .unavailable("Camera access is off. Turn it on in Settings › Jackdaw.")
             return
         }
         if forVideo { _ = await Self.authorize(.audio) }
@@ -84,7 +84,7 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
     struct Info: Sendable { var rawSupported: Bool; var codec: String }
     enum ConfigureResult: Sendable { case success(Info), failure(String) }
 
-    let queue = DispatchQueue(label: "com.amiriteorg.moriarty.camera")
+    let queue = DispatchQueue(label: "com.amiriteorg.jackdaw.camera")
     private let photoOutput = AVCapturePhotoOutput()
     private let movieOutput = AVCaptureMovieFileOutput()
     private var videoInput: AVCaptureDeviceInput?

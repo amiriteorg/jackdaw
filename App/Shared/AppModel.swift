@@ -1,5 +1,6 @@
 import Foundation
-import MoriartyKit
+import JackdawKit
+import LockedCameraCapture
 import Observation
 import UIKit
 
@@ -7,6 +8,7 @@ import UIKit
 @MainActor @Observable
 final class AppModel {
     let settings = AppSettings()
+    let appLock = AppLock()
     private(set) var items: [EvidenceItem] = []
     private(set) var pendingCount = 0
     private(set) var identity: SigningIdentity?
@@ -21,7 +23,7 @@ final class AppModel {
     init() {
         let fm = FileManager.default
         let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Moriarty", isDirectory: true)
+            .appendingPathComponent("Jackdaw", isDirectory: true)
         scratch = fm.temporaryDirectory.appendingPathComponent("captures", isDirectory: true)
         try? fm.createDirectory(at: scratch, withIntermediateDirectories: true)
         // Evidence stays on this device: no iCloud backup of originals or keys.
@@ -85,7 +87,19 @@ final class AppModel {
         }
     }
 
+    /// Moves captures made from the lock screen into the inbox, then clears each
+    /// lock-screen session once it is empty.
+    func importLockedCaptures() async {
+        let manager = LockedCameraCaptureManager.shared
+        for folder in manager.sessionContentURLs {
+            _ = await LockedCaptureImporter.importAll(from: folder, into: inbox)
+            let left = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            if left.isEmpty { try? await manager.invalidateSessionContent(at: folder) }
+        }
+    }
+
     func processInbox() async {
+        await importLockedCaptures()
         if identity == nil { await loadIdentity() }
         guard let identity, UIApplication.shared.isProtectedDataAvailable else {
             pendingCount = await inbox.pending().count
@@ -144,17 +158,29 @@ final class AppModel {
         return zip
     }
 
+    /// Erases all evidence, queued captures, scratch and export files, and the signing
+    /// key, and resets the certificate name (it can identify the journalist). The PIN
+    /// stays, so after a duress wipe the app looks exactly as before, only empty.
+    @discardableResult
+    func panicWipe() async -> PanicWipe.Report {
+        let tmp = FileManager.default.temporaryDirectory
+        let directories = [store.root, inbox.root, identityStore.directory, scratch, tmp]
+        let identityStore = identityStore
+        let report = await Task.detached {
+            PanicWipe.wipe(directories: directories) { try identityStore.destroyKey() }
+        }.value
+        let anon = SigningIdentity.SubjectInfo.anonymous
+        settings.signerName = anon.commonName
+        settings.signerOrganization = anon.organization
+        settings.signerCountry = anon.country
+        identity = nil
+        try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        await reload()
+        await loadIdentity()
+        return report
+    }
+
     func reissueCertificate() async {
         await loadIdentity()
-    }
-}
-
-enum DeviceInfo {
-    static var modelIdentifier: String {
-        var info = utsname()
-        uname(&info)
-        return withUnsafeBytes(of: &info.machine) { raw in
-            String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
-        }
     }
 }
