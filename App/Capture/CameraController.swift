@@ -39,13 +39,88 @@ final class CameraController {
     /// Average input level while recording video, 0…1.
     private(set) var audioLevel: Float = 0
 
+    /// Frames are flowing. False while iOS has interrupted the camera (another app, memory or
+    /// heat pressure, a call) or after the capture service failed, even though `state` stays
+    /// ready; the capture screen offers a restart when this stays false.
+    private(set) var isStreaming = false
+    /// Why the camera is interrupted, when iOS says.
+    private(set) var interruption: String?
+
     nonisolated let session = AVCaptureSession()
     private let worker = CameraWorker()
     private var meterTask: Task<Void, Never>?
     private var appleLog = false
+    /// The last configuration asked for, so the camera can be rebuilt as it was.
+    private var lastRequest: (forVideo: Bool, video: VideoFormat)?
+    private var observers: [NSObjectProtocol] = []
+    private var recoveryAttempts = 0
+
+    init() {
+        let center = NotificationCenter.default
+        let session = session
+        // Handlers get the interruption reason, the only part of a note they read.
+        func on(_ name: Notification.Name, _ handle: @escaping @MainActor (Int?) -> Void) {
+            observers.append(center.addObserver(forName: name, object: session, queue: .main) { note in
+                let reason = note.userInfo?[AVCaptureSessionInterruptionReasonKey] as? Int
+                MainActor.assumeIsolated { handle(reason) }
+            })
+        }
+        on(AVCaptureSession.didStartRunningNotification) { [weak self] _ in
+            self?.isStreaming = true
+            self?.interruption = nil
+            self?.recoveryAttempts = 0
+        }
+        on(AVCaptureSession.didStopRunningNotification) { [weak self] _ in self?.isStreaming = false }
+        on(AVCaptureSession.wasInterruptedNotification) { [weak self] raw in
+            self?.isStreaming = false
+            self?.interruption = raw.flatMap(AVCaptureSession.InterruptionReason.init).map(Self.describe)
+        }
+        on(AVCaptureSession.interruptionEndedNotification) { [weak self] _ in
+            self?.interruption = nil
+            self?.isStreaming = self?.session.isRunning ?? false
+        }
+        on(AVCaptureSession.runtimeErrorNotification) { [weak self] _ in
+            // The capture service failed or was reset (for example under memory pressure).
+            // The worker tries to start the session again at once; if frames don't come
+            // back, rebuild it, a few times with growing pauses.
+            self?.isStreaming = false
+            self?.scheduleRecovery()
+        }
+    }
+
+    private func scheduleRecovery() {
+        guard recoveryAttempts < 3 else { return }
+        recoveryAttempts += 1
+        let delay = Double(1 << (recoveryAttempts - 1))
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard let self, !self.isStreaming, !self.isRecording else { return }
+            await self.recover()
+        }
+    }
+
+    /// Rebuilds the capture pipeline with the last configuration: inputs, outputs and all.
+    func recover() async {
+        guard let last = lastRequest, !isRecording else { return }
+        let result = await worker.configure(session: session, forVideo: last.forVideo, video: last.video, appleLog: appleLog,
+                                            lensID: currentLensID, force: true)
+        apply(result)
+        if session.isRunning { isStreaming = true }
+    }
+
+    private static func describe(_ reason: AVCaptureSession.InterruptionReason) -> String {
+        switch reason {
+        case .videoDeviceNotAvailableInBackground: "in the background"
+        case .audioDeviceInUseByAnotherClient, .videoDeviceInUseByAnotherClient: "in use by another app"
+        case .videoDeviceNotAvailableWithMultipleForegroundApps: "not available while another app is on screen"
+        case .videoDeviceNotAvailableDueToSystemPressure: "paused by iOS: the phone is too hot or busy"
+        default: "paused by iOS"
+        }
+    }
 
     func configure(forVideo: Bool, video: VideoFormat, appleLog: Bool = false) async {
         self.appleLog = appleLog
+        lastRequest = (forVideo, video)
         guard await Self.authorize(.video) else {
             state = .unavailable("Camera access is off. Turn it on in Settings › Jackdaw.")
             return
@@ -53,6 +128,7 @@ final class CameraController {
         if forVideo { _ = await Self.authorize(.audio) }
         let result = await worker.configure(session: session, forVideo: forVideo, video: video, appleLog: appleLog, lensID: currentLensID)
         apply(result)
+        isStreaming = session.isRunning && interruption == nil
     }
 
     func selectLens(_ lens: Lens, forVideo: Bool, video: VideoFormat) async {
@@ -157,7 +233,7 @@ enum CameraError: LocalizedError {
     case notStreaming
     var errorDescription: String? {
         switch self {
-        case .notStreaming: "The camera isn't streaming right now. Wait a moment and try again; if it persists, switch to HEVC in Settings."
+        case .notStreaming: "The camera isn't delivering frames. Restarting it didn't help; close Jackdaw and open it again. If it happens with ProRes, try HEVC."
         }
     }
 }

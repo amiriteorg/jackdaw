@@ -26,6 +26,8 @@ struct CaptureScreen: View {
     @State private var savedBrightness: CGFloat?
     @State private var toast: String?
     @State private var liveActivity = RecordingActivityController()
+    /// The camera is configured but no frames have come for a while.
+    @State private var stalled = false
 
     enum Gate: String, Identifiable { case library, settings; var id: String { rawValue } }
 
@@ -47,6 +49,9 @@ struct CaptureScreen: View {
                 HorizonLevel().ignoresSafeArea()
             }
             if let focus, mode != .audio { FocusIndicator(mark: focus, bias: camera.exposureBias) }
+            if stalled, mode != .audio, camera.state == .ready, !busy {
+                CameraStalled(reason: camera.interruption) { Task { await camera.recover() } }
+            }
             if flash { Color.white.opacity(0.55).ignoresSafeArea().allowsHitTesting(false) }
             VStack(spacing: 0) {
                 hud
@@ -98,6 +103,16 @@ struct CaptureScreen: View {
             Button("OK", role: .cancel) {}
         } message: { Text(error ?? "") }
         .task(id: mode) { focus = nil; await configureForMode() }
+        // A black viewfinder with no word is the worst outcome: after a moment without
+        // frames, say so and offer a restart.
+        .task(id: camera.isStreaming) {
+            stalled = false
+            guard !camera.isStreaming else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            if !Task.isCancelled { stalled = !camera.isStreaming }
+        }
+        // Coming back from the library: make sure the camera is running.
+        .onChange(of: showLibrary) { _, open in if !open { Task { await configureForMode() } } }
         #if DEBUG
         .task { await runSelfTestIfRequested() }
         #endif
@@ -368,7 +383,7 @@ struct CaptureScreen: View {
         }
     }
 
-    private func takePhoto() {
+    private func takePhoto(retried: Bool = false) {
         let capturedAt = Date()
         let fix = model.settings.recordLocation ? location.current : nil
         let raw = model.settings.photoFormat == .raw
@@ -378,6 +393,11 @@ struct CaptureScreen: View {
         Task { try? await Task.sleep(for: .milliseconds(70)); flash = false }
 
         camera.capturePhoto(raw: raw, to: url) { result in
+            if case .failure(let failure) = result, case CameraError.notStreaming = failure, !retried {
+                // Rebuild the pipeline and try the same shot once more before giving up.
+                Task { await camera.recover(); takePhoto(retried: true) }
+                return
+            }
             switch result {
             case .success(let (format, settings)):
                 model.submit(file: url, kind: .photo, format: format,
@@ -391,13 +411,17 @@ struct CaptureScreen: View {
         }
     }
 
-    private func startVideo() {
+    private func startVideo(retried: Bool = false) {
         let capturedAt = Date()
         let fix = model.settings.recordLocation ? location.current : nil
         let url = model.newScratchURL(extension: "mov")
         markers = []
         UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
         camera.startRecording(to: url) { result in
+            if case .failure(let failure) = result, case CameraError.notStreaming = failure, !retried {
+                Task { await camera.recover(); startVideo(retried: true) }
+                return
+            }
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             let marks = markers
             switch result {
@@ -523,6 +547,30 @@ struct HUDTag: View {
         case .attention: Theme.attention
         case .warning: Theme.live
         }
+    }
+}
+
+/// Shown over a viewfinder that has stopped delivering frames.
+private struct CameraStalled: View {
+    let reason: String?
+    let restart: () -> Void
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "video.slash").font(.system(size: 26, weight: .light))
+            Text("Camera stopped").font(.headline)
+            Text(reason.map { "The camera is \($0)." } ?? "iOS stopped the camera. Recordings and photos already taken are safe.")
+                .font(.footnote).foregroundStyle(Theme.secondary).multilineTextAlignment(.center)
+            Button("Restart camera", action: restart)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.black)
+                .padding(.horizontal, 20).frame(height: 44)
+                .background(Theme.primary, in: Capsule())
+        }
+        .foregroundStyle(Theme.primary)
+        .padding(24)
+        .frame(maxWidth: 300)
+        .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 }
 
