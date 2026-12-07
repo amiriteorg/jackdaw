@@ -193,6 +193,29 @@ final class JackdawUITests: XCTestCase {
         app.buttons["Show as list"].tap()
     }
 
+    func testStarredItemsHaveTheirOwnFilter() {
+        seededLibrary()
+        let rows = app.buttons.matching(NSPredicate(format: "label CONTAINS ' KB' OR label CONTAINS ' MB'"))
+        XCTAssertGreaterThan(rows.count, 1)
+        rows.element(boundBy: 1).swipeRight()
+        app.buttons["Star"].tap()
+        let chip = app.buttons["Starred"]
+        XCTAssertTrue(chip.waitForExistence(timeout: 5), "no Starred filter after starring")
+        chip.tap()
+        let starred = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Starred' AND (label CONTAINS ' KB' OR label CONTAINS ' MB')"))
+        XCTAssertTrue(starred.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(rows.count, 1, "the filter shows only the starred item")
+        snap("starred-filter")
+        // Unstar it from the viewer: the filter empties.
+        app.buttons["Show as grid"].tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'photo' OR label BEGINSWITH 'audio'")).firstMatch.tap()
+        app.buttons["Unstar"].tap()
+        XCTAssertTrue(app.buttons["Star"].waitForExistence(timeout: 5))
+        app.buttons["Close"].tap()
+        app.buttons["Show as list"].tap()
+        app.buttons["Starred"].tap()
+    }
+
     func testGridSelectModeSelectsInPlace() {
         app.terminate()
         app.launchArguments = ["-JackdawUITestReset", "-JackdawSeed"]

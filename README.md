@@ -25,7 +25,8 @@ proof from the moment of capture.
 
 **Professional tools, out of the way.** Tap to focus, hold for AE/AF lock, drag for
 exposure compensation; a physical lens picker; the volume buttons as a shutter; a framing
-grid; storage left shown as recording time. While recording: markers (signed into the
+grid with a horizon level; storage left shown as recording time. The tags along the top are
+controls: format, location and a focus lock change there, without opening Settings. While recording: markers (signed into the
 manifest, and seekable later), a discreet mode that blacks out the screen, and a level
 meter. The Dynamic Island and Lock Screen show the recording with Mark and Stop.
 
@@ -34,8 +35,9 @@ the capture signed before it, inside its signed manifest. The library shows whet
 sequence is unbroken, where captures were removed, and any link that doesn't match.
 
 **Viewer.** A full-screen gallery across the library: swipe between items, a filmstrip to
-jump, pinch to zoom (full resolution once zoomed), video with frame stepping and audio with a
-waveform scrubber. Each item's hash and signature are re-checked as it opens.
+jump, pinch or double-tap to zoom where you touch (full resolution once zoomed), video with
+frame stepping and audio with a waveform scrubber; markers jump to their moment. Each item's
+hash and signature are re-checked as it opens.
 
 **Covered copies.** Paint over faces, number plates or text in a photo (Vision finds faces
 and text to start from; drag to add more) and save the result as a new signed JPEG. The
@@ -44,8 +46,9 @@ manifest names the source by SHA-256 only, not as an ingredient: an ingredient w
 the source's whole manifest (location, device, thumbnail). The original stays untouched, and
 the copy takes no place in the sequence.
 
-**Folders.** File items under a folder; filter by it, select all, export. Folders are listed in
-exports and are not part of any signed file.
+**Folders and stars.** File items under a folder and star the key ones; filter by either,
+select (in the list or the grid), export. Folders and stars are listed in exports and are not
+part of any signed file.
 
 **Nothing lost.** A recording cut off by a crash or a dead battery is repaired at the next
 launch (WAV header sizes rewritten; samples untouched) and signed, marked as recovered.
