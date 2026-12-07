@@ -198,8 +198,9 @@ private struct GalleryPage: View {
                     Theme.dotText(CaptureScreen.clock(playback.map { $0.time } ?? 0), size: 52)
                         .foregroundStyle(Theme.primary)
                         .accessibilityLabel("Position")
-                        .accessibilityValue(CaptureScreen.clock(playback?.time ?? 0))
+                        .accessibilityValue("\(CaptureScreen.spoken(playback?.time ?? 0)) of \(CaptureScreen.spoken(item.duration ?? 0))")
                     Text("of \(CaptureScreen.clock(item.duration ?? 0))").font(Theme.mono(.caption)).foregroundStyle(Theme.secondary)
+                        .accessibilityHidden(true)  // the position above says it
                     if let playback, let marks = item.markers, !marks.isEmpty {
                         MarkerChips(markers: marks) { playback.seek(to: $0) }
                     }
@@ -453,7 +454,7 @@ struct MarkerChips: View {
                     .background(.white.opacity(0.08), in: Capsule())
                     .contentShape(Capsule())
                 }
-                .accessibilityLabel("Marker \(index + 1), \(CaptureScreen.clock(time))")
+                .accessibilityLabel("Marker \(index + 1), at \(CaptureScreen.spoken(time))")
                 .accessibilityHint("Jumps there")
             }
         }

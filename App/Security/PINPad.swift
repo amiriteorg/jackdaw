@@ -5,6 +5,8 @@ import SwiftUI
 /// watching can't tell which was entered.
 struct PINPad: View {
     let title: String
+    /// When the next PIN may be tried, after too many wrong ones; nil when now.
+    var retryAt: () -> Date? = { nil }
     let onSubmit: (String) async -> Bool
     @Environment(\.dismiss) private var dismiss
     @State private var pin = ""
@@ -27,15 +29,30 @@ struct PINPad: View {
                     }
                 }
                 .modifier(Shake(attempts: wrong))
-                SecureField("", text: $pin)
+                .accessibilityElement()
+                .accessibilityLabel(pin.isEmpty ? "No digits entered" : "\(pin.count) digits entered")
+                SecureField("PIN", text: $pin)
                     .keyboardType(.numberPad)
                     .textContentType(.oneTimeCode)
                     .focused($focused)
                     .frame(width: 1, height: 1).opacity(0.01)
+                    .accessibilityLabel("PIN")
                     .onChange(of: pin) { _, value in pin = String(value.filter(\.isNumber).prefix(12)) }
-                Button(checking ? "Checking…" : "Unlock") { submit() }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(pin.count < 4 || checking)
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    let until = retryAt()
+                    VStack(spacing: 12) {
+                        Button(checking ? "Checking…" : "Unlock") { submit() }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(pin.count < 4 || checking || until != nil)
+                        if let until {
+                            Text("Too many wrong PINs. Try again in \(Self.remaining(until.timeIntervalSince(context.date))).")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                                .padding(.horizontal, 32)
+                        }
+                    }
+                }
                 Spacer()
                 Spacer()
             }
@@ -47,7 +64,18 @@ struct PINPad: View {
         }
     }
 
+    static func remaining(_ seconds: TimeInterval) -> String {
+        let formatter = DateComponentsFormatter()
+        formatter.allowedUnits = seconds >= 60 ? [.hour, .minute] : [.second]
+        formatter.unitsStyle = .full
+        formatter.maximumUnitCount = 2
+        // Round up so "0 minutes" never shows while a wait is still running.
+        let shown = seconds >= 60 ? (seconds / 60).rounded(.up) * 60 : max(1, seconds.rounded(.up))
+        return formatter.string(from: shown) ?? ""
+    }
+
     private func submit() {
+        guard retryAt() == nil else { return }
         checking = true
         let entered = pin
         Task {

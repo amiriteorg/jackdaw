@@ -42,4 +42,22 @@ struct PanicWipeTests {
         #expect(PINLock.hash("4821", rounds: 1_000).salt != PINLock.hash("4821", rounds: 1_000).salt)
         #expect(!PINLock().isEnabled)
     }
+
+    @Test("Wrong PINs: free tries, then a wait that grows; a clock set back doesn't shorten it")
+    func throttle() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        for failures in 0..<5 {
+            #expect(PINLock.wait(failures: failures, lastFailure: now, now: now) == 0)
+        }
+        #expect(PINLock.wait(failures: 5, lastFailure: now, now: now) == 60)
+        #expect(PINLock.wait(failures: 5, lastFailure: now, now: now.addingTimeInterval(45)) == 15)
+        #expect(PINLock.wait(failures: 5, lastFailure: now, now: now.addingTimeInterval(61)) == 0)
+        #expect(PINLock.wait(failures: 6, lastFailure: now, now: now) == 300)
+        #expect(PINLock.wait(failures: 7, lastFailure: now, now: now) == 900)
+        #expect(PINLock.wait(failures: 8, lastFailure: now, now: now) == 3600)
+        #expect(PINLock.wait(failures: 40, lastFailure: now, now: now) == 3600)
+        // Clock moved back an hour: the full wait applies again, not a negative one.
+        #expect(PINLock.wait(failures: 5, lastFailure: now, now: now.addingTimeInterval(-3600)) == 60)
+        #expect(PINLock.wait(failures: 5, lastFailure: nil, now: now) == 0)
+    }
 }

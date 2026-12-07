@@ -260,7 +260,7 @@ final class JackdawUITests: XCTestCase {
         XCTAssertTrue(audio.waitForExistence(timeout: 10))
         audio.tap()
         // The seeded recording has markers at 3.2 s and 9.5 s.
-        let marker = app.buttons["Marker 2, 00:09"]
+        let marker = app.buttons["Marker 2, at 9 seconds"]
         XCTAssertTrue(marker.waitForExistence(timeout: 10), "marker chips missing")
         marker.tap()
         XCTAssertTrue(app.staticTexts["00:00:09.5"].waitForExistence(timeout: 5), "did not jump to the marker")
@@ -330,6 +330,29 @@ final class JackdawUITests: XCTestCase {
         snap("recovered-history")
     }
 
+    func testDictaphoneStartedAtLaunchIsNotTakenForAnInterruptedOne() {
+        // Siri's "Start recording" on a cold launch: the recording starts while launch
+        // recovery looks for recordings the last run left behind, in the same folder.
+        app.terminate()
+        app.launchArguments = ["-JackdawUITestReset", "-JackdawStartDictaphone"]
+        app.launch()
+        app.tap()
+        XCTAssertTrue(app.buttons["Stop"].waitForExistence(timeout: 10), "recording did not start at launch")
+        Thread.sleep(forTimeInterval: 4)
+        app.buttons["Stop"].tap()
+        XCTAssertFalse(app.alerts.firstMatch.waitForExistence(timeout: 3), "stopping showed an error")
+        openLibrary()
+        let cell = waitForSignedItem()
+        let rows = app.buttons.matching(NSPredicate(format: "label CONTAINS ' KB' OR label CONTAINS ' MB'"))
+        XCTAssertEqual(rows.count, 1, "the one recording became more than one item")
+        cell.tap()
+        XCTAssertTrue(intactBadge.waitForExistence(timeout: 10))
+        for _ in 0..<6 { app.swipeUp() }
+        snap("launch-dictaphone-detail")
+        let note = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'recovered after the app stopped'")).firstMatch
+        XCTAssertFalse(note.exists, "a recording made now was filed as recovered from a past run")
+    }
+
     func testSecondPINOpensAnEmptyLibrary() {
         recordAudio(seconds: 2)
         openLibrary()
@@ -365,6 +388,10 @@ final class JackdawUITests: XCTestCase {
     }
 
     func testTenWrongPINsClearTheLibraryWhenEnabled() {
+        // Ten in a row needs the growing wait after the fifth switched off; the wait has its own test.
+        app.terminate()
+        app.launchArguments = ["-JackdawUITestReset", "-JackdawNoPINWait"]
+        app.launch()
         recordAudio(seconds: 2)
         openLibrary()
         _ = waitForSignedItem()
@@ -397,6 +424,42 @@ final class JackdawUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Library"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Nothing here yet"].waitForExistence(timeout: 5), "ten wrong PINs did not clear the library")
         snap("after-ten-wrong-pins")
+    }
+
+    func testFiveWrongPINsMakeTheNextOneWait() {
+        app.buttons["Settings"].tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        let setPIN = app.buttons["Set app PIN"]
+        scrollTo(setPIN)
+        setPIN.tap()
+        enterNewPIN("4821")
+        app.buttons["Done"].tap()
+
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+        Thread.sleep(forTimeInterval: 1.5)
+        libraryButton.tap()
+        XCTAssertTrue(app.staticTexts["Enter PIN"].waitForExistence(timeout: 5))
+        let wait = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Too many wrong PINs'")).firstMatch
+        for _ in 0..<4 {
+            app.typeText("1111")
+            app.buttons["Unlock"].tap()
+            Thread.sleep(forTimeInterval: 0.8)
+        }
+        XCTAssertFalse(wait.exists, "four wrong PINs should not make anyone wait")
+        app.typeText("1111")
+        app.buttons["Unlock"].tap()
+        XCTAssertTrue(wait.waitForExistence(timeout: 5), "no wait after five wrong PINs")
+        snap("pin-wait")
+        // Even the right PIN can't get in until the wait is over, and it survives a relaunch.
+        app.typeText("4821")
+        XCTAssertFalse(app.buttons["Unlock"].isEnabled)
+        app.terminate()
+        app.launchArguments = []
+        app.launch()
+        libraryButton.tap()
+        XCTAssertTrue(wait.waitForExistence(timeout: 5), "the wait did not survive a relaunch")
     }
 
     func testHoldToClearEmptiesTheLibrary() {

@@ -37,7 +37,14 @@ public actor CaptureInbox {
     public func enqueue(file: URL, kind: EvidenceItem.Kind, format: MediaFormat, context: CaptureContext) throws -> Entry {
         let entry = Entry(id: UUID(), kind: kind, format: format, context: context, attempts: 0, lastError: nil)
         try FileManager.default.moveItem(at: file, to: mediaURL(entry))
-        try write(entry)
+        do {
+            try write(entry)
+        } catch {
+            // Media with no entry is never listed or signed (a full disk can do this). Put it
+            // back where it was, where launch recovery finds it.
+            try? FileManager.default.moveItem(at: mediaURL(entry), to: file)
+            throw error
+        }
         return entry
     }
 

@@ -160,16 +160,17 @@ final class AudioRecorder: NSObject {
         if successfully, let url {
             completion?(.success((url, duration, settingsDescription)))
         } else {
-            completion?(.failure(error ?? RecorderError.couldNotStart))
+            completion?(.failure(error ?? RecorderError.stoppedEarly))
         }
     }
 
     enum RecorderError: LocalizedError {
-        case permissionDenied, couldNotStart
+        case permissionDenied, couldNotStart, stoppedEarly
         var errorDescription: String? {
             switch self {
             case .permissionDenied: "Microphone access is off. Turn it on in Settings › Jackdaw."
             case .couldNotStart: "The recording could not start."
+            case .stoppedEarly: "The recorder stopped unexpectedly."
             }
         }
     }

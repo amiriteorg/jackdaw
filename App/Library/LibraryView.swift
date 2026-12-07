@@ -311,6 +311,7 @@ struct EvidenceRow: View {
                     .clipShape(RoundedRectangle(cornerRadius: 5))
                 if let duration = item.duration {
                     Text(CaptureScreen.clock(duration))
+                        .accessibilityLabel(CaptureScreen.spoken(duration))
                         .font(.system(size: 9, weight: .semibold, design: .monospaced))
                         .padding(.horizontal, 3).padding(.vertical, 1)
                         .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 2))
@@ -377,6 +378,7 @@ struct StatusGlyphs: View {
             if let marks = item.markers, !marks.isEmpty {
                 Label("\(marks.count)", systemImage: "flag.fill").labelStyle(.titleAndIcon)
                     .font(.caption2.monospacedDigit()).foregroundStyle(Theme.attention)
+                    .accessibilityLabel(marks.count == 1 ? "1 marker" : "\(marks.count) markers")
             }
             if item.transcript != nil { glyph("text.quote", .secondary, "Transcribed") }
             if item.custody.contains(where: { $0.action == .exported }) { glyph("arrow.up.forward.square", .secondary, "Exported") }
@@ -468,8 +470,10 @@ private struct GridCell: View {
     private var accessibility: String {
         var parts = ["\(item.kind.rawValue), \(Theme.clockTime(item.createdAt))"]
         if item.isStarred { parts.append("starred") }
-        if let duration = item.duration { parts.append(CaptureScreen.clock(duration)) }
-        if let badge { parts.append(badge.replacingOccurrences(of: "⚑", with: "markers ")) }
+        if let duration = item.duration { parts.append(CaptureScreen.spoken(duration)) }
+        if item.derivedFrom != nil { parts.append("copy") }
+        else if item.mimeType == MediaFormat.dng.mimeType { parts.append("RAW") }
+        if let count = item.markers?.count, count > 0 { parts.append(count == 1 ? "1 marker" : "\(count) markers") }
         return parts.joined(separator: ", ")
     }
 }

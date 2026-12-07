@@ -6,6 +6,16 @@ import Foundation
 final class RecordingActivityController {
     private var activity: Activity<RecordingAttributes>?
 
+    /// A recording Live Activity left by a run that ended mid-recording (killed, crashed)
+    /// would show "Recording" with a running clock and dead buttons. Call at launch.
+    nonisolated static func endLeftovers() {
+        Task.detached {
+            for leftover in Activity<RecordingAttributes>.activities {
+                await leftover.end(nil, dismissalPolicy: .immediate)
+            }
+        }
+    }
+
     func start(mode: String, at date: Date) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         end()

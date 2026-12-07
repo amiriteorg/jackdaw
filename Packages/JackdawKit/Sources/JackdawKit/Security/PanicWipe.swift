@@ -69,10 +69,30 @@ public struct PINLock: Sendable {
 
     public var isEnabled: Bool { unlock != nil }
 
+    /// Both hashes are always derived, so the time a check takes doesn't tell someone
+    /// watching whether the duress PIN, the real one or a wrong one was entered.
     public func check(_ pin: String) -> Outcome {
-        if let duress, Self.matches(pin, duress) { return .duress }
-        if let unlock, Self.matches(pin, unlock) { return .unlocked }
+        let isDuress = duress.map { Self.matches(pin, $0) } ?? false
+        let isUnlock = unlock.map { Self.matches(pin, $0) } ?? false
+        if isDuress { return .duress }
+        if isUnlock { return .unlocked }
         return .wrong
+    }
+
+    /// Seconds left before another PIN may be tried. Four wrong PINs are free; then the
+    /// wait grows like the iPhone's own passcode: 1 minute, 5, 15, then an hour each.
+    /// A clock set earlier than the last failure restarts the full wait rather than ending it.
+    public static func wait(failures: Int, lastFailure: Date?, now: Date = Date()) -> TimeInterval {
+        guard let lastFailure, failures >= 5 else { return 0 }
+        let delay: TimeInterval = switch failures {
+        case 5: 60
+        case 6: 300
+        case 7: 900
+        default: 3600
+        }
+        let elapsed = now.timeIntervalSince(lastFailure)
+        guard elapsed >= 0 else { return delay }
+        return max(0, delay - elapsed)
     }
 
     public static func hash(_ pin: String, rounds: Int = 210_000) -> Hash {

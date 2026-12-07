@@ -1,4 +1,5 @@
 import AppIntents
+import Foundation
 import Observation
 
 enum CaptureMode: String, CaseIterable, Identifiable, AppEnum {
@@ -32,6 +33,19 @@ final class CaptureRouter {
     /// Set by the capture screen while it records. Intents don't switch modes meanwhile:
     /// switching reconfigures or stops the camera and would cut the recording.
     var isRecording = false
+
+    @ObservationIgnored private var cameraIntentObserver: NSObjectProtocol?
+
+    init() {
+        cameraIntentObserver = NotificationCenter.default.addObserver(
+            forName: .jackdawCameraCaptureIntent, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                let router = CaptureRouter.shared
+                if !router.isRecording, router.mode == .audio { router.mode = .photo }
+            }
+        }
+    }
 }
 
 struct OpenCaptureIntent: AppIntent {
