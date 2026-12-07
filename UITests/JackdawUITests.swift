@@ -30,6 +30,9 @@ final class JackdawUITests: XCTestCase {
         add(shot)
     }
 
+    /// The INTACT badge: text on the details screen, a button (to the details) in the viewer.
+    var intactBadge: XCUIElement { app.descendants(matching: .any).matching(NSPredicate(format: "label == 'INTACT'")).firstMatch }
+
     var libraryButton: XCUIElement { app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Library'")).firstMatch }
 
     func recordAudio(seconds: Double, mark: Bool = false) {
@@ -81,7 +84,7 @@ final class JackdawUITests: XCTestCase {
         let cell = waitForSignedItem()
         snap("library")
         cell.tap()
-        XCTAssertTrue(app.staticTexts["INTACT"].waitForExistence(timeout: 10), "item did not verify as intact")
+        XCTAssertTrue(intactBadge.waitForExistence(timeout: 10), "item did not verify as intact")
         XCTAssertTrue(app.staticTexts["Marker 1"].exists, "marker missing from the item")
         snap("detail")
         // Player: play, pause, jump to the marker.
@@ -106,7 +109,7 @@ final class JackdawUITests: XCTestCase {
         snap("grid")
         cell.tap()
         // The grid opens the full-screen gallery, which checks the item as it opens.
-        XCTAssertTrue(app.staticTexts["INTACT"].waitForExistence(timeout: 10))
+        XCTAssertTrue(intactBadge.waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["Details"].exists)
         snap("gallery-audio")
         app.buttons["Close"].tap()
@@ -133,6 +136,61 @@ final class JackdawUITests: XCTestCase {
         app.buttons["Cancel"].tap()
         XCTAssertTrue(app.buttons["Harbour"].waitForExistence(timeout: 5), "folder chip missing")
         snap("folders")
+    }
+
+    func seededLibrary() {
+        app.terminate()
+        app.launchArguments = ["-JackdawUITestReset", "-JackdawSeed"]
+        app.launch()
+        openLibrary()
+        // The seed is three photos then a recording; wait for the last one.
+        let audio = app.buttons.matching(NSPredicate(format: "label CONTAINS 'WAV'")).firstMatch
+        XCTAssertTrue(audio.waitForExistence(timeout: 30), "seed did not finish signing")
+    }
+
+    func testSelectionDropsItemsAFilterHides() {
+        seededLibrary()
+        app.buttons["Select"].tap()
+        app.buttons["Select all"].tap()
+        XCTAssertTrue(app.navigationBars["4 selected"].waitForExistence(timeout: 5))
+        app.buttons["Audio"].tap()
+        // Delete and Export act on the selection; it must not include photos no longer shown.
+        XCTAssertTrue(app.navigationBars["1 selected"].waitForExistence(timeout: 5), "hidden items stayed selected")
+        app.buttons["Cancel"].tap()
+        app.buttons["All"].tap()
+    }
+
+    func testViewerItemMovedOutOfTheFolderCanStillBeDeleted() {
+        seededLibrary()
+        app.buttons["Show as grid"].tap()
+        let photo = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'photo'")).firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 10))
+        photo.tap()
+        app.buttons["Folder"].tap()
+        app.buttons["New folder…"].tap()
+        let field = app.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("Dock")
+        app.buttons["File"].tap()
+        app.buttons["Close"].tap()
+        // Library filtered to the folder: one photo. Open it and take it out of the folder.
+        app.buttons["Dock"].tap()
+        XCTAssertTrue(photo.waitForExistence(timeout: 5))
+        let label = photo.label
+        photo.tap()
+        XCTAssertTrue(app.buttons["Details"].waitForExistence(timeout: 5))
+        app.buttons["Folder"].tap()
+        app.buttons["Remove from folder"].tap()
+        // It no longer matches the folder the viewer was opened on, but the bar still acts on it.
+        app.buttons["Delete"].tap()
+        let confirm = app.sheets.buttons["Delete"].exists
+            ? app.sheets.buttons["Delete"]
+            : app.buttons.matching(NSPredicate(format: "label == 'Delete'")).element(boundBy: 1)
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.tap()
+        XCTAssertTrue(app.buttons[label].waitForNonExistence(timeout: 5), "delete did nothing")
+        if app.buttons["Close"].exists { app.buttons["Close"].tap() }
+        app.buttons["Show as list"].tap()
     }
 
     func testGridSelectModeSelectsInPlace() {
@@ -192,11 +250,11 @@ final class JackdawUITests: XCTestCase {
         let format = app.buttons["Photo format, JPEG"]
         XCTAssertTrue(format.waitForExistence(timeout: 5), "format tag is not a control")
         format.tap()
-        XCTAssertTrue(app.buttons["Framing grid"].waitForExistence(timeout: 5))
-        app.buttons["Framing grid"].tap()
+        XCTAssertTrue(app.buttons["Grid and level"].waitForExistence(timeout: 5))
+        app.buttons["Grid and level"].tap()
         // The change lands in Settings too.
         app.buttons["Settings"].tap()
-        let grid = app.switches["Framing grid"]
+        let grid = app.switches["Grid and level"]
         XCTAssertTrue(grid.waitForExistence(timeout: 5))
         XCTAssertEqual(grid.value as? String, "1")
         snap("settings-after-quick-toggle")
@@ -211,7 +269,7 @@ final class JackdawUITests: XCTestCase {
         if !photo.waitForExistence(timeout: 3) { app.buttons["Show as grid"].tap() }
         XCTAssertTrue(photo.waitForExistence(timeout: 20), "seeded photos did not appear")
         photo.tap()
-        XCTAssertTrue(app.staticTexts["INTACT"].waitForExistence(timeout: 10))
+        XCTAssertTrue(intactBadge.waitForExistence(timeout: 10))
         app.buttons["Cover"].tap()
         app.buttons["Text"].tap()
         let save = app.buttons["Save copy"]
@@ -221,7 +279,7 @@ final class JackdawUITests: XCTestCase {
         snap("cover-areas")
         save.tap()
         XCTAssertTrue(app.staticTexts["COPY"].waitForExistence(timeout: 20), "gallery did not move to the copy")
-        XCTAssertTrue(app.staticTexts["INTACT"].waitForExistence(timeout: 10), "copy did not verify")
+        XCTAssertTrue(intactBadge.waitForExistence(timeout: 10), "copy did not verify")
         snap("gallery-copy")
         app.buttons["Close"].tap()
         // Copies take no place in the sequence, so it stays unbroken.
@@ -241,7 +299,7 @@ final class JackdawUITests: XCTestCase {
         openLibrary()
         let cell = waitForSignedItem()
         cell.tap()
-        XCTAssertTrue(app.staticTexts["INTACT"].waitForExistence(timeout: 10), "recovered recording did not verify")
+        XCTAssertTrue(intactBadge.waitForExistence(timeout: 10), "recovered recording did not verify")
         snap("recovered-detail")
         let note = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'recovered after the app stopped'")).firstMatch
         for _ in 0..<6 where !note.exists { app.swipeUp() }
