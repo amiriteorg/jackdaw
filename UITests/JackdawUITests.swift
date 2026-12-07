@@ -114,6 +114,27 @@ final class JackdawUITests: XCTestCase {
         app.buttons["Show as list"].tap()
     }
 
+    func testSelectModeSelectsAndFilesIntoAFolder() {
+        app.terminate()
+        app.launchArguments = ["-JackdawUITestReset", "-JackdawSeed"]
+        app.launch()
+        openLibrary()
+        _ = waitForSignedItem()
+        app.buttons["Select"].tap()
+        XCTAssertTrue(app.buttons["Select all"].waitForExistence(timeout: 5), "select mode shows no action bar")
+        app.buttons["Select all"].tap()
+        XCTAssertTrue(app.buttons["Select none"].waitForExistence(timeout: 5), "select all selected nothing")
+        app.buttons["File selected in a folder"].tap()
+        app.buttons["New folder…"].tap()
+        let field = app.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("Harbour")
+        app.buttons["File"].tap()
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(app.buttons["Harbour"].waitForExistence(timeout: 5), "folder chip missing")
+        snap("folders")
+    }
+
     func testCoveredCopyIsSignedWithoutTouchingTheOriginal() {
         app.terminate()
         app.launchArguments = ["-JackdawUITestReset", "-JackdawSeed"]

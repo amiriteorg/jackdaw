@@ -85,7 +85,8 @@ struct LibraryView: View {
                 }
             }
             .navigationTitle("Library")
-            .navigationBarTitleDisplayMode(.large)
+            // Inline: on iOS 26 the large title sat hidden behind the filter bar inset.
+            .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: UUID.self) { id in EvidenceDetailView(id: id) }
             .environment(\.editMode, $editMode)
             .toolbar {
@@ -96,7 +97,17 @@ struct LibraryView: View {
                         .accessibilityLabel(showGrid ? "Show as list" : "Show as grid")
                         .disabled(editMode.isEditing)
                 }
-                ToolbarItem(placement: .topBarTrailing) { EditButton().disabled(model.items.isEmpty) }
+                // An explicit toggle, not EditButton: a toolbar EditButton reads the navigation
+                // stack's edit mode, not this list's, and on iOS 26 it toggled nothing visible.
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(editMode.isEditing ? "Cancel" : "Select") {
+                        withAnimation {
+                            if editMode.isEditing { editMode = .inactive; selection = [] } else { editMode = .active }
+                        }
+                    }
+                    .fontWeight(editMode.isEditing ? .semibold : .regular)
+                    .disabled(model.items.isEmpty)
+                }
                 if editMode.isEditing {
                     ToolbarItemGroup(placement: .bottomBar) {
                         Button(role: .destructive) { confirmDelete = selection } label: { Image(systemName: "trash") }

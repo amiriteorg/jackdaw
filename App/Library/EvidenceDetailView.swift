@@ -120,7 +120,8 @@ struct EvidenceDetailView: View {
                 }
             }
             HashBars(hex: item.sha256, height: 22)
-            Text(item.sha256.uppercased())
+            // Two fixed halves: left to wrap, the text system hyphenates the hash mid-string.
+            Text(item.sha256.uppercased().prefix(32) + "\n" + item.sha256.uppercased().dropFirst(32))
                 .font(Theme.mono(.caption2))
                 .foregroundStyle(Theme.secondary)
                 .textSelection(.enabled)

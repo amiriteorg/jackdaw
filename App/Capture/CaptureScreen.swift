@@ -194,7 +194,9 @@ struct CaptureScreen: View {
             }
         }
         .padding(.leading, 16)
-        .padding(.trailing, 6)
+        // The settings button's 44 pt hit area insets its circle by 8 pt; without it
+        // (while recording), the last tag needs the full 16 pt to mirror the leading edge.
+        .padding(.trailing, busy ? 16 : 8)
         .frame(height: 48)
     }
 
