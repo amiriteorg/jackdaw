@@ -348,6 +348,17 @@ struct EvidenceDetailView: View {
         }
     }
 
+    /// A 64-digit hash in a history line, as upper-case groups of eight: it wraps between
+    /// groups, never inside one with an inserted hyphen that reads as part of the hash.
+    static func groupingHashes(_ text: String) -> String {
+        text.replacing(/\b[0-9a-fA-F]{64}\b/) { match in
+            let hex = match.output.uppercased()
+            return stride(from: 0, to: 64, by: 8).map { i in
+                String(hex[hex.index(hex.startIndex, offsetBy: i)..<hex.index(hex.startIndex, offsetBy: i + 8)])
+            }.joined(separator: " ")
+        }
+    }
+
     private func custody(_ item: EvidenceItem) -> some View {
         Card {
             Eyebrow("History")
@@ -365,7 +376,7 @@ struct EvidenceDetailView: View {
                                 Text(event.at, format: .dateTime.hour().minute().second()).font(Theme.mono(.caption2)).foregroundStyle(Theme.secondary)
                             }
                             if !event.detail.isEmpty {
-                                Text(event.detail).font(.caption2).foregroundStyle(Theme.secondary).textSelection(.enabled)
+                                Text(Self.groupingHashes(event.detail)).font(.caption2).foregroundStyle(Theme.secondary).textSelection(.enabled)
                             }
                         }
                         .padding(.bottom, 12)

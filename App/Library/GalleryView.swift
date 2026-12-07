@@ -16,8 +16,14 @@ struct GalleryView: View {
     @State private var exporting = false
     @State private var actionError: String?
     @State private var checks: [UUID: StateBadge.State] = [:]
+    /// Items opened in this viewer stay in it even once they stop matching the library's
+    /// filter (moved to another folder, a covered copy that fails the search), so the page
+    /// shown is always the item the bar acts on.
+    @State private var seen: Set<UUID> = []
 
-    private var items: [EvidenceItem] { model.items.filter(include).sorted { $0.createdAt > $1.createdAt } }
+    private var items: [EvidenceItem] {
+        model.items.filter { include($0) || seen.contains($0.id) || $0.id == current }.sorted { $0.createdAt > $1.createdAt }
+    }
     private var item: EvidenceItem? { model.items.first { $0.id == current } }
 
     var body: some View {
@@ -46,11 +52,12 @@ struct GalleryView: View {
         }
         .statusBarHidden(!chrome)
         .preferredColorScheme(.dark)
-        .task(id: current) { await check(current) }
+        .task(id: current) { seen.insert(current); await check(current) }
         .sheet(isPresented: $showInfo) {
             NavigationStack {
                 EvidenceDetailView(id: current)
                     .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Close") { showInfo = false } } }
+                    .navigationDestination(for: UUID.self) { id in EvidenceDetailView(id: id) }
             }
         }
         .fullScreenCover(item: $covering) { item in
@@ -82,7 +89,11 @@ struct GalleryView: View {
                 CircleButton(symbol: "info", label: "Details") { showInfo = true }
             }
             HStack(spacing: 6) {
-                StateBadge(state: checks[item.id] ?? .unknown, verifying: checks[item.id] == nil)
+                Button { showInfo = true } label: {
+                    StateBadge(state: checks[item.id] ?? .unknown, verifying: checks[item.id] == nil)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Shows what was checked")
                 Tag(text: ItemFormat.label(item))
                 if let link = item.sequence { Tag(text: "#\(link.number)") }
                 if item.derivedFrom != nil { Tag(text: "COPY") }

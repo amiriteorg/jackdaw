@@ -67,7 +67,7 @@ struct LibraryView: View {
                     }
                     .pickerStyle(.segmented)
                     if !model.folders.isEmpty { FolderChips(folders: model.folders, selection: $folder) }
-                    if !model.items.isEmpty { SequenceStatus(audit: SequenceAudit(items: model.items)) }
+                    if !model.items.isEmpty { SequenceStatus(audit: SequenceAudit(items: model.items), totalBytes: model.items.reduce(0) { $0 + $1.byteCount }) }
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 8)
@@ -148,11 +148,15 @@ struct LibraryView: View {
                 }, current: start.id)
             }
             .onChange(of: model.folders) { _, folders in if let f = folder, !folders.contains(f) { folder = nil } }
+            // Actions apply to what is selected and showing: drop picks hidden by a filter.
+            .onChange(of: visible.map(\.id)) { _, ids in selection.formIntersection(ids) }
             .alert("Export failed", isPresented: Binding(get: { exportError != nil }, set: { if !$0 { exportError = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: { Text(exportError ?? "") }
             .refreshable { await model.processInbox(); await model.reload() }
         }
+        // Export copies whose share sheet never showed (the library closed first) go now.
+        .onDisappear { model.cleanUpTemporaryFiles() }
     }
 
     // Selection only while editing; otherwise rows navigate normally.
@@ -430,6 +434,8 @@ private struct GridCell: View {
 /// link where a recorded previous hash doesn't match.
 private struct SequenceStatus: View {
     let audit: SequenceAudit
+    /// Space the library's originals take on this device.
+    var totalBytes: Int64 = 0
 
     var body: some View {
         if let range = audit.range {
@@ -437,7 +443,8 @@ private struct SequenceStatus: View {
                 Circle().fill(color).frame(width: 7, height: 7)
                 Text(summary).font(Theme.mono(.caption)).foregroundStyle(Theme.secondary)
                 Spacer(minLength: 0)
-                Text(range.lowerBound == range.upperBound ? "#\(range.lowerBound)" : "#\(range.lowerBound)–\(range.upperBound)")
+                Text((range.lowerBound == range.upperBound ? "#\(range.lowerBound)" : "#\(range.lowerBound)–\(range.upperBound)")
+                     + " · " + ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file))
                     .font(Theme.mono(.caption)).foregroundStyle(Theme.tertiary)
             }
             .padding(.horizontal, 4)
