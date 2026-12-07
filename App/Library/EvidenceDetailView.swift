@@ -22,6 +22,8 @@ struct EvidenceDetailView: View {
     @State private var shareOriginal: URL?
     @State private var covering = false
     @State private var savedCopy: UUID?
+    @State private var editing = false
+    @State private var makingClean = false
     @State private var confirmMaps = false
     @Environment(\.openURL) private var openURL
     @FocusState private var editingNotes: Bool
@@ -62,9 +64,14 @@ struct EvidenceDetailView: View {
             .sheet(item: $shareOriginal) { url in ShareSheet(items: [url]) }
             .fullScreenCover(isPresented: $zoomPhoto) { ZoomablePhoto(url: model.mediaURL(for: item)) }
             .fullScreenCover(isPresented: $covering) { CoverAreasView(item: item) { savedCopy = $0.id } }
+            .sheet(isPresented: $editing) { EditCopyView(item: item) { savedCopy = $0.id } }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
+                        Button { Task { await shareClean(item) } } label: {
+                            Label("Share clean copy", systemImage: "eye.slash")
+                        }
+                        .disabled(makingClean)
                         Button { shareOriginal = model.mediaURL(for: item) } label: {
                             Label("Share original file", systemImage: "doc")
                         }
@@ -75,6 +82,11 @@ struct EvidenceDetailView: View {
                             Divider()
                             Button { covering = true } label: {
                                 Label("Cover areas…", systemImage: "rectangle.dashed.badge.record")
+                            }
+                        } else if item.mimeType == MediaFormat.wav.mimeType || item.mimeType == MediaFormat.quickTime.mimeType {
+                            Divider()
+                            Button { editing = true } label: {
+                                Label(item.kind == .audio ? "Trim or mute…" : "Trim…", systemImage: "scissors")
                             }
                         }
                     } label: { Image(systemName: "square.and.arrow.up") }
@@ -205,7 +217,9 @@ struct EvidenceDetailView: View {
             ("exposure_bias_ev", "Exposure"), ("focus_exposure", "Focus"), ("stabilization", "Stabilization"),
             ("distortion_correction", "Distortion"), ("flash", "Flash"), ("encoding", "Encoding"),
             ("sample_rate_hz", "Sample rate"), ("bit_depth", "Bit depth"), ("audio_session_mode", "Processing"),
-            ("input", "Input"), ("audio", "Audio"), ("format_fallback", "Note"), ("origin", "Origin")
+            ("input", "Input"), ("audio", "Audio"), ("format_fallback", "Note"), ("origin", "Origin"),
+            ("pre_roll", "Pre-roll"), ("interruptions", "Interruptions"), ("ended", "Ended"), ("recovery", "Recovery"),
+            ("sha256_at_capture_check", "Capture hash")
         ]
         var rows: [(String, String)] = []
         for (key, label) in order {
@@ -331,11 +345,25 @@ struct EvidenceDetailView: View {
         }
     }
 
+    /// Makes a clean copy (no location, device or capture details) and opens the share sheet
+    /// on it. The copy stays in the library, signed, like any other copy.
+    private func shareClean(_ item: EvidenceItem) async {
+        makingClean = true
+        defer { makingClean = false }
+        do {
+            let copy = try await model.makeCleanCopy(of: item)
+            savedCopy = copy.id
+            shareOriginal = model.mediaURL(for: copy)
+        } catch {
+            exportError = error.localizedDescription
+        }
+    }
+
     private func copyBanner(_ id: UUID) -> some View {
         NavigationLink(value: id) {
             HStack(spacing: 10) {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.intact)
-                Text("Covered copy saved and signed").foregroundStyle(Theme.primary)
+                Text("Copy saved and signed").foregroundStyle(Theme.primary)
                 Spacer()
                 Text("Open").foregroundStyle(Theme.secondary)
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Theme.tertiary)

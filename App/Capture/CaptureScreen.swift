@@ -136,6 +136,18 @@ struct CaptureScreen: View {
         .onReceive(NotificationCenter.default.publisher(for: .jackdawMarkRecording)) { _ in
             if busy { dropMarker() }
         }
+        // Pre-roll listens only while the dictaphone is on screen, idle and in front.
+        .task(id: model.settings.preRoll && mode == .audio && !busy && !showLibrary && !showSettings
+                  && pinFor == nil && scenePhase == .active) {
+            if model.settings.preRoll && mode == .audio && !busy && !showLibrary && !showSettings
+                && pinFor == nil && scenePhase == .active {
+                // Let a recording that just stopped release the session first.
+                try? await Task.sleep(for: .milliseconds(300))
+                if !Task.isCancelled, !busy { recorder.armPreRoll(seconds: 10) }
+            } else if !recorder.isRecording {
+                recorder.disarmPreRoll()
+            }
+        }
         .onChange(of: router.startRequested, initial: true) { _, requested in
             guard requested else { return }
             // Always consume the request, or the next one wouldn't register as a change.
@@ -843,6 +855,8 @@ private struct AudioPanel: View {
                  ? "Paused by a call. Recording resumes when it ends."
                  : recorder.isRecording
                  ? (recorder.inputName.isEmpty ? "Recording" : recorder.inputName)
+                 : recorder.isPreRolling
+                 ? "Pre-roll on · the last 10 s are kept in memory and start the recording"
                  : "WAV · 24-bit · no processing · runs when locked")
                 .font(.footnote)
                 .foregroundStyle(recorder.isInterrupted ? AnyShapeStyle(Theme.attention) : AnyShapeStyle(.secondary))

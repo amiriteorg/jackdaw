@@ -36,10 +36,11 @@ struct SettingsView: View {
 
                 Section {
                     Toggle("Show on Lock Screen", isOn: $settings.liveActivity)
+                    Toggle("Dictaphone pre-roll", isOn: $settings.preRoll)
                 } header: {
                     Text("Recording")
                 } footer: {
-                    Text("A red dot, the time, and Mark and Stop in the Dynamic Island.")
+                    Text("Lock Screen: a red dot, the time, and Mark and Stop in the Dynamic Island. Pre-roll: while the dictaphone is open, the last 10 seconds are kept in memory and start the recording when you press Record. The microphone is on meanwhile, and iOS shows that it is.")
                 }
 
                 Section {

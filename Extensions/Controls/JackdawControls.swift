@@ -6,6 +6,7 @@ import WidgetKit
 struct JackdawControls: WidgetBundle {
     var body: some Widget {
         JackdawCaptureControl()
+        JackdawDictaphoneControl()
         RecordingLiveActivity()
     }
 }
@@ -20,5 +21,19 @@ struct JackdawCaptureControl: ControlWidget {
         }
         .displayName("Jackdaw Capture")
         .description("Opens the Jackdaw camera from the lock screen.")
+    }
+}
+
+/// One press to a running dictaphone. Opening the app needs the phone unlocked; once
+/// started, the recording carries on with the phone locked again.
+struct JackdawDictaphoneControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "org.amirite.jackdaw.dictaphone") {
+            ControlWidgetButton(action: DictaphoneControlIntent()) {
+                Label("Dictaphone", systemImage: "waveform")
+            }
+        }
+        .displayName("Jackdaw Dictaphone")
+        .description("Starts recording audio in Jackdaw.")
     }
 }
