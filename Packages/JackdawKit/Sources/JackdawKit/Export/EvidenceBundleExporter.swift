@@ -75,6 +75,7 @@ public struct EvidenceBundleExporter: Sendable {
                 entry["edit"] = derived.edit
             }
             if let filed = item.folder { entry["filed_under"] = filed }
+            if item.isStarred { entry["starred"] = "yes" }
             index.append(entry)
             _ = try? await store.update(id: item.id) {
                 $0.appendCustody(CustodyEvent(.exported, at: now, detail: "Export \(bundle.lastPathComponent)"))

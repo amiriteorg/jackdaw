@@ -49,7 +49,7 @@ struct DerivedCopyTests {
         #expect(SequenceAudit(items: try await store.all()).isUnbroken)
     }
 
-    @Test("Items written before folders and copies existed still decode")
+    @Test("Items written before folders, copies and stars existed still decode")
     func oldRecordDecodes() throws {
         let item = EvidenceItem(
             id: UUID(), kind: .audio, createdAt: Date(), fileName: "a.wav", mimeType: "audio/wav", sha256: "ab", byteCount: 1,
@@ -57,9 +57,10 @@ struct DerivedCopyTests {
             title: "t"
         )
         var json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(item)) as! [String: Any]
-        json.removeValue(forKey: "derivedFrom"); json.removeValue(forKey: "folder")
+        json.removeValue(forKey: "derivedFrom"); json.removeValue(forKey: "folder"); json.removeValue(forKey: "starred")
         let decoded = try JSONDecoder().decode(EvidenceItem.self, from: JSONSerialization.data(withJSONObject: json))
         #expect(decoded.folder == nil && decoded.derivedFrom == nil)
+        #expect(!decoded.isStarred)
     }
 
     @Test("Covering paints solid black and drops every piece of source metadata")
