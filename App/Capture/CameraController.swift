@@ -26,6 +26,8 @@ final class CameraController {
     private(set) var recordingStarted: Date?
     private(set) var rawSupported = false
     private(set) var videoCodecLabel = ""
+    /// Set when ProRes could not start because Pro Video Storage isn't set up; Settings shows it.
+    nonisolated(unsafe) static var proStorageNeeded = false
     /// The video pipeline is recording Apple Log (flat, ungraded).
     private(set) var logActive = false
     private(set) var lenses: [Lens] = []
@@ -247,7 +249,14 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
         // The movie output lists ProRes, and accepts audio settings, only once the new
         // format and connections are committed; choosing them earlier silently falls back
         // to HEVC and AAC.
-        if forVideo { applyMovieSettings(video: video) }
+        if forVideo {
+            applyMovieSettings(video: video)
+            // A 4:2:2 or Bayer format offers only ProRes codecs, and the output's default
+            // codec can't encode it; one more configuration pass rebuilds the pipeline with
+            // the codec just chosen.
+            session.beginConfiguration()
+            session.commitConfiguration()
+        }
 
         resetFocus(camera)
         configuredForVideo = forVideo
@@ -326,6 +335,24 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
         return nil
     }
 
+    /// Why Pro Video Storage can't take a recording now, or nil when it can.
+    @available(iOS 27.0, *)
+    static func proStorageProblem() -> String? {
+        guard let storage = AVProVideoStorage.shared else { return "unavailable" }
+        if storage.initialCapacity <= 0 { return "not set up in Settings › Camera" }
+        if !storage.busyReasons.isEmpty { return "busy" }
+        if storage.remainingCapacity < 2_000_000_000 { return "under 2 GB left" }
+        return nil
+    }
+
+    /// Blocks the camera queue up to ~1.5 s until the video connection is live again.
+    private func waitForStream() {
+        for _ in 0..<30 {
+            if session?.isRunning == true, movieOutput.connection(with: .video)?.isActive == true { return }
+            usleep(50_000)
+        }
+    }
+
     /// Codec for the movie output. Call after commitConfiguration: the output lists ProRes
     /// only once a ProRes-capable format is committed.
     /// (Audio stays AAC: on iOS the movie file output accepts no audio settings; uncompressed
@@ -342,6 +369,14 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
         }
         if let codec = wanted.first(where: available.contains) {
             movieOutput.setOutputSettings([AVVideoCodecKey: codec], for: connection)
+        }
+        // On newer iPhones ProRes must be written to Pro Video Storage, space the user
+        // reserves in Settings › Camera; starting without it throws.
+        if #available(iOS 27.0, *) {
+            let wantsPro = video != .hevc
+            if movieOutput.isProVideoStorageSupported || !wantsPro {
+                _ = JDCatchException { self.movieOutput.usesProVideoStorage = wantsPro && self.movieOutput.isProVideoStorageSupported }
+            }
         }
     }
 
@@ -527,11 +562,28 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
                 described["resolution"] = "\(dims.width)x\(dims.height)"
             }
             self.movieSettings = described
+            // ProRes on Pro Video Storage fails mid-recording (and loses the file) when the
+            // reserved space isn't set up or is nearly used. Check first; record HEVC if so.
+            if #available(iOS 27.0, *), self.movieOutput.usesProVideoStorage, let reason = Self.proStorageProblem(),
+               let session = self.session, let camera = self.videoInput?.device {
+                self.fallbackNote = "ProRes needs Pro Video Storage (\(reason)); recorded HEVC"
+                DispatchQueue.main.async { CameraController.proStorageNeeded = true }
+                _ = self.configureOnQueue(session: session, forVideo: true, video: .hevc, appleLog: false, lensID: camera.uniqueID, force: true)
+                self.waitForStream()
+                described["codec"] = self.codecLabel
+                described["sampling"] = "8-bit 4:2:0"
+                described["format_fallback"] = self.fallbackNote
+                self.movieSettings = described
+            }
             // startRecording throws (and takes the app down) when the output has no live
             // video connection, for example when the session stopped on a runtime error.
             // Check first and report a normal failure instead.
             let connection = self.movieOutput.connection(with: .video)
             #if DEBUG
+            if #available(iOS 27.0, *), let storage = AVProVideoStorage.shared {
+                print("JACKDAW-PVS initial", storage.initialCapacity, "remaining", storage.remainingCapacity,
+                      "busy", storage.busyReasons, "outputSupports", self.movieOutput.isProVideoStorageSupported, "uses", self.movieOutput.usesProVideoStorage)
+            }
             print("JACKDAW-REC", described, "running:", self.session?.isRunning ?? false,
                   "active:", connection?.isActive ?? false, "enabled:", connection?.isEnabled ?? false,
                   "codecs:", self.movieOutput.availableVideoCodecTypes.map(\.rawValue))
@@ -541,7 +593,27 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
                 completion(.failure(CameraError.notStreaming))
                 return
             }
-            self.movieOutput.startRecording(to: url, recordingDelegate: self)
+            if let exception = JDCatchException({ self.movieOutput.startRecording(to: url, recordingDelegate: self) }) {
+                #if DEBUG
+                print("JACKDAW-EXCEPTION", exception.name.rawValue, exception.reason ?? "")
+                #endif
+                // Fall back to HEVC once, so the moment is still recorded.
+                if let session = self.session, let camera = self.videoInput?.device,
+                   self.configuredOptions?.video != .hevc {
+                    let needsStorage = (exception.reason ?? "").contains("Pro Video Storage")
+                    self.fallbackNote = needsStorage
+                        ? "ProRes needs Pro Video Storage (Settings › Camera); recorded HEVC"
+                        : "recording in \(self.configuredOptions?.video.label ?? "the chosen format") failed to start; recorded HEVC"
+                    DispatchQueue.main.async { CameraController.proStorageNeeded = needsStorage }
+                    _ = self.configureOnQueue(session: session, forVideo: true, video: .hevc, appleLog: false, lensID: camera.uniqueID, force: true)
+                    self.waitForStream()
+                    self.movieSettings["codec"] = self.codecLabel
+                    self.movieSettings["format_fallback"] = self.fallbackNote
+                    if JDCatchException({ self.movieOutput.startRecording(to: url, recordingDelegate: self) }) == nil { return }
+                }
+                self.movieHandler = nil
+                completion(.failure(CameraError.notStreaming))
+            }
         }
     }
 
@@ -558,6 +630,9 @@ extension CameraWorker: AVCaptureFileOutputRecordingDelegate {
             self.movieHandler = nil
             // A recording stopped by an interruption still finishes successfully.
             let finished = (error as NSError?)?.userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool
+            if #available(iOS 27.0, *), self.movieOutput.usesProVideoStorage {
+                AVProVideoStorage.shared?.replenishCapacity(completionHandler: nil)
+            }
             if let error, finished != true {
                 handler?(.failure(error))
             } else {

@@ -24,6 +24,9 @@ struct SettingsView: View {
                     if settings.videoFormat == .proRes {
                         Toggle("Apple Log (flat, for grading)", isOn: $settings.appleLog)
                     }
+                    if settings.videoFormat != .hevc {
+                        ProVideoStorageRow()
+                    }
                     Toggle("Volume buttons take the shot", isOn: $settings.volumeShutter)
                     Toggle("Framing grid", isOn: $settings.showGrid)
                     Toggle("Show recording on Lock Screen", isOn: $settings.liveActivity)

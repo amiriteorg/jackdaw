@@ -346,7 +346,11 @@ struct CaptureScreen: View {
             case .success(let (duration, settings)):
                 model.submit(file: url, kind: .video, format: .quickTime,
                              context: model.captureContext(at: capturedAt, location: fix, duration: duration, settings: settings, markers: marks))
-                show(toast: "Saved \(Self.clock(duration)) · signing")
+                if settings["format_fallback"] != nil, CameraController.proStorageNeeded {
+                    show(toast: "Saved as HEVC · set up Pro Video Storage for ProRes")
+                } else {
+                    show(toast: "Saved \(Self.clock(duration)) · signing")
+                }
             case .failure(let failure):
                 #if DEBUG
                 print("JACKDAW-ERROR", failure)
