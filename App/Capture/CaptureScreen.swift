@@ -178,7 +178,7 @@ struct CaptureScreen: View {
             if let storage = StorageEstimate.label(mode: mode, raw: rawActive, video: model.settings.videoFormat) {
                 HUDTag(storage.replacingOccurrences(of: "≈ ", with: ""), symbol: mode == .photo ? "photo.stack" : "internaldrive",
                        tone: storage == "LOW" ? .warning : .plain)
-                    .accessibilityLabel(mode == .photo ? "Room for about \(storage) photos" : "Recording time left, about \(storage)")
+                    .accessibilityLabel(storage == "LOW" ? "Storage low" : (mode == .photo ? "Room for about \(storage.replacingOccurrences(of: "≈ ", with: "")) photos" : "Recording time left, about \(storage.replacingOccurrences(of: "≈ ", with: ""))"))
             }
             if !busy {
                 Button { open(.settings) } label: {

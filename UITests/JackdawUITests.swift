@@ -105,9 +105,39 @@ final class JackdawUITests: XCTestCase {
         XCTAssertTrue(cell.waitForExistence(timeout: 5), "grid cell missing")
         snap("grid")
         cell.tap()
+        // The grid opens the full-screen gallery, which checks the item as it opens.
         XCTAssertTrue(app.staticTexts["INTACT"].waitForExistence(timeout: 10))
-        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.buttons["Details"].exists)
+        snap("gallery-audio")
+        app.buttons["Close"].tap()
+        XCTAssertTrue(app.buttons["Show as list"].waitForExistence(timeout: 5))
         app.buttons["Show as list"].tap()
+    }
+
+    func testCoveredCopyIsSignedWithoutTouchingTheOriginal() {
+        app.terminate()
+        app.launchArguments = ["-JackdawUITestReset", "-JackdawSeed"]
+        app.launch()
+        openLibrary()
+        let photo = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'photo'")).firstMatch
+        if !photo.waitForExistence(timeout: 3) { app.buttons["Show as grid"].tap() }
+        XCTAssertTrue(photo.waitForExistence(timeout: 20), "seeded photos did not appear")
+        photo.tap()
+        XCTAssertTrue(app.staticTexts["INTACT"].waitForExistence(timeout: 10))
+        app.buttons["Cover"].tap()
+        app.buttons["Text"].tap()
+        let save = app.buttons["Save copy"]
+        // Enabled once text was found and covered.
+        for _ in 0..<30 where !save.isEnabled { Thread.sleep(forTimeInterval: 0.5) }
+        XCTAssertTrue(save.isEnabled, "text detection covered nothing")
+        snap("cover-areas")
+        save.tap()
+        XCTAssertTrue(app.staticTexts["COPY"].waitForExistence(timeout: 20), "gallery did not move to the copy")
+        XCTAssertTrue(app.staticTexts["INTACT"].waitForExistence(timeout: 10), "copy did not verify")
+        snap("gallery-copy")
+        app.buttons["Close"].tap()
+        // Copies take no place in the sequence, so it stays unbroken.
+        XCTAssertTrue(app.staticTexts["Sequence unbroken"].waitForExistence(timeout: 5))
     }
 
     func testRecordingInterruptedByAKillIsRecovered() {

@@ -73,6 +73,9 @@ final class AppModel {
         await recoverInterruptedCaptures()
         await reload()
         await processInbox()
+        #if DEBUG
+        await DebugSeed.runIfRequested(self)
+        #endif
     }
 
     /// Anything still in the recording folder at launch was cut off when the app last
@@ -195,6 +198,51 @@ final class AppModel {
     }
 
     func mediaURL(for item: EvidenceItem) -> URL { store.mediaURL(for: item) }
+
+    /// Folder names in use, sorted.
+    var folders: [String] { Set(items.compactMap(\.folder)).sorted { $0.localizedStandardCompare($1) == .orderedAscending } }
+
+    /// Files items under a folder, or takes them out of one with nil.
+    func file(_ ids: Set<UUID>, under folder: String?) async {
+        for id in ids {
+            try? await update(id) { item in
+                guard item.folder != folder else { return }
+                item.folder = folder
+                item.appendCustody(CustodyEvent(.annotated, detail: folder.map { "Filed under \"\($0)\"" } ?? "Removed from folder"))
+            }
+        }
+    }
+
+    /// Renders `item` with `regions` painted black and signs the result as a new item.
+    /// The rendered file sits in tmp under the export prefix, so if anything fails, launch
+    /// clean-up removes it; it never touches the recording folder, which recovery would sign.
+    func makeCoveredCopy(of item: EvidenceItem, regions: [CGRect]) async throws -> EvidenceItem {
+        if identity == nil { await loadIdentity() }
+        guard let identity else { throw CocoaError(.featureUnsupported) }
+        let source = mediaURL(for: item)
+        let rendered = FileManager.default.temporaryDirectory.appendingPathComponent("export-cover-\(UUID().uuidString).jpg")
+        try await Task.detached(priority: .userInitiated) {
+            try CoverRenderer.render(source: source, regions: regions, to: rendered)
+        }.value
+        let ingestor = EvidenceIngestor(
+            store: store, signer: ProvenanceSigner(identity: identity, timestampAuthority: settings.timestampAuthority)
+        )
+        let count = regions.count
+        do {
+            let copy = try await ingestor.ingestDerived(
+                unsignedFile: rendered, format: .jpeg, source: item,
+                edit: "\(count) area\(count == 1 ? "" : "s") covered", regions: count, appVersion: appVersion
+            )
+            try? await update(item.id) {
+                $0.appendCustody(CustodyEvent(.derived, detail: "Covered copy made, SHA-256 \(copy.sha256.prefix(16).uppercased())"))
+            }
+            await reload()
+            return copy
+        } catch {
+            try? FileManager.default.removeItem(at: rendered)
+            throw error
+        }
+    }
 
     /// Builds and zips an evidence bundle; returns the zip's URL.
     /// Exports, files received for verification and verification reports are copies in the

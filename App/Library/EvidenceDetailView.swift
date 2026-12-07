@@ -20,6 +20,8 @@ struct EvidenceDetailView: View {
     @State private var facts: [(String, String)] = []
     @State private var zoomPhoto = false
     @State private var shareOriginal: URL?
+    @State private var covering = false
+    @State private var savedCopy: UUID?
     @FocusState private var editingNotes: Bool
 
     private var item: EvidenceItem? { model.items.first { $0.id == id } }
@@ -28,6 +30,7 @@ struct EvidenceDetailView: View {
         if let item {
             ScrollView {
                 VStack(spacing: 14) {
+                    if let savedCopy { copyBanner(savedCopy) }
                     media(item)
                     receipt(item)
                     if let report, !report.signedCaptureSettings.isEmpty { captureCard(report) }
@@ -56,6 +59,7 @@ struct EvidenceDetailView: View {
             .sheet(item: $exportURL, onDismiss: model.cleanUpTemporaryFiles) { url in ShareSheet(items: [url]) }
             .sheet(item: $shareOriginal) { url in ShareSheet(items: [url]) }
             .fullScreenCover(isPresented: $zoomPhoto) { ZoomablePhoto(url: model.mediaURL(for: item)) }
+            .fullScreenCover(isPresented: $covering) { CoverAreasView(item: item) { savedCopy = $0.id } }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
@@ -64,6 +68,12 @@ struct EvidenceDetailView: View {
                         }
                         Button { Task { await export(item) } } label: {
                             Label("Export signed copy (zip)", systemImage: "archivebox")
+                        }
+                        if item.kind == .photo {
+                            Divider()
+                            Button { covering = true } label: {
+                                Label("Cover areas…", systemImage: "rectangle.dashed.badge.record")
+                            }
                         }
                     } label: { Image(systemName: "square.and.arrow.up") }
                     .accessibilityLabel("Share")
@@ -93,7 +103,7 @@ struct EvidenceDetailView: View {
         Card {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Eyebrow("\(item.kind.rawValue) · \(formatLabel(item))")
+                    Eyebrow("\(item.kind.rawValue) · \(formatLabel(item))" + (item.derivedFrom != nil ? " · copy" : ""))
                     Theme.dotText(Theme.clockTime(item.createdAt), size: 40)
                         .foregroundStyle(Theme.primary)
                     Text(item.createdAt, format: .dateTime.weekday(.wide).day().month(.wide).year())
@@ -128,12 +138,19 @@ struct EvidenceDetailView: View {
             ("Signer", report?.commonName ?? report?.issuer ?? "—"),
             ("Key", String(item.signature.signerFingerprint.prefix(16)).uppercased()),
             ("Size", ByteCountFormatter.string(fromByteCount: item.byteCount, countStyle: .file)),
-            ("Sequence", item.sequence.map { link in
-                "#\(link.number) · " + (link.previousSHA256.map { "after " + $0.prefix(8).uppercased() } ?? "first")
-            } ?? "before sequencing")
         ]
+        if let derived = item.derivedFrom {
+            rows.append(("Copy of", derived.sourceSHA256.prefix(16).uppercased()))
+            rows.append(("Edit", derived.edit))
+        } else {
+            rows.append(("Sequence", item.sequence.map { link in
+                "#\(link.number) · " + (link.previousSHA256.map { "after " + $0.prefix(8).uppercased() } ?? "first")
+            } ?? "before sequencing"))
+        }
         if let duration = item.duration { rows.append(("Length", CaptureScreen.clock(duration))) }
-        if let location = item.location {
+        if item.derivedFrom != nil {
+            rows.append(("Location", "not carried over"))
+        } else if let location = item.location {
             rows.append(("Location", String(format: "%.5f, %.5f ±%.0fm", location.latitude, location.longitude, location.horizontalAccuracy)))
         } else {
             rows.append(("Location", "not recorded"))
@@ -286,9 +303,37 @@ struct EvidenceDetailView: View {
         }
     }
 
+    private func copyBanner(_ id: UUID) -> some View {
+        NavigationLink(value: id) {
+            HStack(spacing: 10) {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.intact)
+                Text("Covered copy saved and signed").foregroundStyle(Theme.primary)
+                Spacer()
+                Text("Open").foregroundStyle(Theme.secondary)
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Theme.tertiary)
+            }
+            .font(.subheadline)
+            .padding(.horizontal, 14)
+            .frame(height: 48)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Theme.hairline))
+        }
+    }
+
     private func notesCard(_ item: EvidenceItem) -> some View {
         Card {
-            Eyebrow("Notes")
+            HStack {
+                Eyebrow("Notes")
+                Spacer()
+                FolderMenu(ids: [item.id]) {
+                    HStack(spacing: 5) {
+                        Image(systemName: item.folder == nil ? "folder" : "folder.fill")
+                        Text(item.folder ?? "Add to folder").lineLimit(1)
+                    }
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(item.folder == nil ? Theme.secondary : Theme.primary)
+                }
+            }
             TextField("Notes…", text: $notes, axis: .vertical)
                 .lineLimit(3...12)
                 .focused($editingNotes)
@@ -352,6 +397,9 @@ struct EvidenceDetailView: View {
     private func integritySummary(_ item: EvidenceItem) -> String {
         guard let report else { return "Checking the signature and the file's hash…" }
         if currentHash != item.sha256 { return "The file's SHA-256 no longer matches the one recorded at capture." }
+        if item.derivedFrom != nil, report.state == .valid || report.state == .trusted {
+            return "Unchanged since this copy was made and signed. It names the original only by fingerprint and carries none of its details."
+        }
         switch report.state {
         case .trusted: return "Content Credentials valid; the signer is on a trust list."
         case .valid: return "Unchanged since capture. Signed with this device's own certificate, which validators show as not on a trust list."
@@ -447,7 +495,8 @@ struct StateBadge: View {
             }
             Text(label).font(Theme.mono(.caption, weight: .semibold)).foregroundStyle(color)
         }
-        .padding(.horizontal, 10).padding(.vertical, 6)
+        .padding(.horizontal, 10)
+        .frame(height: 26)
         .background(color.opacity(0.12), in: Capsule())
     }
 

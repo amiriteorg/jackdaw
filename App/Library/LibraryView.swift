@@ -14,6 +14,8 @@ struct LibraryView: View {
     @State private var verifyURL: URL?
     @State private var filter: Filter = .all
     @State private var query = ""
+    @State private var folder: String?
+    @State private var gallery: GalleryStart?
     @AppStorage("libraryGrid") private var showGrid = false
 
     enum Filter: String, CaseIterable, Identifiable {
@@ -31,14 +33,16 @@ struct LibraryView: View {
 
     private var visible: [EvidenceItem] {
         model.items.filter { item in
-            (filter.kind == nil || item.kind == filter.kind) && matches(item)
+            (filter.kind == nil || item.kind == filter.kind) && (folder == nil || item.folder == folder) && matches(item)
         }
     }
 
-    private func matches(_ item: EvidenceItem) -> Bool {
+    private func matches(_ item: EvidenceItem) -> Bool { Self.matches(item, query) }
+
+    static func matches(_ item: EvidenceItem, _ query: String) -> Bool {
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return true }
-        return [item.title, item.notes, item.transcript?.text ?? "", item.sha256]
+        return [item.title, item.notes, item.transcript?.text ?? "", item.sha256, item.folder ?? ""]
             .contains { $0.localizedCaseInsensitiveContains(q) }
     }
 
@@ -62,6 +66,7 @@ struct LibraryView: View {
                         ForEach(Filter.allCases) { Text($0.rawValue).tag($0) }
                     }
                     .pickerStyle(.segmented)
+                    if !model.folders.isEmpty { FolderChips(folders: model.folders, selection: $folder) }
                     if !model.items.isEmpty { SequenceStatus(audit: SequenceAudit(items: model.items)) }
                 }
                 .padding(.horizontal, 16)
@@ -97,9 +102,13 @@ struct LibraryView: View {
                         Button(role: .destructive) { confirmDelete = selection } label: { Image(systemName: "trash") }
                             .disabled(selection.isEmpty)
                             .accessibilityLabel("Delete selected")
+                        FolderMenu(ids: selection) { Image(systemName: "folder") }
+                            .accessibilityLabel("File selected in a folder")
                         Spacer()
-                        Text(selection.isEmpty ? "Select items" : "\(selection.count) selected")
-                            .font(.footnote).foregroundStyle(.secondary)
+                        Button(selection.count == visible.count ? "Select none" : "Select all") {
+                            selection = selection.count == visible.count ? [] : Set(visible.map(\.id))
+                        }
+                        .font(.footnote)
                         Spacer()
                         Button {
                             Task { await export(model.items.filter { selection.contains($0.id) }) }
@@ -122,6 +131,13 @@ struct LibraryView: View {
             }
             .sheet(item: $exportURL, onDismiss: model.cleanUpTemporaryFiles) { url in ShareSheet(items: [url]) }
             .sheet(item: $verifyURL, onDismiss: model.cleanUpTemporaryFiles) { url in VerifyFileView(url: url) }
+            .fullScreenCover(item: $gallery) { start in
+                let kind = filter.kind, folder = folder, query = query
+                GalleryView(include: { item in
+                    (kind == nil || item.kind == kind) && (folder == nil || item.folder == folder) && Self.matches(item, query)
+                }, current: start.id)
+            }
+            .onChange(of: model.folders) { _, folders in if let f = folder, !folders.contains(f) { folder = nil } }
             .alert("Export failed", isPresented: Binding(get: { exportError != nil }, set: { if !$0 { exportError = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: { Text(exportError ?? "") }
@@ -182,7 +198,8 @@ struct LibraryView: View {
                             .padding(.horizontal, 16)
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 3)], spacing: 3) {
                             ForEach(group.items) { item in
-                                NavigationLink(value: item.id) { GridCell(item: item) }
+                                Button { gallery = GalleryStart(id: item.id) } label: { GridCell(item: item) }
+                                    .buttonStyle(.plain)
                                     .contextMenu {
                                         Button { Task { await export([item]) } } label: { Label("Export", systemImage: "square.and.arrow.up") }
                                         Button(role: .destructive) { confirmDelete = [item.id] } label: { Label("Delete", systemImage: "trash") }
@@ -255,6 +272,9 @@ struct EvidenceRow: View {
                     Theme.dotText(Theme.clockTime(item.createdAt), size: 17)
                         .foregroundStyle(Theme.primary)
                     Text(formatLabel).font(.caption2.weight(.semibold).monospaced()).foregroundStyle(Theme.secondary)
+                    if item.derivedFrom != nil {
+                        Text("COPY").font(.caption2.weight(.semibold).monospaced()).foregroundStyle(Theme.attention)
+                    }
                 }
                 Text(subtitle)
                     .font(.caption.monospaced())
@@ -283,7 +303,8 @@ struct EvidenceRow: View {
 
     private var subtitle: String {
         let size = ByteCountFormatter.string(fromByteCount: item.byteCount, countStyle: .file)
-        return "\(item.sha256.prefix(8).uppercased()) · \(size)"
+        let place = item.folder.map { " · \($0)" } ?? ""
+        return "\(item.sha256.prefix(8).uppercased()) · \(size)\(place)"
     }
 }
 
@@ -337,8 +358,8 @@ private struct GridCell: View {
                 .padding(4)
             }
             .overlay(alignment: .topTrailing) {
-                if item.mimeType == MediaFormat.dng.mimeType {
-                    Text("RAW").font(.system(size: 9, weight: .bold, design: .monospaced))
+                if item.derivedFrom != nil || item.mimeType == MediaFormat.dng.mimeType {
+                    Text(item.derivedFrom != nil ? "COPY" : "RAW").font(.system(size: 9, weight: .bold, design: .monospaced))
                         .padding(.horizontal, 4).padding(.vertical, 2)
                         .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 3)).padding(4)
                 }
@@ -380,5 +401,42 @@ private struct SequenceStatus: View {
         if !audit.broken.isEmpty { return Theme.live }
         if !audit.missing.isEmpty { return Theme.attention }
         return Theme.intact
+    }
+}
+
+struct GalleryStart: Identifiable { let id: UUID }
+
+/// Folder filter as a row of chips under the type picker.
+private struct FolderChips: View {
+    let folders: [String]
+    @Binding var selection: String?
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                chip("All folders", selected: selection == nil) { selection = nil }
+                ForEach(folders, id: \.self) { folder in
+                    chip(folder, symbol: "folder", selected: selection == folder) { selection = selection == folder ? nil : folder }
+                }
+            }
+        }
+        .scrollClipDisabled()
+    }
+
+    private func chip(_ title: String, symbol: String? = nil, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if let symbol { Image(systemName: symbol).font(.system(size: 10, weight: .semibold)) }
+                Text(title).lineLimit(1)
+            }
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(selected ? Color.black : Theme.primary)
+            .padding(.horizontal, 12)
+            .frame(height: 30)
+            .background(selected ? Theme.primary : Theme.raised, in: Capsule())
+            .overlay(Capsule().stroke(selected ? .clear : Theme.hairline))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
