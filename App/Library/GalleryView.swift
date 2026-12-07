@@ -170,7 +170,7 @@ private struct GalleryPage: View {
         Group {
             switch item.kind {
             case .photo:
-                ZoomableImage(url: model.mediaURL(for: item), onTap: onTap)
+                ZoomableImage(url: model.mediaURL(for: item), active: active, onTap: onTap)
             case .video:
                 ZStack(alignment: .bottom) {
                     Color.black.contentShape(Rectangle()).onTapGesture(perform: onTap)
@@ -182,12 +182,20 @@ private struct GalleryPage: View {
                     }
                 }
             case .audio:
-                VStack(spacing: 18) {
+                VStack(spacing: 16) {
                     Spacer()
-                    Image(systemName: "waveform").font(.system(size: 28, weight: .light)).foregroundStyle(Theme.secondary)
-                    Theme.dotText(CaptureScreen.clock(item.duration ?? 0), size: 52).foregroundStyle(Theme.primary)
-                    Text(ItemFormat.label(item)).font(Theme.mono(.caption)).foregroundStyle(Theme.secondary)
-                    if !item.notes.isEmpty {
+                    Theme.dotText(CaptureScreen.clock(playback.map { $0.time } ?? 0), size: 52)
+                        .foregroundStyle(Theme.primary)
+                        .accessibilityLabel("Position")
+                        .accessibilityValue(CaptureScreen.clock(playback?.time ?? 0))
+                    Text("of \(CaptureScreen.clock(item.duration ?? 0))").font(Theme.mono(.caption)).foregroundStyle(Theme.secondary)
+                    if let playback, let marks = item.markers, !marks.isEmpty {
+                        MarkerChips(markers: marks) { playback.seek(to: $0) }
+                    }
+                    if let text = item.transcript?.text, !text.isEmpty {
+                        Text(text).font(.subheadline).foregroundStyle(Theme.secondary).lineLimit(4)
+                            .multilineTextAlignment(.center).padding(.horizontal, 32)
+                    } else if !item.notes.isEmpty {
                         Text(item.notes).font(.subheadline).foregroundStyle(Theme.secondary).lineLimit(3)
                             .multilineTextAlignment(.center).padding(.horizontal, 32)
                     }
@@ -195,8 +203,10 @@ private struct GalleryPage: View {
                     if let playback { controls(playback, video: false) }
                 }
                 .contentShape(Rectangle())
+                .onTapGesture(perform: onTap)
             }
         }
+        .onDisappear { playback?.stop() }
         .task(id: active) {
             guard active else { playback?.stop(); return }
             let url = model.mediaURL(for: item)
@@ -207,6 +217,9 @@ private struct GalleryPage: View {
 
     private func controls(_ playback: PlayerModel, video: Bool) -> some View {
         VStack(spacing: 6) {
+            if video, let marks = item.markers, !marks.isEmpty {
+                MarkerChips(markers: marks) { playback.seek(to: $0) }
+            }
             Timeline(model: playback, peaks: video ? [] : peaks, markers: item.markers ?? [])
             Transport(model: playback, video: video)
         }
@@ -216,54 +229,34 @@ private struct GalleryPage: View {
     }
 }
 
-/// A photo with pinch to zoom, double-tap to zoom, and pan once zoomed. While not zoomed,
-/// horizontal swipes pass through to the pager.
+/// A photo with pinch to zoom, double-tap to zoom where tapped, and pan once zoomed, on a
+/// UIScrollView: panning stops at the photo's edges, zoom follows the fingers, and the photo
+/// stays inside its page. While not zoomed the scroll view has nothing to scroll, so swipes go
+/// to the pager.
 struct ZoomableImage: View {
     let url: URL
+    /// False while another page is showing: the photo goes back to fit.
+    var active = true
     var onTap: (() -> Void)?
     @State private var image: UIImage?
+    @State private var zoomed = false
     @State private var detailed = false
-    @State private var scale: CGFloat = 1
-    @State private var lastScale: CGFloat = 1
-    @State private var offset: CGSize = .zero
-    @State private var lastOffset: CGSize = .zero
 
     var body: some View {
         ZStack {
             Color.black
             if let image {
-                Image(uiImage: image).resizable().scaledToFit()
-                    .scaleEffect(scale)
-                    .offset(offset)
+                ZoomingImageView(image: image, active: active, onTap: onTap, zoomed: $zoomed)
                     .accessibilityLabel("Photo")
             } else {
                 ProgressView()
             }
         }
-        .contentShape(Rectangle())
-        .onTapGesture(count: 2) {
-            withAnimation(.easeOut(duration: 0.2)) {
-                if scale > 1 { scale = 1; offset = .zero } else { scale = 2.5 }
-                lastScale = scale; lastOffset = offset
-            }
-        }
-        .onTapGesture { onTap?() }
-        .gesture(MagnifyGesture()
-            .onChanged { scale = max(1, min(8, lastScale * $0.magnification)) }
-            .onEnded { _ in
-                lastScale = scale
-                if scale == 1 { withAnimation(.easeOut(duration: 0.15)) { offset = .zero }; lastOffset = .zero }
-            })
-        .gesture(DragGesture()
-            .onChanged { value in
-                offset = CGSize(width: lastOffset.width + value.translation.width, height: lastOffset.height + value.translation.height)
-            }
-            .onEnded { _ in lastOffset = offset },
-            including: scale > 1 ? .all : .subviews)
-        .task(id: url) { image = await Self.load(url, maxPixel: 2400) }
-        .task(id: scale > 1.8) {
+        .clipped()
+        .task(id: url) { detailed = false; image = await Self.load(url, maxPixel: 2400) }
+        .task(id: zoomed) {
             // Full detail only once someone zooms in, to keep swiping light.
-            guard scale > 1.8, !detailed else { return }
+            guard zoomed, !detailed else { return }
             if let full = await Self.load(url, maxPixel: 6000) { image = full; detailed = true }
         }
     }
@@ -278,6 +271,106 @@ struct ZoomableImage: View {
             ] as CFDictionary)
         }.value
         return cg.map { UIImage(cgImage: $0) }
+    }
+}
+
+/// The scroll view behind `ZoomableImage`. The image view is laid out at the aspect-fit size
+/// for zoom 1 and centred; zoom scales it from there.
+struct ZoomingImageView: UIViewRepresentable {
+    let image: UIImage
+    var active = true
+    var onTap: (() -> Void)?
+    @Binding var zoomed: Bool
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> ZoomScrollView {
+        let view = ZoomScrollView()
+        view.delegate = context.coordinator
+        view.maximumZoomScale = 8
+        view.minimumZoomScale = 1
+        view.showsHorizontalScrollIndicator = false
+        view.showsVerticalScrollIndicator = false
+        view.contentInsetAdjustmentBehavior = .never
+        view.decelerationRate = .fast
+        view.backgroundColor = .clear
+        view.imageView.image = image
+        let double = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.doubleTap(_:)))
+        double.numberOfTapsRequired = 2
+        let single = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.singleTap))
+        single.require(toFail: double)
+        view.addGestureRecognizer(double)
+        view.addGestureRecognizer(single)
+        return view
+    }
+
+    func updateUIView(_ view: ZoomScrollView, context: Context) {
+        context.coordinator.parent = self
+        if view.imageView.image !== image {
+            // A sharper version of the same photo: same aspect, so keep zoom and position.
+            view.imageView.image = image
+        }
+        if !active, view.zoomScale > 1 { view.setZoomScale(1, animated: false) }
+    }
+
+    @MainActor final class Coordinator: NSObject, UIScrollViewDelegate {
+        var parent: ZoomingImageView
+        init(_ parent: ZoomingImageView) { self.parent = parent }
+
+        func viewForZooming(in scrollView: UIScrollView) -> UIView? { (scrollView as? ZoomScrollView)?.imageView }
+
+        func scrollViewDidZoom(_ scrollView: UIScrollView) {
+            (scrollView as? ZoomScrollView)?.centre()
+            let isZoomed = scrollView.zoomScale > 1.01
+            if parent.zoomed != isZoomed { parent.zoomed = isZoomed }
+        }
+
+        @objc func singleTap() { parent.onTap?() }
+
+        @objc func doubleTap(_ gesture: UITapGestureRecognizer) {
+            guard let view = gesture.view as? ZoomScrollView else { return }
+            if view.zoomScale > 1.01 {
+                view.setZoomScale(1, animated: true)
+            } else {
+                let point = gesture.location(in: view.imageView)
+                let scale: CGFloat = 2.5
+                let size = CGSize(width: view.bounds.width / scale, height: view.bounds.height / scale)
+                view.zoom(to: CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2, width: size.width, height: size.height), animated: true)
+            }
+        }
+    }
+}
+
+final class ZoomScrollView: UIScrollView {
+    let imageView = UIImageView()
+    private var laidOutFor: CGSize = .zero
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        imageView.contentMode = .scaleAspectFit
+        addSubview(imageView)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.size != laidOutFor, bounds.width > 0, bounds.height > 0 else { return }
+        laidOutFor = bounds.size
+        // Rotation or first layout: start again from the whole photo.
+        zoomScale = 1
+        let size = imageView.image?.size ?? bounds.size
+        let fit = min(bounds.width / max(size.width, 1), bounds.height / max(size.height, 1))
+        imageView.frame = CGRect(x: 0, y: 0, width: size.width * fit, height: size.height * fit)
+        contentSize = imageView.frame.size
+        centre()
+    }
+
+    /// Keeps the photo centred while it is smaller than the view along either axis.
+    func centre() {
+        let x = max(0, (bounds.width - contentSize.width) / 2)
+        let y = max(0, (bounds.height - contentSize.height) / 2)
+        contentInset = UIEdgeInsets(top: y, left: x, bottom: y, right: x)
     }
 }
 
@@ -296,6 +389,7 @@ private struct Filmstrip: View {
                         Thumbnail(item: item)
                             .frame(width: selected ? 44 : 30, height: 44)
                             .clipShape(RoundedRectangle(cornerRadius: 3))
+                            .contentShape(Rectangle())
                             .overlay(RoundedRectangle(cornerRadius: 3).stroke(Theme.primary, lineWidth: selected ? 1.5 : 0))
                             .padding(.horizontal, selected ? 4 : 0)
                             .id(item.id)
@@ -313,6 +407,41 @@ private struct Filmstrip: View {
         }
         }
         .frame(height: 44)
+    }
+}
+
+/// Markers dropped while recording, as buttons that jump there.
+struct MarkerChips: View {
+    let markers: [TimeInterval]
+    let jump: (TimeInterval) -> Void
+
+    var body: some View {
+        // Centred when they fit, scrolling when there are many.
+        ViewThatFits(in: .horizontal) {
+            chips.padding(.horizontal, 16)
+            ScrollView(.horizontal, showsIndicators: false) { chips.padding(.horizontal, 16) }
+        }
+    }
+
+    private var chips: some View {
+        HStack(spacing: 6) {
+            ForEach(Array(markers.enumerated()), id: \.offset) { index, time in
+                Button { jump(time) } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "flag.fill").font(.system(size: 9, weight: .semibold))
+                        Text("\(index + 1) · \(CaptureScreen.clock(time))")
+                    }
+                    .font(Theme.mono(.caption, weight: .semibold))
+                    .foregroundStyle(Theme.attention)
+                    .padding(.horizontal, 10)
+                    .frame(height: 30)
+                    .background(.white.opacity(0.08), in: Capsule())
+                    .contentShape(Capsule())
+                }
+                .accessibilityLabel("Marker \(index + 1), \(CaptureScreen.clock(time))")
+                .accessibilityHint("Jumps there")
+            }
+        }
     }
 }
 
