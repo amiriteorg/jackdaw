@@ -335,6 +335,7 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
         return nil
     }
 
+#if compiler(>=6.4)  // Pro Video Storage API: iOS 27 SDK (Xcode 27)
     /// Why Pro Video Storage can't take a recording now, or nil when it can.
     @available(iOS 27.0, *)
     static func proStorageProblem() -> String? {
@@ -344,6 +345,7 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
         if storage.remainingCapacity < 2_000_000_000 { return "under 2 GB left" }
         return nil
     }
+#endif
 
     /// Blocks the camera queue up to ~1.5 s until the video connection is live again.
     private func waitForStream() {
@@ -372,12 +374,14 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
         }
         // On newer iPhones ProRes must be written to Pro Video Storage, space the user
         // reserves in Settings › Camera; starting without it throws.
+#if compiler(>=6.4)  // Pro Video Storage API: iOS 27 SDK (Xcode 27)
         if #available(iOS 27.0, *) {
             let wantsPro = video != .hevc
             if movieOutput.isProVideoStorageSupported || !wantsPro {
                 _ = JDCatchException { self.movieOutput.usesProVideoStorage = wantsPro && self.movieOutput.isProVideoStorageSupported }
             }
         }
+#endif
     }
 
     private func info(devices: [AVCaptureDevice], current: AVCaptureDevice) -> Info {
@@ -564,6 +568,7 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
             self.movieSettings = described
             // ProRes on Pro Video Storage fails mid-recording (and loses the file) when the
             // reserved space isn't set up or is nearly used. Check first; record HEVC if so.
+#if compiler(>=6.4)  // Pro Video Storage API: iOS 27 SDK (Xcode 27)
             if #available(iOS 27.0, *), self.movieOutput.usesProVideoStorage, let reason = Self.proStorageProblem(),
                let session = self.session, let camera = self.videoInput?.device {
                 self.fallbackNote = "ProRes needs Pro Video Storage (\(reason)); recorded HEVC"
@@ -575,15 +580,18 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
                 described["format_fallback"] = self.fallbackNote
                 self.movieSettings = described
             }
+#endif
             // startRecording throws (and takes the app down) when the output has no live
             // video connection, for example when the session stopped on a runtime error.
             // Check first and report a normal failure instead.
             let connection = self.movieOutput.connection(with: .video)
             #if DEBUG
+#if compiler(>=6.4)  // Pro Video Storage API: iOS 27 SDK (Xcode 27)
             if #available(iOS 27.0, *), let storage = AVProVideoStorage.shared {
                 print("JACKDAW-PVS initial", storage.initialCapacity, "remaining", storage.remainingCapacity,
                       "busy", storage.busyReasons, "outputSupports", self.movieOutput.isProVideoStorageSupported, "uses", self.movieOutput.usesProVideoStorage)
             }
+#endif
             print("JACKDAW-REC", described, "running:", self.session?.isRunning ?? false,
                   "active:", connection?.isActive ?? false, "enabled:", connection?.isEnabled ?? false,
                   "codecs:", self.movieOutput.availableVideoCodecTypes.map(\.rawValue))
@@ -630,9 +638,11 @@ extension CameraWorker: AVCaptureFileOutputRecordingDelegate {
             self.movieHandler = nil
             // A recording stopped by an interruption still finishes successfully.
             let finished = (error as NSError?)?.userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool
+#if compiler(>=6.4)  // Pro Video Storage API: iOS 27 SDK (Xcode 27)
             if #available(iOS 27.0, *), self.movieOutput.usesProVideoStorage {
                 AVProVideoStorage.shared?.replenishCapacity(completionHandler: nil)
             }
+#endif
             if let error, finished != true {
                 handler?(.failure(error))
             } else {
