@@ -38,7 +38,8 @@ public struct EvidenceIngestor: Sendable {
             let report = try? ProvenanceVerifier.verify(fileAt: destination, mimeType: format.mimeType)
 
             var custody = [
-                CustodyEvent(.captured, at: context.capturedAt, detail: "\(context.deviceModel), \(context.systemVersion)"),
+                CustodyEvent(.captured, at: context.capturedAt, detail: ["\(context.deviceModel), \(context.systemVersion)", context.captureSettings["origin"]]
+                    .compactMap { $0 }.joined(separator: "; ")),
                 CustodyEvent(.signed, at: signedAt, detail: "C2PA manifest embedded; SHA-256 \(sha)")
             ]
             if let tsaError = outcome.timestampError {
