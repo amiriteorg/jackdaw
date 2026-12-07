@@ -15,6 +15,7 @@ struct LibraryView: View {
     @State private var filter: Filter = .all
     @State private var query = ""
     @State private var folder: String?
+    @State private var starredOnly = false
     @State private var gallery: GalleryStart?
     @AppStorage("libraryGrid") private var showGrid = false
 
@@ -33,7 +34,8 @@ struct LibraryView: View {
 
     private var visible: [EvidenceItem] {
         model.items.filter { item in
-            (filter.kind == nil || item.kind == filter.kind) && (folder == nil || item.folder == folder) && matches(item)
+            (filter.kind == nil || item.kind == filter.kind) && (folder == nil || item.folder == folder)
+                && (!starredOnly || item.isStarred) && matches(item)
         }
     }
 
@@ -66,7 +68,9 @@ struct LibraryView: View {
                         ForEach(Filter.allCases) { Text($0.rawValue).tag($0) }
                     }
                     .pickerStyle(.segmented)
-                    if !model.folders.isEmpty { FolderChips(folders: model.folders, selection: $folder) }
+                    if !model.folders.isEmpty || model.items.contains(where: \.isStarred) || starredOnly {
+                        FolderChips(folders: model.folders, selection: $folder, starredOnly: $starredOnly)
+                    }
                     if !model.items.isEmpty { SequenceStatus(audit: SequenceAudit(items: model.items), totalBytes: model.items.reduce(0) { $0 + $1.byteCount }) }
                 }
                 .padding(.horizontal, 16)
@@ -114,6 +118,11 @@ struct LibraryView: View {
                             .accessibilityLabel("Delete selected")
                         FolderMenu(ids: selection) { Image(systemName: "folder") }
                             .accessibilityLabel("File selected in a folder")
+                        Button { Task { await model.star(selection, !allStarred(selection)) } } label: {
+                            Image(systemName: allStarred(selection) ? "star.slash" : "star")
+                        }
+                        .disabled(selection.isEmpty)
+                        .accessibilityLabel(allStarred(selection) ? "Unstar selected" : "Star selected")
                         Spacer()
                         Button(selection.count == visible.count ? "Select none" : "Select all") {
                             selection = selection.count == visible.count ? [] : Set(visible.map(\.id))
@@ -142,9 +151,10 @@ struct LibraryView: View {
             .sheet(item: $exportURL, onDismiss: model.cleanUpTemporaryFiles) { url in ShareSheet(items: [url]) }
             .sheet(item: $verifyURL, onDismiss: model.cleanUpTemporaryFiles) { url in VerifyFileView(url: url) }
             .fullScreenCover(item: $gallery) { start in
-                let kind = filter.kind, folder = folder, query = query
+                let kind = filter.kind, folder = folder, query = query, starredOnly = starredOnly
                 GalleryView(include: { item in
-                    (kind == nil || item.kind == kind) && (folder == nil || item.folder == folder) && Self.matches(item, query)
+                    (kind == nil || item.kind == kind) && (folder == nil || item.folder == folder)
+                        && (!starredOnly || item.isStarred) && Self.matches(item, query)
                 }, current: start.id)
             }
             .onChange(of: model.folders) { _, folders in if let f = folder, !folders.contains(f) { folder = nil } }
@@ -180,6 +190,12 @@ struct LibraryView: View {
                         ForEach(group.items) { item in
                             NavigationLink(value: item.id) { EvidenceRow(item: item) }
                                 .listRowBackground(Theme.surface)
+                                .swipeActions(edge: .leading) {
+                                    Button { Task { await model.star([item.id], !item.isStarred) } } label: {
+                                        Label(item.isStarred ? "Unstar" : "Star", systemImage: item.isStarred ? "star.slash" : "star.fill")
+                                    }
+                                    .tint(Theme.attention)
+                                }
                                 .swipeActions(edge: .trailing) {
                                     Button(role: .destructive) { confirmDelete = [item.id] } label: { Label("Delete", systemImage: "trash") }
                                     Button { Task { await export([item]) } } label: { Label("Export", systemImage: "square.and.arrow.up") }
@@ -226,6 +242,9 @@ struct LibraryView: View {
                                 .accessibilityAddTraits(chosen ? .isSelected : [])
                                 .contextMenu {
                                     Button { path.append(item.id) } label: { Label("Details", systemImage: "info.circle") }
+                                    Button { Task { await model.star([item.id], !item.isStarred) } } label: {
+                                        Label(item.isStarred ? "Unstar" : "Star", systemImage: item.isStarred ? "star.slash" : "star")
+                                    }
                                     Button { Task { await export([item]) } } label: { Label("Export", systemImage: "square.and.arrow.up") }
                                     Button(role: .destructive) { confirmDelete = [item.id] } label: { Label("Delete", systemImage: "trash") }
                                 }
@@ -236,6 +255,11 @@ struct LibraryView: View {
             }
             .padding(.vertical, 8)
         }
+    }
+
+    private func allStarred(_ ids: Set<UUID>) -> Bool {
+        let chosen = model.items.filter { ids.contains($0.id) }
+        return !chosen.isEmpty && chosen.allSatisfy(\.isStarred)
     }
 
     private var deletePrompt: String {
@@ -349,6 +373,7 @@ struct StatusGlyphs: View {
 
     var body: some View {
         HStack(spacing: 5) {
+            if item.isStarred { glyph("star.fill", Theme.attention, "Starred") }
             if let marks = item.markers, !marks.isEmpty {
                 Label("\(marks.count)", systemImage: "flag.fill").labelStyle(.titleAndIcon)
                     .font(.caption2.monospacedDigit()).foregroundStyle(Theme.attention)
@@ -408,6 +433,14 @@ private struct GridCell: View {
                         .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 3)).padding(4)
                 }
             }
+            .overlay(alignment: .bottomTrailing) {
+                if item.isStarred {
+                    Image(systemName: "star.fill").font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Theme.attention)
+                        .shadow(color: .black.opacity(0.6), radius: 2)
+                        .padding(6)
+                }
+            }
             .overlay {
                 if selecting && selected { Rectangle().fill(.black.opacity(0.35)) }
             }
@@ -434,6 +467,7 @@ private struct GridCell: View {
 
     private var accessibility: String {
         var parts = ["\(item.kind.rawValue), \(Theme.clockTime(item.createdAt))"]
+        if item.isStarred { parts.append("starred") }
         if let duration = item.duration { parts.append(CaptureScreen.clock(duration)) }
         if let badge { parts.append(badge.replacingOccurrences(of: "⚑", with: "markers ")) }
         return parts.joined(separator: ", ")
@@ -484,11 +518,15 @@ struct GalleryStart: Identifiable { let id: UUID }
 private struct FolderChips: View {
     let folders: [String]
     @Binding var selection: String?
+    @Binding var starredOnly: Bool
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                chip("All folders", selected: selection == nil) { selection = nil }
+                chip("Starred", symbol: "star.fill", selected: starredOnly) { starredOnly.toggle() }
+                if !folders.isEmpty {
+                    chip("All folders", selected: selection == nil) { selection = nil }
+                }
                 ForEach(folders, id: \.self) { folder in
                     chip(folder, symbol: "folder", selected: selection == folder) { selection = selection == folder ? nil : folder }
                 }

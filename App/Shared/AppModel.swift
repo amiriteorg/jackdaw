@@ -224,6 +224,18 @@ final class AppModel {
         }
     }
 
+    /// Stars or unstars items: the user's mark for key material, kept in the record and the
+    /// export index, not in any signed file.
+    func star(_ ids: Set<UUID>, _ on: Bool) async {
+        for id in ids {
+            try? await update(id) { item in
+                guard item.isStarred != on else { return }
+                item.starred = on
+                item.appendCustody(CustodyEvent(.annotated, detail: on ? "Starred" : "Unstarred"))
+            }
+        }
+    }
+
     /// Renders `item` with `regions` painted black and signs the result as a new item.
     /// The rendered file sits in tmp under the export prefix, so if anything fails, launch
     /// clean-up removes it; it never touches the recording folder, which recovery would sign.

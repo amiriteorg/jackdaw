@@ -124,9 +124,14 @@ struct GalleryView: View {
                 Spacer()
                 FolderMenu(ids: [item.id]) { BarIcon(symbol: item.folder == nil ? "folder" : "folder.fill", label: "Folder") }
                 Spacer()
+                Button { Task { await model.star([item.id], !item.isStarred) } } label: {
+                    BarIcon(symbol: item.isStarred ? "star.fill" : "star", label: item.isStarred ? "Starred" : "Star")
+                }
+                .accessibilityLabel(item.isStarred ? "Unstar" : "Star")
+                Spacer()
                 Button(role: .destructive) { confirmDelete = true } label: { BarIcon(symbol: "trash", label: "Delete") }
             }
-            .padding(.horizontal, 28)
+            .padding(.horizontal, 16)
         }
         .padding(.top, 24)
         .padding(.bottom, 4)
