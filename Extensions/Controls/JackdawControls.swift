@@ -18,6 +18,6 @@ struct JackdawCaptureControl: ControlWidget {
             }
         }
         .displayName("Jackdaw Capture")
-        .description("Capture evidence, signed at the next unlock.")
+        .description("Opens the Jackdaw camera from the lock screen.")
     }
 }

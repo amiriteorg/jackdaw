@@ -26,7 +26,7 @@ final class AppModel {
             .appendingPathComponent("Jackdaw", isDirectory: true)
         scratch = fm.temporaryDirectory.appendingPathComponent("captures", isDirectory: true)
         try? fm.createDirectory(at: scratch, withIntermediateDirectories: true)
-        // Evidence stays on this device: no iCloud backup of originals or keys.
+        // Captures stay on this device: no iCloud backup of originals or keys.
         var supportURL = support
         try? fm.createDirectory(at: support, withIntermediateDirectories: true)
         var values = URLResourceValues()
@@ -34,10 +34,10 @@ final class AppModel {
         try? supportURL.setResourceValues(values)
 
         do {
-            store = try EvidenceStore(root: support.appendingPathComponent("Evidence", isDirectory: true))
+            store = try EvidenceStore(root: support.appendingPathComponent("Captures", isDirectory: true))
             inbox = try CaptureInbox(root: support.appendingPathComponent("Inbox", isDirectory: true))
         } catch {
-            fatalError("Cannot create the evidence store: \(error)")
+            fatalError("Cannot create the capture store: \(error)")
         }
         identityStore = IdentityStore(directory: support.appendingPathComponent("Identity", isDirectory: true))
 

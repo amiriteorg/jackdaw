@@ -32,7 +32,7 @@ final class CaptureRouter {
 }
 
 struct OpenCaptureIntent: AppIntent {
-    static let title: LocalizedStringResource = "Capture Evidence"
+    static let title: LocalizedStringResource = "Capture"
     static let description = IntentDescription("Opens Jackdaw in the chosen mode.")
     static let openAppWhenRun = true
 

@@ -82,7 +82,7 @@ public enum EvidenceStoreError: Error, LocalizedError, Equatable {
 
     public var errorDescription: String? {
         switch self {
-        case .notFound(let id): "No evidence item \(id.uuidString)."
+        case .notFound(let id): "No item \(id.uuidString)."
         case .hashMismatch(let expected, let actual):
             "The file no longer matches its recorded hash (expected \(expected.prefix(12))…, found \(actual.prefix(12))…)."
         }

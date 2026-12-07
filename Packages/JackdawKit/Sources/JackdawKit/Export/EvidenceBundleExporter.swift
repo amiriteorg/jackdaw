@@ -1,9 +1,9 @@
 import Foundation
 
-/// Builds a self-describing evidence bundle that an editor or lawyer can check without
+/// Builds a self-describing export that anyone can check without
 /// this app:
 ///
-///     Jackdaw-Evidence-<timestamp>/
+///     Jackdaw-Export-<timestamp>/
 ///       README.txt              how to verify
 ///       SHA256SUMS              `shasum -a 256 -c SHA256SUMS`
 ///       signer-chain.pem        the certificate chain that signed the media
@@ -28,7 +28,7 @@ public struct EvidenceBundleExporter: Sendable {
     public func makeBundle(items: [EvidenceItem], in workDirectory: URL, now: Date = Date()) async throws -> URL {
         let fm = FileManager.default
         let stamp = now.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false).timeSeparator(.omitted).dateSeparator(.omitted))
-        let bundle = workDirectory.appendingPathComponent("Jackdaw-Evidence-\(stamp)", isDirectory: true)
+        let bundle = workDirectory.appendingPathComponent("Jackdaw-Export-\(stamp)", isDirectory: true)
         if fm.fileExists(atPath: bundle.path) { try fm.removeItem(at: bundle) }
         try fm.createDirectory(at: bundle, withIntermediateDirectories: true)
 
@@ -49,7 +49,7 @@ public struct EvidenceBundleExporter: Sendable {
             sums.append((item.sha256, "\(folderName)/\(item.fileName)"))
 
             var exported = item
-            exported.appendCustody(CustodyEvent(.exported, at: now, detail: "Evidence bundle \(bundle.lastPathComponent)"))
+            exported.appendCustody(CustodyEvent(.exported, at: now, detail: "Export \(bundle.lastPathComponent)"))
             try write(JSONCoding.encoder().encode(exported), to: folder, name: "item.json", sums: &sums, prefix: folderName)
 
             if let report = try? ProvenanceVerifier.verify(fileAt: source, mimeType: item.mimeType), !report.rawJSON.isEmpty {
@@ -67,7 +67,7 @@ public struct EvidenceBundleExporter: Sendable {
             }
             index.append(["id": item.id.uuidString, "kind": item.kind.rawValue, "folder": folderName, "sha256": item.sha256])
             _ = try? await store.update(id: item.id) {
-                $0.appendCustody(CustodyEvent(.exported, at: now, detail: "Evidence bundle \(bundle.lastPathComponent)"))
+                $0.appendCustody(CustodyEvent(.exported, at: now, detail: "Export \(bundle.lastPathComponent)"))
             }
         }
 
@@ -111,7 +111,7 @@ public struct EvidenceBundleExporter: Sendable {
     }
 
     static let readme = """
-    JACKDAW EVIDENCE BUNDLE
+    JACKDAW SIGNED EXPORT
 
     Each folder holds one capture: the signed original file, exactly as it left the
     device, with its Content Credentials (C2PA manifest) embedded in it.
@@ -132,7 +132,7 @@ public struct EvidenceBundleExporter: Sendable {
        because it is not on the C2PA trust list. That says who vouches for the signer,
        not whether the file was altered: an altered file fails the hash checks above.
 
-    item.json holds the capture metadata and custody log. transcript.txt, where present,
+    item.json holds the capture metadata and its history. transcript.txt, where present,
     is a machine transcript and is not part of the signed recording.
     """
 }
