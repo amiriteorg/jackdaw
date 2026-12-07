@@ -92,6 +92,13 @@ final class CameraController {
         worker.focus(at: point, lock: lock)
     }
 
+    /// Back to continuous focus and exposure across the frame, with no compensation.
+    func releaseFocus() {
+        isLocked = false
+        exposureBias = 0
+        worker.releaseFocus()
+    }
+
     func setExposureBias(_ bias: Float) {
         let clamped = min(max(bias, biasRange.lowerBound), biasRange.upperBound)
         exposureBias = clamped
@@ -433,6 +440,18 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
         if device.isExposureModeSupported(.continuousAutoExposure) { device.exposureMode = .continuousAutoExposure }
         device.setExposureTargetBias(0)
         device.unlockForConfiguration()
+    }
+
+    func releaseFocus() {
+        queue.async {
+            guard let device = self.videoInput?.device else { return }
+            if (try? device.lockForConfiguration()) != nil {
+                if device.isFocusPointOfInterestSupported { device.focusPointOfInterest = CGPoint(x: 0.5, y: 0.5) }
+                if device.isExposurePointOfInterestSupported { device.exposurePointOfInterest = CGPoint(x: 0.5, y: 0.5) }
+                device.unlockForConfiguration()
+            }
+            self.resetFocus(device)
+        }
     }
 
     func focus(at point: CGPoint, lock: Bool) {

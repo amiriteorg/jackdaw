@@ -202,16 +202,62 @@ struct CaptureScreen: View {
 
     private var rawActive: Bool { model.settings.photoFormat == .raw && camera.rawSupported }
 
+    /// The state of the capture, each tag a control: format, location, focus lock and
+    /// exposure change in a tap or two without leaving the viewfinder (or entering the PIN).
     @ViewBuilder private var specTags: some View {
+        @Bindable var settings = model.settings
         switch mode {
-        case .photo: HUDTag(rawActive ? "RAW" : "JPEG")
+        case .photo:
+            Menu {
+                Picker("Photo format", selection: $settings.photoFormat) {
+                    ForEach(AppSettings.PhotoFormat.allCases) { format in
+                        Text(format.label).tag(format)
+                    }
+                }
+                .disabled(!camera.rawSupported)
+                if !camera.rawSupported { Text("This camera has no RAW; photos are JPEG.") }
+                Divider()
+                Toggle("Framing grid", isOn: $settings.showGrid)
+            } label: {
+                QuickTag(HUDTag(rawActive ? "RAW" : "JPEG", trailing: "chevron.down"))
+            }
+            .accessibilityLabel("Photo format, \(rawActive ? "RAW" : "JPEG")")
         case .video:
-            HUDTag(camera.videoCodecLabel.isEmpty ? "VIDEO" : camera.videoCodecLabel.uppercased())
-            if camera.logActive { HUDTag("LOG") }
+            Menu {
+                Picker("Video format", selection: $settings.videoFormat) {
+                    ForEach(VideoFormat.allCases) { Text($0.label).tag($0) }
+                }
+                if settings.videoFormat == .proRes { Toggle("Apple Log", isOn: $settings.appleLog) }
+                Divider()
+                Toggle("Framing grid", isOn: $settings.showGrid)
+            } label: {
+                HStack(spacing: 6) {
+                    QuickTag(HUDTag(camera.videoCodecLabel.isEmpty ? "VIDEO" : camera.videoCodecLabel.uppercased(), trailing: "chevron.down"))
+                    if camera.logActive { HUDTag("LOG") }
+                }
+            }
+            .accessibilityLabel("Video format, \(camera.videoCodecLabel.isEmpty ? "video" : camera.videoCodecLabel)")
         case .audio: HUDTag("WAV 24/48")
         }
-        if camera.isLocked && mode != .audio { HUDTag("AE/AF LOCK", tone: .accent) }
-        HUDTag(model.settings.recordLocation ? "GPS" : "NO GPS", tone: model.settings.recordLocation ? .plain : .dim)
+        if mode != .audio, camera.isLocked || camera.exposureBias != 0 {
+            Button {
+                camera.releaseFocus()
+                focus = nil
+                UISelectionFeedbackGenerator().selectionChanged()
+            } label: {
+                QuickTag(HUDTag(camera.isLocked ? "AE/AF LOCK" : String(format: "EV %+.1f", camera.exposureBias),
+                                tone: .accent, trailing: "xmark"))
+            }
+            .accessibilityLabel(camera.isLocked ? "Focus and exposure locked" : "Exposure compensation")
+            .accessibilityHint("Releases it")
+        }
+        Menu {
+            Toggle("Record location", isOn: $settings.recordLocation)
+            Text("Signed into each file. Can't be removed later.")
+        } label: {
+            QuickTag(HUDTag(settings.recordLocation ? "GPS" : "NO GPS", tone: settings.recordLocation ? .plain : .dim, trailing: "chevron.down"))
+        }
+        .accessibilityLabel(settings.recordLocation ? "Location on" : "Location off")
         if model.identity == nil, model.identityError != nil {
             HUDTag("NOT SIGNING", tone: .warning)
         }
@@ -435,17 +481,21 @@ struct HUDTag: View {
     let text: String
     var symbol: String?
     var tone: Tone = .plain
+    /// A trailing glyph, such as the chevron on a tag that opens a menu.
+    var trailing: String?
 
-    init(_ text: String, symbol: String? = nil, tone: Tone = .plain) {
+    init(_ text: String, symbol: String? = nil, tone: Tone = .plain, trailing: String? = nil) {
         self.text = text
         self.symbol = symbol
         self.tone = tone
+        self.trailing = trailing
     }
 
     var body: some View {
         HStack(spacing: 4) {
             if let symbol { Image(systemName: symbol).font(.system(size: 10, weight: .semibold)) }
             Text(text).font(.system(size: 11, weight: .semibold, design: .monospaced))
+            if let trailing { Image(systemName: trailing).font(.system(size: 8, weight: .bold)).opacity(0.7) }
         }
         .lineLimit(1)
         .padding(.horizontal, 7)
@@ -469,6 +519,15 @@ struct HUDTag: View {
         case .attention: Theme.attention
         case .warning: Theme.live
         }
+    }
+}
+
+/// A HUD tag that is also a control: the full 44 pt row height is its touch area.
+private struct QuickTag: View {
+    let tag: HUDTag
+    init(_ tag: HUDTag) { self.tag = tag }
+    var body: some View {
+        tag.frame(minHeight: 44).contentShape(Rectangle()).accessibilityElement(children: .ignore)
     }
 }
 
