@@ -65,7 +65,7 @@ struct LockedCaptureView: View {
                 .padding(.horizontal, 20).padding(.bottom, 30)
             }
         }
-        .task(id: video) { await camera.configure(forVideo: video, preferProRes: true) }
+        .task(id: video) { await camera.configure(forVideo: video, video: .proRes) }
     }
 
     private func shutter() {

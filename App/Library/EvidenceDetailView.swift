@@ -47,7 +47,7 @@ struct EvidenceDetailView: View {
             .background(Theme.ground)
             .navigationTitle(item.createdAt.formatted(.dateTime.day().month(.abbreviated).hour().minute()))
             .navigationBarTitleDisplayMode(.inline)
-            .sheet(item: $exportURL) { url in ShareSheet(items: [url]) }
+            .sheet(item: $exportURL, onDismiss: model.cleanUpTemporaryFiles) { url in ShareSheet(items: [url]) }
             .alert("Export failed", isPresented: Binding(get: { exportError != nil }, set: { if !$0 { exportError = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: { Text(exportError ?? "") }

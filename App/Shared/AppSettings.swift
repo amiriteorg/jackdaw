@@ -15,8 +15,12 @@ final class AppSettings {
     private let defaults: UserDefaults
 
     var photoFormat: PhotoFormat { didSet { defaults.set(photoFormat.rawValue, forKey: "photoFormat") } }
-    var preferProRes: Bool { didSet { defaults.set(preferProRes, forKey: "preferProRes") } }
+    var videoFormat: VideoFormat { didSet { defaults.set(videoFormat.rawValue, forKey: "videoFormat") } }
     var showGrid: Bool { didSet { defaults.set(showGrid, forKey: "showGrid") } }
+    /// Clear the library and signing key after AppLock.maxFailedAttempts wrong PINs in a row.
+    var clearAfterFailedPINs: Bool { didSet { defaults.set(clearAfterFailedPINs, forKey: "clearAfterFailedPINs") } }
+    /// Record ProRes 422 in Apple Log (flat, for grading). ProRes RAW is always log.
+    var appleLog: Bool { didSet { defaults.set(appleLog, forKey: "appleLog") } }
     /// Show an active recording in the Dynamic Island and on the Lock Screen.
     var liveActivity: Bool { didSet { defaults.set(liveActivity, forKey: "liveActivity") } }
     /// The volume buttons work as the shutter (also with gloves, and when the screen is dark).
@@ -34,8 +38,12 @@ final class AppSettings {
         self.defaults = defaults
         let anon = SigningIdentity.SubjectInfo.anonymous
         photoFormat = PhotoFormat(rawValue: defaults.string(forKey: "photoFormat") ?? "") ?? .raw
-        preferProRes = defaults.object(forKey: "preferProRes") as? Bool ?? true
+        // Earlier builds stored a ProRes on/off switch.
+        let legacyProRes = defaults.object(forKey: "preferProRes") as? Bool ?? true
+        videoFormat = VideoFormat(rawValue: defaults.string(forKey: "videoFormat") ?? "") ?? (legacyProRes ? .proRes : .hevc)
         showGrid = defaults.object(forKey: "showGrid") as? Bool ?? false
+        clearAfterFailedPINs = defaults.object(forKey: "clearAfterFailedPINs") as? Bool ?? false
+        appleLog = defaults.object(forKey: "appleLog") as? Bool ?? false
         liveActivity = defaults.object(forKey: "liveActivity") as? Bool ?? true
         volumeShutter = defaults.object(forKey: "volumeShutter") as? Bool ?? true
         recordLocation = defaults.object(forKey: "recordLocation") as? Bool ?? false

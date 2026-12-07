@@ -138,6 +138,41 @@ final class JackdawUITests: XCTestCase {
         snap("after-second-pin")
     }
 
+    func testTenWrongPINsClearTheLibraryWhenEnabled() {
+        recordAudio(seconds: 2)
+        openLibrary()
+        _ = waitForSignedItem()
+        app.buttons["Done"].tap()
+
+        app.buttons["Settings"].tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        let setPIN = app.buttons["Set app PIN"]
+        scrollTo(setPIN)
+        setPIN.tap()
+        enterNewPIN("4821")
+        let toggle = app.switches["Clear after 10 wrong PINs"]
+        scrollTo(toggle)
+        toggle.switches.firstMatch.exists ? toggle.switches.firstMatch.tap() : toggle.tap()
+        app.buttons["Done"].tap()
+
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+        Thread.sleep(forTimeInterval: 1.5)
+        libraryButton.tap()
+        XCTAssertTrue(app.staticTexts["Enter PIN"].waitForExistence(timeout: 5))
+        for _ in 0..<10 {
+            app.typeText("1111")
+            app.buttons["Unlock"].tap()
+            Thread.sleep(forTimeInterval: 0.8)
+        }
+        app.typeText("4821")
+        app.buttons["Unlock"].tap()
+        XCTAssertTrue(app.navigationBars["Library"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Nothing here yet"].waitForExistence(timeout: 5), "ten wrong PINs did not clear the library")
+        snap("after-ten-wrong-pins")
+    }
+
     func testHoldToClearEmptiesTheLibrary() {
         recordAudio(seconds: 2)
         openLibrary()

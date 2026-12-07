@@ -18,14 +18,19 @@ struct SettingsView: View {
                     Picker("Photo format", selection: $settings.photoFormat) {
                         ForEach(AppSettings.PhotoFormat.allCases) { Text($0.label).tag($0) }
                     }
-                    Toggle("ProRes video when available", isOn: $settings.preferProRes)
+                    Picker("Video", selection: $settings.videoFormat) {
+                        ForEach(VideoFormat.allCases) { Text($0.label).tag($0) }
+                    }
+                    if settings.videoFormat == .proRes {
+                        Toggle("Apple Log (flat, for grading)", isOn: $settings.appleLog)
+                    }
                     Toggle("Volume buttons take the shot", isOn: $settings.volumeShutter)
                     Toggle("Framing grid", isOn: $settings.showGrid)
                     Toggle("Show recording on Lock Screen", isOn: $settings.liveActivity)
                 } header: {
                     Text("Capture")
                 } footer: {
-                    Text("RAW keeps the camera sensor's Bayer data with no computational processing. Devices without it fall back to single-exposure JPEG. Video stabilization is always off, so frames are not cropped or warped.")
+                    Text("RAW keeps the camera sensor's Bayer data with no computational processing. Devices without it fall back to single-exposure JPEG. Video stabilization is always off, so frames are not cropped or warped. ProRes 422 HQ uses about 5.5 GB a minute and ProRes RAW about 12 GB; both fall back to HEVC where the camera can't record them.")
                 }
 
                 Section {
@@ -79,6 +84,7 @@ struct SettingsView: View {
                         if model.appLock.hasDuress {
                             Button("Remove second PIN", role: .destructive) { Task { await model.appLock.setDuressPIN(nil) } }
                         }
+                        Toggle("Clear after \(AppLock.maxFailedAttempts) wrong PINs", isOn: $settings.clearAfterFailedPINs)
                         Button("Remove PIN", role: .destructive) { model.appLock.removePIN() }
                     } else {
                         Button("Set app PIN") { pinSheet = .set }

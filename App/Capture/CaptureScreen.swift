@@ -71,6 +71,10 @@ struct CaptureScreen: View {
             PINPad(title: "Enter PIN") { pin in
                 switch await model.appLock.check(pin) {
                 case .wrong:
+                    if model.settings.clearAfterFailedPINs, model.appLock.failedAttempts >= AppLock.maxFailedAttempts {
+                        await model.panicWipe()
+                        model.appLock.resetFailedAttempts()
+                    }
                     return false
                 case .duress:
                     await model.panicWipe()
@@ -84,15 +88,19 @@ struct CaptureScreen: View {
                 }
             }
         }
-        .sheet(item: Binding(get: { router.verifyURL }, set: { router.verifyURL = $0 })) { url in
+        .sheet(item: Binding(get: { router.verifyURL }, set: { router.verifyURL = $0 }), onDismiss: model.cleanUpTemporaryFiles) { url in
             VerifyFileView(url: url)
         }
         .alert("Capture failed", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(error ?? "") }
         .task(id: mode) { focus = nil; await configureForMode() }
+        #if DEBUG
+        .task { await runSelfTestIfRequested() }
+        #endif
         .onChange(of: model.settings.recordLocation, initial: true) { _, on in location.setEnabled(on) }
-        .onChange(of: model.settings.preferProRes) { _, _ in Task { await configureForMode() } }
+        .onChange(of: model.settings.videoFormat) { _, _ in Task { await configureForMode() } }
+        .onChange(of: model.settings.appleLog) { _, _ in Task { await configureForMode() } }
         .onChange(of: busy) { _, recording in
             if recording {
                 if model.settings.liveActivity, mode != .photo {
@@ -167,7 +175,7 @@ struct CaptureScreen: View {
                 specTags
             }
             Spacer(minLength: 4)
-            if let storage = StorageEstimate.label(mode: mode, raw: rawActive, proRes: model.settings.preferProRes) {
+            if let storage = StorageEstimate.label(mode: mode, raw: rawActive, video: model.settings.videoFormat) {
                 HUDTag(storage, tone: storage == "LOW" ? .warning : .plain)
                     .accessibilityLabel(mode == .photo ? "Room for \(storage) photos" : "Recording time left \(storage)")
             }
@@ -191,6 +199,7 @@ struct CaptureScreen: View {
         case .photo: HUDTag(rawActive ? "RAW" : "JPEG")
         case .video:
             HUDTag(camera.videoCodecLabel.isEmpty ? "VIDEO" : camera.videoCodecLabel.uppercased())
+            if camera.logActive { HUDTag("LOG") }
         case .audio: HUDTag("WAV 24/48")
         }
         if camera.isLocked && mode != .audio { HUDTag("AE/AF LOCK", tone: .accent) }
@@ -207,7 +216,7 @@ struct CaptureScreen: View {
             if !busy {
                 if mode != .audio, camera.lenses.count > 1 {
                     LensPicker(lenses: camera.lenses, current: camera.currentLensID) { lens in
-                        Task { await camera.selectLens(lens, forVideo: mode == .video, preferProRes: model.settings.preferProRes) }
+                        Task { await camera.selectLens(lens, forVideo: mode == .video, video: model.settings.videoFormat) }
                     }
                 }
                 ModePicker(mode: Binding(get: { router.mode }, set: { router.mode = $0 }))
@@ -256,8 +265,8 @@ struct CaptureScreen: View {
 
     private func configureForMode() async {
         switch mode {
-        case .photo: await camera.configure(forVideo: false, preferProRes: model.settings.preferProRes)
-        case .video: await camera.configure(forVideo: true, preferProRes: model.settings.preferProRes)
+        case .photo: await camera.configure(forVideo: false, video: model.settings.videoFormat)
+        case .video: await camera.configure(forVideo: true, video: model.settings.videoFormat, appleLog: model.settings.appleLog)
         case .audio: camera.stop()
         }
     }
@@ -362,6 +371,36 @@ struct CaptureScreen: View {
             }
         }
     }
+
+    #if DEBUG
+    /// `-JackdawSelfTest` (debug builds only): record 4 s of video, take a photo and
+    /// record 3 s of audio without touching the screen, so the real capture pipeline can be
+    /// checked on a device from a connected Mac.
+    private func runSelfTestIfRequested() async {
+        guard ProcessInfo.processInfo.arguments.contains("-JackdawSelfTest") else { return }
+        func waitReady() async {
+            for _ in 0..<50 where camera.state != .ready { try? await Task.sleep(for: .milliseconds(200)) }
+            try? await Task.sleep(for: .seconds(1))
+        }
+        router.mode = .video
+        await waitReady()
+        startVideo()
+        try? await Task.sleep(for: .seconds(2))
+        dropMarker()
+        try? await Task.sleep(for: .seconds(2))
+        camera.stopRecording()
+        try? await Task.sleep(for: .seconds(3))
+        router.mode = .photo
+        await waitReady()
+        takePhoto()
+        try? await Task.sleep(for: .seconds(3))
+        router.mode = .audio
+        try? await Task.sleep(for: .seconds(1))
+        startAudio()
+        try? await Task.sleep(for: .seconds(3))
+        recorder.stop()
+    }
+    #endif
 
     static func clock(_ seconds: TimeInterval) -> String {
         let s = Int(seconds)

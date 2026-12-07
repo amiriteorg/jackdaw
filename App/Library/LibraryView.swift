@@ -141,8 +141,8 @@ struct LibraryView: View {
                     Task { await model.delete(ids); selection.subtract(ids); if selection.isEmpty { editMode = .inactive } }
                 }
             }
-            .sheet(item: $exportURL) { url in ShareSheet(items: [url]) }
-            .sheet(item: $verifyURL) { url in VerifyFileView(url: url) }
+            .sheet(item: $exportURL, onDismiss: model.cleanUpTemporaryFiles) { url in ShareSheet(items: [url]) }
+            .sheet(item: $verifyURL, onDismiss: model.cleanUpTemporaryFiles) { url in VerifyFileView(url: url) }
             .alert("Export failed", isPresented: Binding(get: { exportError != nil }, set: { if !$0 { exportError = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: { Text(exportError ?? "") }

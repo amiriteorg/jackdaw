@@ -9,11 +9,17 @@ import Security
 final class AppLock {
     private(set) var lock = PINLock()
     private(set) var isUnlocked = false
+    /// Wrong PINs since the last right one. Kept in the keychain with the PIN hashes.
+    private(set) var failedAttempts = 0
+    static let maxFailedAttempts = 10
 
     private static let service = "org.amirite.jackdaw.pin"
 
     init() {
-        lock = Self.load() ?? PINLock()
+        if let stored = Self.load() {
+            lock = PINLock(unlock: stored.unlock, duress: stored.duress)
+            failedAttempts = stored.failedAttempts ?? 0
+        }
     }
 
     var isEnabled: Bool { lock.isEnabled }
@@ -27,7 +33,13 @@ final class AppLock {
     func check(_ pin: String) async -> PINLock.Outcome {
         let lock = lock
         let outcome = await Task.detached { lock.check(pin) }.value
-        if outcome != .wrong { isUnlocked = true }
+        if outcome == .wrong {
+            failedAttempts += 1
+        } else {
+            isUnlocked = true
+            failedAttempts = 0
+        }
+        save()
         return outcome
     }
 
@@ -49,6 +61,12 @@ final class AppLock {
 
     func removePIN() {
         lock = PINLock()
+        failedAttempts = 0
+        save()
+    }
+
+    func resetFailedAttempts() {
+        failedAttempts = 0
         save()
     }
 
@@ -57,14 +75,14 @@ final class AppLock {
     private func save() {
         let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Self.service]
         SecItemDelete(base as CFDictionary)
-        guard lock.isEnabled, let data = try? JSONEncoder().encode(Stored(lock: lock)) else { return }
+        guard lock.isEnabled, let data = try? JSONEncoder().encode(Stored(lock: lock, failedAttempts: failedAttempts)) else { return }
         var add = base
         add[kSecValueData as String] = data
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         SecItemAdd(add as CFDictionary, nil)
     }
 
-    private static func load() -> PINLock? {
+    private static func load() -> Stored? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -74,12 +92,13 @@ final class AppLock {
         guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
               let data = item as? Data,
               let stored = try? JSONDecoder().decode(Stored.self, from: data) else { return nil }
-        return PINLock(unlock: stored.unlock, duress: stored.duress)
+        return stored
     }
 
     private struct Stored: Codable {
         var unlock: PINLock.Hash?
         var duress: PINLock.Hash?
-        init(lock: PINLock) { unlock = lock.unlock; duress = lock.duress }
+        var failedAttempts: Int?
+        init(lock: PINLock, failedAttempts: Int) { unlock = lock.unlock; duress = lock.duress; self.failedAttempts = failedAttempts }
     }
 }

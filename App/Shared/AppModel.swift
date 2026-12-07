@@ -68,6 +68,7 @@ final class AppModel {
     }
 
     func start() async {
+        cleanUpTemporaryFiles()
         await loadIdentity()
         await recoverInterruptedCaptures()
         await reload()
@@ -196,6 +197,18 @@ final class AppModel {
     func mediaURL(for item: EvidenceItem) -> URL { store.mediaURL(for: item) }
 
     /// Builds and zips an evidence bundle; returns the zip's URL.
+    /// Exports, files received for verification and verification reports are copies in the
+    /// temporary folder. Delete them as soon as they have been handed on, and at launch, so
+    /// no second copy of anything lingers on the device.
+    func cleanUpTemporaryFiles() {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory
+        let entries = (try? fm.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil)) ?? []
+        for entry in entries where ["export-", "received", "verification-"].contains(where: entry.lastPathComponent.hasPrefix) {
+            try? fm.removeItem(at: entry)
+        }
+    }
+
     func exportBundle(_ items: [EvidenceItem]) async throws -> URL {
         guard let identity else { throw CocoaError(.featureUnsupported) }
         let exporter = EvidenceBundleExporter(store: store, signerChainPEM: identity.certificateChainPEM, appVersion: appVersion)
