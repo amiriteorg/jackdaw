@@ -82,8 +82,11 @@ public struct EvidenceIngestor: Sendable {
     /// Signs a copy made from `source` (already rendered to `unsignedFile`, with nothing of the
     /// source's metadata in it) and stores it as a new item. A copy takes no sequence number and
     /// no location; its manifest names the source by hash only.
+    /// `duration` is the copy's own length (nil: the source's), for trimmed copies.
     public func ingestDerived(unsignedFile: URL, format: MediaFormat, source: EvidenceItem, edit: String,
-                              regions: Int, appVersion: String, now: Date = Date()) async throws -> EvidenceItem {
+                              regions: Int, appVersion: String, duration: TimeInterval? = nil,
+                              method: String = ManifestFactory.DerivedMethod.cover, details: [String: String] = [:],
+                              now: Date = Date()) async throws -> EvidenceItem {
         let id = UUID()
         let stamp = now.formatted(
             Date.VerbatimFormatStyle(
@@ -99,7 +102,8 @@ public struct EvidenceIngestor: Sendable {
         let destination = dir.appendingPathComponent(fileName)
         do {
             let manifest = try ManifestFactory.derivedManifestJSON(
-                format: format, title: title, appVersion: appVersion, createdAt: now, source: derived, regions: regions
+                format: format, title: title, appVersion: appVersion, createdAt: now, source: derived, regions: regions,
+                method: method, details: details
             )
             let outcome = try signer.sign(source: unsignedFile, destination: destination, mimeType: format.mimeType, manifestJSON: manifest)
             let signedAt = Date()
@@ -115,7 +119,7 @@ public struct EvidenceIngestor: Sendable {
             }
             let item = EvidenceItem(
                 id: id, kind: source.kind, createdAt: now, fileName: fileName, mimeType: format.mimeType,
-                sha256: sha, byteCount: size, duration: source.duration,
+                sha256: sha, byteCount: size, duration: duration ?? source.duration,
                 signature: SignatureRecord(
                     signedAt: signedAt, timestamped: outcome.timestamped,
                     timestampAuthority: outcome.timestamped ? signer.timestampAuthority?.absoluteString : nil,

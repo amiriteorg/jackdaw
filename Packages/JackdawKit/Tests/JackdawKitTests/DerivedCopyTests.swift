@@ -49,6 +49,36 @@ struct DerivedCopyTests {
         #expect(SequenceAudit(items: try await store.all()).isUnbroken)
     }
 
+    @Test("A trimmed recording is signed as a copy with its own length and the stretch it kept")
+    func trimmedCopy() async throws {
+        let dir = try Fixtures.tempDirectory()
+        let store = try EvidenceStore(root: dir.appendingPathComponent("store"))
+        let ingestor = EvidenceIngestor(store: store, signer: ProvenanceSigner(identity: try SigningIdentity.ephemeral(), timestampAuthority: nil))
+        let raw = dir.appendingPathComponent("capture.wav")
+        try Fixtures.wav(at: raw)
+        let location = CaptureLocation(latitude: 50.45, longitude: 30.52, horizontalAccuracy: 5, altitude: nil, timestamp: Date())
+        let source = try await ingestor.ingest(
+            unsignedFile: raw, kind: .audio, format: .wav,
+            context: CaptureContext(capturedAt: Date(), location: location, deviceModel: "SecretPhone1,1",
+                                    systemVersion: "1", appVersion: "0.1", duration: 1)
+        )
+        let trimmed = dir.appendingPathComponent("trimmed.wav")
+        let length = try AudioEditor.copyWAV(from: store.mediaURL(for: source), to: trimmed, keep: 0.25..<0.75)
+        let copy = try await ingestor.ingestDerived(
+            unsignedFile: trimmed, format: .wav, source: source, edit: "Trimmed to 00:00–00:00", regions: 0, appVersion: "0.1",
+            duration: length, method: ManifestFactory.DerivedMethod.audio, details: ["kept_seconds": "0.25-0.75"]
+        )
+        #expect(copy.duration == 0.5)
+        let report = try ProvenanceVerifier.verify(fileAt: store.mediaURL(for: copy), mimeType: copy.mimeType)
+        #expect(report.state == .valid)
+        #expect(report.ingredientCount == 0)
+        #expect(report.rawJSON.contains("0.25-0.75"))
+        #expect(report.rawJSON.contains("PCM samples copied"))
+        for leak in ["SecretPhone1,1", "50.45", "30.52", ManifestFactory.captureAssertionLabel] {
+            #expect(!report.rawJSON.contains(leak), "copy must not carry \(leak)")
+        }
+    }
+
     @Test("Items written before folders, copies and stars existed still decode")
     func oldRecordDecodes() throws {
         let item = EvidenceItem(

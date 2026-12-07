@@ -106,15 +106,36 @@ public enum ManifestFactory {
 
     public static let derivedAssertionLabel = "org.amirite.jackdaw.derived"
 
+    /// How a copy was made, as its manifest says.
+    public enum DerivedMethod {
+        public static let cover = "opaque fill; source metadata not carried over"
+        public static let clean = "re-encoded image; source metadata not carried over"
+        public static let audio = "PCM samples copied (muted stretches zeroed); source metadata not carried over"
+        public static let video = "streams copied without re-encoding; source metadata not carried over"
+    }
+
     /// The manifest for a copy made from a signed capture, such as one with areas covered.
     ///
     /// It deliberately does not include the source as an ingredient: an ingredient carries the
     /// source's whole manifest store (location, device, its thumbnail), which would undo the
     /// point of covering anything. The source is named by SHA-256 only, so whoever holds the
     /// original can prove the link and nobody else learns anything from it.
+    ///
+    /// `method` says how the copy was made; `details` adds what the edit was (a trimmed stretch,
+    /// muted stretches), to both the edit action and the derived assertion.
     public static func derivedManifestJSON(format: MediaFormat, title: String, appVersion: String, createdAt: Date,
-                                           source: DerivedSource, regions: Int) throws -> String {
+                                           source: DerivedSource, regions: Int,
+                                           method: String = DerivedMethod.cover, details: [String: String] = [:]) throws -> String {
         let when = createdAt.formatted(.iso8601)
+        var parameters: [String: Any] = ["regions_covered": regions]
+        var derived: [String: Any] = [
+            "source_sha256": source.sourceSHA256,
+            "edit": source.edit,
+            "regions_covered": regions,
+            "method": method,
+            "created_at": when
+        ]
+        for (key, value) in details { parameters[key] = value; derived[key] = value }
         let manifest: [String: Any] = [
             "claim_generator_info": [["name": "Jackdaw", "version": appVersion]],
             "title": title,
@@ -126,19 +147,13 @@ public enum ManifestFactory {
                         "actions": [
                             ["action": "c2pa.created", "digitalSourceType": digitalCapture, "when": when],
                             ["action": "c2pa.edited", "when": when,
-                             "description": source.edit, "parameters": ["regions_covered": regions]]
+                             "description": source.edit, "parameters": parameters]
                         ]
                     ]
                 ],
                 [
                     "label": derivedAssertionLabel,
-                    "data": [
-                        "source_sha256": source.sourceSHA256,
-                        "edit": source.edit,
-                        "regions_covered": regions,
-                        "method": "opaque fill; source metadata not carried over",
-                        "created_at": when
-                    ] as [String: Any]
+                    "data": derived
                 ]
             ]
         ]
