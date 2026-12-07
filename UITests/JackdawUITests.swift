@@ -68,6 +68,11 @@ final class JackdawUITests: XCTestCase {
         app.buttons["Settings"].tap()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
         snap("settings")
+        let identity = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Identity'")).firstMatch
+        scrollTo(identity)
+        identity.tap()
+        XCTAssertTrue(app.navigationBars["Signing identity"].waitForExistence(timeout: 5))
+        snap("signing-identity")
     }
 
     func testRecordingIsSignedAndVerifiedWithItsMarker() {

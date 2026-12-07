@@ -57,12 +57,15 @@ struct LibraryView: View {
             .background(Theme.ground)
             .searchable(text: $query, prompt: "Notes, transcripts, hashes")
             .safeAreaInset(edge: .top) {
-                Picker("Type", selection: $filter) {
-                    ForEach(Filter.allCases) { Text($0.rawValue).tag($0) }
+                VStack(spacing: 8) {
+                    Picker("Type", selection: $filter) {
+                        ForEach(Filter.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    if !model.items.isEmpty { SequenceStatus(audit: SequenceAudit(items: model.items)) }
                 }
-                .pickerStyle(.segmented)
                 .padding(.horizontal, 16)
-                .padding(.bottom, 6)
+                .padding(.bottom, 8)
                 .background(Theme.ground)
             }
             .overlay {
@@ -77,7 +80,7 @@ struct LibraryView: View {
                 }
             }
             .navigationTitle("Library")
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationBarTitleDisplayMode(.large)
             .navigationDestination(for: UUID.self) { id in EvidenceDetailView(id: id) }
             .environment(\.editMode, $editMode)
             .toolbar {
@@ -342,5 +345,40 @@ private struct GridCell: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityLabel("\(item.kind.rawValue), \(Theme.clockTime(item.createdAt))")
+    }
+}
+
+/// One line on the signing sequence: unbroken, gaps where captures were removed, or a broken
+/// link where a recorded previous hash doesn't match.
+private struct SequenceStatus: View {
+    let audit: SequenceAudit
+
+    var body: some View {
+        if let range = audit.range {
+            HStack(spacing: 8) {
+                Circle().fill(color).frame(width: 7, height: 7)
+                Text(summary).font(Theme.mono(.caption)).foregroundStyle(Theme.secondary)
+                Spacer(minLength: 0)
+                Text(range.lowerBound == range.upperBound ? "#\(range.lowerBound)" : "#\(range.lowerBound)–\(range.upperBound)")
+                    .font(Theme.mono(.caption)).foregroundStyle(Theme.tertiary)
+            }
+            .padding(.horizontal, 4)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private var summary: String {
+        if !audit.broken.isEmpty { return "Sequence broken at #" + audit.broken.map(String.init).joined(separator: ", #") }
+        if !audit.missing.isEmpty {
+            let shown = audit.missing.prefix(4).map(String.init).joined(separator: ", #")
+            return "Sequence gaps: #" + shown + (audit.missing.count > 4 ? " +\(audit.missing.count - 4)" : "")
+        }
+        return "Sequence unbroken"
+    }
+
+    private var color: Color {
+        if !audit.broken.isEmpty { return Theme.live }
+        if !audit.missing.isEmpty { return Theme.attention }
+        return Theme.intact
     }
 }

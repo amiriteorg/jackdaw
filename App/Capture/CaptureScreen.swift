@@ -176,19 +176,25 @@ struct CaptureScreen: View {
             }
             Spacer(minLength: 4)
             if let storage = StorageEstimate.label(mode: mode, raw: rawActive, video: model.settings.videoFormat) {
-                HUDTag(storage, tone: storage == "LOW" ? .warning : .plain)
-                    .accessibilityLabel(mode == .photo ? "Room for \(storage) photos" : "Recording time left \(storage)")
+                HUDTag(storage.replacingOccurrences(of: "≈ ", with: ""), symbol: mode == .photo ? "photo.stack" : "internaldrive",
+                       tone: storage == "LOW" ? .warning : .plain)
+                    .accessibilityLabel(mode == .photo ? "Room for about \(storage) photos" : "Recording time left, about \(storage)")
             }
             if !busy {
                 Button { open(.settings) } label: {
-                    Image(systemName: "slider.horizontal.3").font(.system(size: 17, weight: .medium))
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: HUDTag.height + 4, height: HUDTag.height + 4)
+                        .background(.black.opacity(0.55), in: Circle())
                         .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
-                .tint(.white)
                 .accessibilityLabel("Settings")
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.leading, 16)
+        .padding(.trailing, 6)
         .frame(height: 48)
     }
 
@@ -422,21 +428,28 @@ struct CaptureScreen: View {
 
 struct HUDTag: View {
     enum Tone { case plain, dim, accent, attention, warning }
+    /// Every chip on the HUD shares this height, so the row aligns.
+    static let height: CGFloat = 24
     let text: String
+    var symbol: String?
     var tone: Tone = .plain
 
-    init(_ text: String, tone: Tone = .plain) {
+    init(_ text: String, symbol: String? = nil, tone: Tone = .plain) {
         self.text = text
+        self.symbol = symbol
         self.tone = tone
     }
 
     var body: some View {
-        Text(text)
-            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-            .lineLimit(1)
-            .padding(.horizontal, 6).padding(.vertical, 4)
-            .foregroundStyle(foreground)
-            .background(background, in: RoundedRectangle(cornerRadius: 3))
+        HStack(spacing: 4) {
+            if let symbol { Image(systemName: symbol).font(.system(size: 10, weight: .semibold)) }
+            Text(text).font(.system(size: 11, weight: .semibold, design: .monospaced))
+        }
+        .lineLimit(1)
+        .padding(.horizontal, 7)
+        .frame(height: Self.height)
+        .foregroundStyle(foreground)
+        .background(background, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
     }
 
     private var foreground: Color {
@@ -465,8 +478,9 @@ private struct RecordingClock: View {
                 Circle().fill(Theme.live).frame(width: 8, height: 8)
                 Theme.dotText(CaptureScreen.clock(context.date.timeIntervalSince(since)), size: 20)
             }
-            .padding(.horizontal, 9).padding(.vertical, 3)
-            .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 3))
+            .padding(.horizontal, 8)
+            .frame(height: HUDTag.height)
+            .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
         }
         .accessibilityLabel("Recording")
     }

@@ -34,7 +34,7 @@ final class AudioRecorder: NSObject {
             try session.setCategory(.record, mode: .measurement)
             try session.setPreferredSampleRate(Self.sampleRate)
             try session.setActive(true)
-            inputName = session.currentRoute.inputs.first?.portName ?? ""
+            inputName = Self.describe(session.currentRoute.inputs.first)
 
             let settings: [String: Any] = [
                 AVFormatIDKey: kAudioFormatLinearPCM,
@@ -70,6 +70,18 @@ final class AudioRecorder: NSObject {
 
     /// Seconds recorded so far, from the recorder's own clock.
     var currentTime: TimeInterval { recorder?.currentTime ?? 0 }
+
+    /// A readable name for the input in use (the system's port names are internal codes).
+    static func describe(_ port: AVAudioSessionPortDescription?) -> String {
+        guard let port else { return "" }
+        switch port.portType {
+        case .builtInMic: return "iPhone microphone"
+        case .headsetMic: return "Headset microphone"
+        case .lineIn: return "Line in"
+        case .usbAudio: return port.portName.isEmpty ? "USB microphone" : port.portName
+        default: return port.portName
+        }
+    }
 
     func stop() {
         recorder?.stop()

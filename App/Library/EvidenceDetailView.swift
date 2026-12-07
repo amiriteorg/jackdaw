@@ -127,7 +127,10 @@ struct EvidenceDetailView: View {
             ("Timestamp", item.signature.timestamped ? (item.signature.timestampAuthority.flatMap { URL(string: $0)?.host() } ?? "yes") : "none"),
             ("Signer", report?.commonName ?? report?.issuer ?? "—"),
             ("Key", String(item.signature.signerFingerprint.prefix(16)).uppercased()),
-            ("Size", ByteCountFormatter.string(fromByteCount: item.byteCount, countStyle: .file))
+            ("Size", ByteCountFormatter.string(fromByteCount: item.byteCount, countStyle: .file)),
+            ("Sequence", item.sequence.map { link in
+                "#\(link.number) · " + (link.previousSHA256.map { "after " + $0.prefix(8).uppercased() } ?? "first")
+            } ?? "before sequencing")
         ]
         if let duration = item.duration { rows.append(("Length", CaptureScreen.clock(duration))) }
         if let location = item.location {
