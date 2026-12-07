@@ -12,169 +12,251 @@ struct EvidenceDetailView: View {
     @State private var transcribeError: String?
     @State private var notes = ""
     @State private var exportURL: URL?
+    @State private var exporting = false
     @State private var exportError: String?
+    @State private var player: AVPlayer?
+    @FocusState private var editingNotes: Bool
 
     private var item: EvidenceItem? { model.items.first { $0.id == id } }
 
     var body: some View {
         if let item {
-            List {
-                Section { MediaPreview(item: item, url: model.mediaURL(for: item)) }
-                    .listRowInsets(EdgeInsets())
-
-                integrity(item)
-                signature(item)
-                capture(item)
-                if item.kind == .audio { transcript(item) }
-
-                Section {
-                    TextField("Context, sources, what this shows…", text: $notes, axis: .vertical)
-                        .lineLimit(3...10)
-                    if notes != item.notes {
-                        Button("Save notes") { saveNotes(item) }
-                    }
-                } header: {
-                    Text("Notes")
-                } footer: {
-                    Text("Notes are kept with the item and exported with it. They are not part of the signed file.")
-                }
-
-                Section("Custody log") {
-                    ForEach(Array(item.custody.enumerated()), id: \.offset) { _, event in
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack {
-                                Text(event.action.rawValue).font(.caption.weight(.semibold).monospaced())
-                                Spacer()
-                                Text(event.at, format: .iso8601).font(.caption2.monospaced()).foregroundStyle(.secondary)
-                            }
-                            if !event.detail.isEmpty {
-                                Text(event.detail).font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
-                            }
-                        }
-                    }
-                }
-
-                if let report, !report.rawJSON.isEmpty {
-                    Section {
-                        DisclosureGroup("Content Credentials (raw)") {
-                            Text(report.rawJSON).font(.system(size: 10, design: .monospaced)).textSelection(.enabled)
-                        }
-                    }
-                }
-            }
-            .navigationTitle(item.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+            ScrollView {
+                VStack(spacing: 14) {
+                    MediaPreview(item: item, url: model.mediaURL(for: item), player: player)
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                    receipt(item)
+                    if let marks = item.markers, !marks.isEmpty { markers(marks) }
+                    if item.kind == .audio { transcript(item) }
+                    notesCard(item)
+                    custody(item)
+                    if let report, !report.rawJSON.isEmpty { raw(report) }
                     Button {
-                        Task {
-                            do { exportURL = try await model.exportBundle([item]) } catch { exportError = error.localizedDescription }
-                        }
-                    } label: { Image(systemName: "square.and.arrow.up") }
-                    .accessibilityLabel("Export evidence bundle")
+                        Task { await export(item) }
+                    } label: {
+                        if exporting { ProgressView().tint(.black) } else { Label("Export signed copy", systemImage: "square.and.arrow.up") }
+                    }
+                    .buttonStyle(PillButtonStyle())
+                    .disabled(exporting)
+                    .padding(.top, 4)
                 }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
             }
+            .scrollDismissesKeyboard(.interactively)
+            .background(Theme.ground)
+            .navigationTitle(item.createdAt.formatted(.dateTime.day().month(.abbreviated).hour().minute()))
+            .navigationBarTitleDisplayMode(.inline)
             .sheet(item: $exportURL) { url in ShareSheet(items: [url]) }
             .alert("Export failed", isPresented: Binding(get: { exportError != nil }, set: { if !$0 { exportError = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: { Text(exportError ?? "") }
-            .task { notes = item.notes; await verify(item) }
+            .task {
+                notes = item.notes
+                if item.kind != .photo, player == nil { player = AVPlayer(url: model.mediaURL(for: item)) }
+                await verify(item, log: false)
+            }
         } else {
             ContentUnavailableView("Item not found", systemImage: "questionmark")
         }
     }
 
-    // MARK: Sections
+    // MARK: Cards
 
-    private func integrity(_ item: EvidenceItem) -> some View {
-        Section("Integrity") {
-            if verifying {
-                HStack { ProgressView(); Text("Verifying…").foregroundStyle(.secondary) }
-            } else if let report {
-                let hashOK = currentHash == item.sha256
-                Label {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(report.isIntact && hashOK ? "Intact since capture" : "Altered or damaged").font(.headline)
-                        Text(summary(report, hashOK: hashOK)).font(.caption).foregroundStyle(.secondary)
-                    }
-                } icon: {
-                    Image(systemName: report.isIntact && hashOK ? "checkmark.seal.fill" : "xmark.seal.fill")
-                        .foregroundStyle(report.isIntact && hashOK ? .green : .red)
+    /// The capture's receipt: state, fingerprint, facts.
+    private func receipt(_ item: EvidenceItem) -> some View {
+        Card {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Eyebrow("\(item.kind.rawValue) · \(formatLabel(item))")
+                    Theme.dotText(Theme.clockTime(item.createdAt), size: 40)
+                        .foregroundStyle(Theme.primary)
+                    Text(item.createdAt, format: .dateTime.weekday(.wide).day().month(.wide).year())
+                        .font(.subheadline).foregroundStyle(Theme.secondary)
                 }
+                Spacer()
+                StateBadge(state: integrityState, verifying: verifying)
+            }
+            Text(integritySummary(item)).font(.footnote).foregroundStyle(Theme.secondary)
+            if let report, !report.failures.isEmpty {
                 ForEach(report.failures, id: \.code) { status in
-                    Text("\(status.code)\(status.explanation.map { ": \($0)" } ?? "")").font(.caption2.monospaced()).foregroundStyle(.red)
+                    Text("\(status.code)\(status.explanation.map { ": \($0)" } ?? "")")
+                        .font(Theme.mono(.caption2)).foregroundStyle(Theme.live)
                 }
             }
-            LabeledContent("SHA-256") {
-                Text(item.sha256).font(.caption2.monospaced()).textSelection(.enabled).multilineTextAlignment(.trailing)
-            }
-            Button("Verify again") { Task { await verify(item) } }.disabled(verifying)
+            HashBars(hex: item.sha256, height: 22)
+            Text(item.sha256.uppercased())
+                .font(Theme.mono(.caption2))
+                .foregroundStyle(Theme.secondary)
+                .textSelection(.enabled)
+            FactTable(rows: facts(item), monoValues: true)
+            Button { Task { await verify(item, log: true) } } label: { Text(verifying ? "Checking…" : "Verify again") }
+                .buttonStyle(PillButtonStyle(prominent: false))
+                .disabled(verifying)
         }
     }
 
-    private func summary(_ report: VerificationReport, hashOK: Bool) -> String {
-        if !hashOK { return "The file's SHA-256 no longer matches the one recorded at capture." }
-        switch report.state {
-        case .trusted: return "Content Credentials valid; signer is on a trust list."
-        case .valid: return "Content Credentials valid. Signed with this device's self-issued certificate."
-        case .invalid: return "The C2PA signature or content hashes do not match."
-        case .missing: return "No Content Credentials found in the file."
+    private func facts(_ item: EvidenceItem) -> [(String, String)] {
+        var rows: [(String, String)] = [
+            ("Signed", item.signature.signedAt.formatted(.iso8601)),
+            ("Timestamp", item.signature.timestamped ? (item.signature.timestampAuthority.flatMap { URL(string: $0)?.host() } ?? "yes") : "none"),
+            ("Signer", report?.commonName ?? report?.issuer ?? "—"),
+            ("Key", String(item.signature.signerFingerprint.prefix(16)).uppercased()),
+            ("Size", ByteCountFormatter.string(fromByteCount: item.byteCount, countStyle: .file))
+        ]
+        if let duration = item.duration { rows.append(("Length", CaptureScreen.clock(duration))) }
+        if let location = item.location {
+            rows.append(("Location", String(format: "%.5f, %.5f ±%.0fm", location.latitude, location.longitude, location.horizontalAccuracy)))
+        } else {
+            rows.append(("Location", "not recorded"))
         }
+        return rows
     }
 
-    private func signature(_ item: EvidenceItem) -> some View {
-        Section("Signature") {
-            LabeledContent("Signed", value: item.signature.signedAt.formatted(.iso8601))
-            LabeledContent("Trusted timestamp") {
-                Text(item.signature.timestamped ? (item.signature.timestampAuthority ?? "yes") : "none")
-                    .foregroundStyle(item.signature.timestamped ? .primary : .secondary)
-            }
-            if let signer = report?.commonName ?? report?.issuer { LabeledContent("Signer", value: signer) }
-            LabeledContent("Key fingerprint") {
-                Text(item.signature.signerFingerprint.prefix(16) + "…").font(.caption.monospaced())
-            }
-            if let label = item.signature.manifestLabel {
-                LabeledContent("Manifest") { Text(label).font(.caption2.monospaced()).lineLimit(1).truncationMode(.middle) }
-            }
-        }
-    }
-
-    private func capture(_ item: EvidenceItem) -> some View {
-        Section("Capture") {
-            LabeledContent("Captured", value: item.createdAt.formatted(.iso8601))
-            LabeledContent("Format", value: item.mimeType)
-            LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: item.byteCount, countStyle: .file))
-            if let location = item.location {
-                LabeledContent("Location") {
-                    Text(String(format: "%.6f, %.6f ±%.0f m", location.latitude, location.longitude, location.horizontalAccuracy))
-                        .font(.caption.monospaced()).textSelection(.enabled)
+    private func markers(_ marks: [TimeInterval]) -> some View {
+        Card {
+            Eyebrow("Markers")
+            VStack(spacing: 0) {
+                ForEach(Array(marks.enumerated()), id: \.offset) { index, offset in
+                    Button {
+                        player?.seek(to: CMTime(seconds: offset, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+                        player?.play()
+                    } label: {
+                        HStack {
+                            Image(systemName: "flag.fill").foregroundStyle(Theme.attention)
+                            Text("Marker \(index + 1)").foregroundStyle(Theme.primary)
+                            Spacer()
+                            Text(CaptureScreen.clock(offset)).font(Theme.mono(.subheadline)).foregroundStyle(Theme.secondary)
+                            Image(systemName: "play.fill").font(.caption).foregroundStyle(Theme.tertiary)
+                        }
+                        .padding(.vertical, 10)
+                        .contentShape(Rectangle())
+                    }
+                    if index < marks.count - 1 { Rectangle().fill(Theme.hairline).frame(height: 1) }
                 }
-            } else {
-                LabeledContent("Location", value: "not recorded")
             }
         }
     }
 
     private func transcript(_ item: EvidenceItem) -> some View {
-        Section {
-            if let transcript = item.transcript {
-                Text(transcript.text).textSelection(.enabled)
-            } else if transcribing {
-                HStack { ProgressView(); Text("Transcribing on device…").foregroundStyle(.secondary) }
-            } else {
-                Button("Transcribe on device") { Task { await transcribe(item) } }
+        Card {
+            HStack {
+                Eyebrow("Transcript")
+                Spacer()
+                if item.transcript != nil { Eyebrow("on device") }
             }
-            if let transcribeError { Text(transcribeError).font(.caption).foregroundStyle(.red) }
-        } header: {
-            Text("Transcript")
-        } footer: {
-            Text("Speech recognition runs on this iPhone only. The transcript is a machine aid and is not part of the signed recording.")
+            if let transcript = item.transcript {
+                Text(transcript.text).font(.body).foregroundStyle(Theme.primary).textSelection(.enabled)
+            } else {
+                Text("Speech recognition runs on this iPhone only; audio never leaves it. The transcript is a machine aid and is not part of the signed recording.")
+                    .font(.footnote).foregroundStyle(Theme.secondary)
+                Button { Task { await transcribe(item) } } label: {
+                    if transcribing { ProgressView() } else { Text("Transcribe on device") }
+                }
+                .buttonStyle(PillButtonStyle(prominent: false))
+                .disabled(transcribing)
+            }
+            if let transcribeError { Text(transcribeError).font(.caption).foregroundStyle(Theme.live) }
+        }
+    }
+
+    private func notesCard(_ item: EvidenceItem) -> some View {
+        Card {
+            Eyebrow("Notes")
+            TextField("Notes…", text: $notes, axis: .vertical)
+                .lineLimit(3...12)
+                .focused($editingNotes)
+                .foregroundStyle(Theme.primary)
+            if notes != item.notes {
+                Button("Save notes") { saveNotes(item); editingNotes = false }
+                    .buttonStyle(PillButtonStyle())
+            }
+            Text("Kept with the item and exported with it; not part of the signed file.")
+                .font(.caption).foregroundStyle(Theme.tertiary)
+        }
+    }
+
+    private func custody(_ item: EvidenceItem) -> some View {
+        Card {
+            Eyebrow("History")
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(item.custody.enumerated()), id: \.offset) { index, event in
+                    HStack(alignment: .top, spacing: 12) {
+                        VStack(spacing: 0) {
+                            Circle().fill(color(for: event.action)).frame(width: 7, height: 7).padding(.top, 5)
+                            if index < item.custody.count - 1 { Rectangle().fill(Theme.hairline).frame(width: 1).frame(maxHeight: .infinity) }
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack {
+                                Text(event.action.rawValue).font(Theme.mono(.caption, weight: .semibold)).foregroundStyle(Theme.primary)
+                                Spacer()
+                                Text(event.at, format: .dateTime.hour().minute().second()).font(Theme.mono(.caption2)).foregroundStyle(Theme.secondary)
+                            }
+                            if !event.detail.isEmpty {
+                                Text(event.detail).font(.caption2).foregroundStyle(Theme.secondary).textSelection(.enabled)
+                            }
+                        }
+                        .padding(.bottom, 12)
+                    }
+                }
+            }
+        }
+    }
+
+    private func raw(_ report: VerificationReport) -> some View {
+        Card {
+            DisclosureGroup {
+                Text(report.rawJSON).font(.system(size: 10, design: .monospaced)).foregroundStyle(Theme.secondary).textSelection(.enabled)
+            } label: {
+                Eyebrow("Content Credentials (raw)")
+            }
+            .tint(Theme.secondary)
+        }
+    }
+
+    // MARK: State
+
+    private var integrityState: StateBadge.State {
+        guard let report else { return .unknown }
+        let hashOK = currentHash == item?.sha256
+        if !hashOK || report.state == .invalid || report.state == .missing { return .altered }
+        return .intact
+    }
+
+    private func integritySummary(_ item: EvidenceItem) -> String {
+        guard let report else { return "Checking the signature and the file's hash…" }
+        if currentHash != item.sha256 { return "The file's SHA-256 no longer matches the one recorded at capture." }
+        switch report.state {
+        case .trusted: return "Content Credentials valid; the signer is on a trust list."
+        case .valid: return "Unchanged since capture. Signed with this device's own certificate, which validators show as not on a trust list."
+        case .invalid: return "The C2PA signature or content hashes do not match the file."
+        case .missing: return "No Content Credentials found in the file."
+        }
+    }
+
+    private func formatLabel(_ item: EvidenceItem) -> String {
+        switch item.mimeType {
+        case MediaFormat.dng.mimeType: "DNG RAW"
+        case MediaFormat.jpeg.mimeType: "JPEG"
+        case MediaFormat.quickTime.mimeType: "MOV"
+        case MediaFormat.wav.mimeType: "WAV 24/48"
+        default: item.mimeType
+        }
+    }
+
+    private func color(for action: CustodyEvent.Action) -> Color {
+        switch action {
+        case .captured, .signed: Theme.primary
+        case .timestampUnavailable: Theme.attention
+        case .verified: Theme.intact
+        default: Theme.tertiary
         }
     }
 
     // MARK: Actions
 
-    private func verify(_ item: EvidenceItem) async {
+    /// Checks the file. Opening the item checks silently; an explicit check is logged.
+    private func verify(_ item: EvidenceItem, log: Bool) async {
         verifying = true
         defer { verifying = false }
         let url = model.mediaURL(for: item)
@@ -184,6 +266,7 @@ struct EvidenceDetailView: View {
         }.value
         report = result.0 ?? .unreadable("Could not read the file")
         currentHash = result.1
+        guard log else { return }
         let state = report?.state.rawValue ?? "?"
         let hashOK = result.1 == item.sha256
         try? await model.update(item.id) {
@@ -215,23 +298,72 @@ struct EvidenceDetailView: View {
             }
         }
     }
+
+    private func export(_ item: EvidenceItem) async {
+        exporting = true
+        defer { exporting = false }
+        do { exportURL = try await model.exportBundle([item]) } catch { exportError = error.localizedDescription }
+    }
+}
+
+/// Intact / altered / checking, as a coloured dot and word.
+struct StateBadge: View {
+    enum State { case intact, altered, unknown }
+    let state: State
+    var verifying = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if verifying {
+                ProgressView().controlSize(.mini)
+            } else {
+                Circle().fill(color).frame(width: 8, height: 8)
+            }
+            Text(label).font(Theme.mono(.caption, weight: .semibold)).foregroundStyle(color)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(color.opacity(0.12), in: Capsule())
+    }
+
+    private var label: String {
+        switch state {
+        case .intact: "INTACT"
+        case .altered: "ALTERED"
+        case .unknown: "CHECKING"
+        }
+    }
+
+    private var color: Color {
+        switch state {
+        case .intact: Theme.intact
+        case .altered: Theme.live
+        case .unknown: Theme.secondary
+        }
+    }
 }
 
 private struct MediaPreview: View {
     let item: EvidenceItem
     let url: URL
+    let player: AVPlayer?
 
     var body: some View {
         switch item.kind {
         case .photo:
             if let image = UIImage(contentsOfFile: url.path) {
-                Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: .infinity)
+                Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: .infinity).background(Color.black)
             } else {
-                Color.black.frame(height: 200).overlay { Text("Preview unavailable").foregroundStyle(.secondary) }
+                Theme.surface.frame(height: 220).overlay { Text("Preview unavailable").foregroundStyle(Theme.secondary) }
             }
-        case .video, .audio:
-            VideoPlayer(player: AVPlayer(url: url))
-                .frame(height: item.kind == .video ? 260 : 90)
+        case .video:
+            VideoPlayer(player: player).frame(height: 260)
+        case .audio:
+            ZStack(alignment: .bottom) {
+                Theme.surface
+                DotOrb(level: 0.15, active: false).padding(20)
+                VideoPlayer(player: player).frame(height: 54).opacity(0.95)
+            }
+            .frame(height: 230)
         }
     }
 }

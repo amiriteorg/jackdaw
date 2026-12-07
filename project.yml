@@ -49,6 +49,7 @@ targets:
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown]
         UIBackgroundModes: [audio]
         LSSupportsOpeningDocumentsInPlace: false
+        UIAppFonts: [Doto.ttf]
         CFBundleDocumentTypes:
           - CFBundleTypeName: Media to verify
             CFBundleTypeRole: Viewer

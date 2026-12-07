@@ -52,6 +52,10 @@
 	<string>Jackdaw reads a photo or video you pick to check its Content Credentials. It does not copy your library.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Jackdaw transcribes recordings on this device. Audio is never sent to a server.</string>
+	<key>UIAppFonts</key>
+	<array>
+		<string>Doto.ttf</string>
+	</array>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 	<key>UIBackgroundModes</key>

@@ -6,7 +6,6 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var reissuing = false
     @State private var pinSheet: PINSheet?
-    @State private var confirmErase = false
     @State private var wipeReport: PanicWipe.Report?
 
     enum PINSheet: String, Identifiable { case set, duress; var id: String { rawValue } }
@@ -20,6 +19,8 @@ struct SettingsView: View {
                         ForEach(AppSettings.PhotoFormat.allCases) { Text($0.label).tag($0) }
                     }
                     Toggle("ProRes video when available", isOn: $settings.preferProRes)
+                    Toggle("Volume buttons take the shot", isOn: $settings.volumeShutter)
+                    Toggle("Framing grid", isOn: $settings.showGrid)
                 } header: {
                     Text("Capture")
                 } footer: {
@@ -29,7 +30,7 @@ struct SettingsView: View {
                 Section {
                     Toggle("Record location", isOn: $settings.recordLocation)
                 } footer: {
-                    Text("Off by default. When on, coordinates are written into each file's signed Content Credentials and can't be removed without breaking the signature. Consider who could identify you or a source from them.")
+                    Text("Off by default. When on, coordinates are written into each file's signed Content Credentials and can't be removed without breaking the signature. Consider who could be identified from them.")
                 }
 
                 Section {
@@ -42,7 +43,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Timestamp")
                 } footer: {
-                    Text("An RFC 3161 authority countersigns the time of signing, which proves the file existed then. It sends only a hash, never the media. Offline captures are signed without one, and the custody log records that.")
+                    Text("An RFC 3161 authority countersigns the time of signing, which proves the file existed then. It sends only a hash, never the media. Offline captures are signed without one, and the item's history records that.")
                 }
 
                 Section {
@@ -67,25 +68,28 @@ struct SettingsView: View {
                 } header: {
                     Text("Signing identity")
                 } footer: {
-                    Text("The certificate is embedded in every file you sign, so anything you put here travels with your evidence. The default names no one. The key never leaves this device. The certificate is self-issued, so validators show the signer as untrusted until a certificate from a C2PA trust-list authority is installed.")
+                    Text("The certificate is embedded in every file you sign, so anything you put here travels with every file. The default names no one. The key never leaves this device. The certificate is self-issued, so validators show the signer as untrusted until a certificate from a C2PA trust-list authority is installed.")
                 }
 
                 Section {
                     if model.appLock.isEnabled {
                         Button("Change PIN") { pinSheet = .set }
-                        Button(model.appLock.hasDuress ? "Change duress PIN" : "Set duress PIN") { pinSheet = .duress }
+                        Button(model.appLock.hasDuress ? "Change second PIN" : "Set second PIN") { pinSheet = .duress }
                         if model.appLock.hasDuress {
-                            Button("Remove duress PIN", role: .destructive) { Task { await model.appLock.setDuressPIN(nil) } }
+                            Button("Remove second PIN", role: .destructive) { Task { await model.appLock.setDuressPIN(nil) } }
                         }
                         Button("Remove PIN", role: .destructive) { model.appLock.removePIN() }
                     } else {
                         Button("Set app PIN") { pinSheet = .set }
                     }
-                    Button("Erase everything now", role: .destructive) { confirmErase = true }
+                    HoldToConfirm(title: "Hold to clear everything") {
+                        Task { wipeReport = await model.panicWipe() }
+                    }
+                    .listRowInsets(EdgeInsets())
                 } header: {
                     Text("Protection")
                 } footer: {
-                    Text("The PIN guards the evidence list, export and settings. The camera and dictaphone stay one tap away without it. Entering the duress PIN unlocks normally but first erases every capture and the signing key, without any sign that it did. Erasing can't be undone; bundles already exported are not affected.")
+                    Text("The PIN guards the library, export and settings; the camera and recorder never wait for it. The second PIN opens the app with the library and signing key cleared. Clearing can't be undone and doesn't affect files already exported. Hold the button for two seconds; letting go cancels.")
                 }
 
                 Section("About") {
@@ -93,6 +97,8 @@ struct SettingsView: View {
                     Link("Verify a file at contentcredentials.org", destination: URL(string: "https://contentcredentials.org/verify")!)
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(Theme.ground)
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
@@ -101,18 +107,12 @@ struct SettingsView: View {
                 case .set:
                     NewPINView(title: "App PIN", validate: { pin in
                         model.appLock.lock.duress.map { PINLock(unlock: $0).check(pin) == .unlocked } == true
-                            ? "Must differ from the duress PIN." : nil
+                            ? "Must differ from the second PIN." : nil
                     }) { await model.appLock.setPIN($0) }
                 case .duress:
-                    NewPINView(title: "Duress PIN", validate: { pin in
+                    NewPINView(title: "Second PIN", validate: { pin in
                         model.appLock.lock.check(pin) == .unlocked ? "Must differ from the app PIN." : nil
                     }) { await model.appLock.setDuressPIN($0) }
-                }
-            }
-            .confirmationDialog("Erase every capture, the capture queue and the signing key? This can't be undone.",
-                                isPresented: $confirmErase, titleVisibility: .visible) {
-                Button("Erase everything", role: .destructive) {
-                    Task { wipeReport = await model.panicWipe() }
                 }
             }
             .alert("Erased", isPresented: Binding(get: { wipeReport != nil }, set: { if !$0 { wipeReport = nil } })) {

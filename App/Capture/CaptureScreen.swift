@@ -40,7 +40,7 @@ struct CaptureScreen: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            Theme.ground.ignoresSafeArea()
             viewfinder
             if let focus, mode != .audio { FocusIndicator(mark: focus, bias: camera.exposureBias) }
             if flash { Color.white.opacity(0.55).ignoresSafeArea().allowsHitTesting(false) }
@@ -146,7 +146,7 @@ struct CaptureScreen: View {
             if let start = recordingStart {
                 RecordingClock(since: start)
                 if mode == .video { LevelBar(level: camera.audioLevel).frame(width: 46) }
-                if !markers.isEmpty { HUDTag("\(markers.count) MARK", tone: .accent) }
+                if !markers.isEmpty { HUDTag("\(markers.count) MARK", tone: .attention) }
             } else {
                 specTags
             }
@@ -355,7 +355,7 @@ struct CaptureScreen: View {
 // MARK: - Pieces
 
 struct HUDTag: View {
-    enum Tone { case plain, dim, accent, warning }
+    enum Tone { case plain, dim, accent, attention, warning }
     let text: String
     var tone: Tone = .plain
 
@@ -377,16 +377,16 @@ struct HUDTag: View {
         switch tone {
         case .plain: .white
         case .dim: .white.opacity(0.45)
-        case .accent: .black
-        case .warning: .black
+        case .accent, .attention, .warning: .black
         }
     }
 
     private var background: Color {
         switch tone {
         case .plain, .dim: .black.opacity(0.55)
-        case .accent: .accentColor
-        case .warning: .yellow
+        case .accent: Theme.primary
+        case .attention: Theme.attention
+        case .warning: Theme.live
         }
     }
 }
@@ -396,11 +396,10 @@ private struct RecordingClock: View {
     var body: some View {
         TimelineView(.periodic(from: since, by: 1)) { context in
             HStack(spacing: 6) {
-                Circle().fill(.red).frame(width: 8, height: 8)
-                Text(CaptureScreen.clock(context.date.timeIntervalSince(since)))
-                    .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                Circle().fill(Theme.live).frame(width: 8, height: 8)
+                Theme.dotText(CaptureScreen.clock(context.date.timeIntervalSince(since)), size: 20)
             }
-            .padding(.horizontal, 9).padding(.vertical, 5)
+            .padding(.horizontal, 9).padding(.vertical, 3)
             .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 3))
         }
         .accessibilityLabel("Recording")
@@ -431,7 +430,7 @@ private struct FocusIndicator: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             Rectangle()
-                .stroke(Color.accentColor, lineWidth: 1.5)
+                .stroke(Theme.attention, lineWidth: 1.5)
                 .frame(width: 72, height: 72)
             VStack(alignment: .leading, spacing: 3) {
                 if mark.locked { HUDTag("AE/AF LOCK", tone: .accent) }
@@ -462,9 +461,9 @@ private struct LensPicker: View {
                 Button { select(lens) } label: {
                     Text(on ? "\(lens.label)×" : lens.label)
                         .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(on ? Color.accentColor : .white)
+                        .foregroundStyle(on ? Color.black : Theme.primary)
                         .frame(width: 38, height: 38)
-                        .background(.black.opacity(0.55), in: Circle())
+                        .background(on ? Theme.primary : Color.black.opacity(0.55), in: Circle())
                 }
                 .accessibilityLabel("\(lens.name) lens")
                 .accessibilityAddTraits(on ? .isSelected : [])
@@ -483,11 +482,14 @@ private struct ModePicker: View {
                     mode = candidate
                     UISelectionFeedbackGenerator().selectionChanged()
                 } label: {
-                    Text(candidate.label)
-                        .font(.system(size: 13, weight: .semibold))
-                        .tracking(1.2)
-                        .foregroundStyle(candidate == mode ? Color.accentColor : .white.opacity(0.75))
-                        .frame(minWidth: 72, minHeight: 44)
+                    VStack(spacing: 5) {
+                        Text(candidate.label)
+                            .font(.system(size: 13, weight: .semibold))
+                            .tracking(1.4)
+                            .foregroundStyle(candidate == mode ? Theme.primary : Theme.tertiary)
+                        Circle().fill(candidate == mode ? Theme.primary : .clear).frame(width: 4, height: 4)
+                    }
+                    .frame(minWidth: 72, minHeight: 44)
                 }
                 .accessibilityAddTraits(candidate == mode ? .isSelected : [])
             }
@@ -566,12 +568,12 @@ private struct LibraryButton: View {
                         .font(.system(size: 11, weight: .bold, design: .monospaced))
                         .foregroundStyle(.black)
                         .padding(.horizontal, 5).frame(minWidth: 20, minHeight: 20)
-                        .background(Color.accentColor, in: Capsule())
+                        .background(Theme.primary, in: Capsule())
                         .offset(x: 7, y: -7)
                 }
             }
         }
-        .accessibilityLabel(pending > 0 ? "Evidence, \(pending) signing" : "Evidence")
+        .accessibilityLabel(pending > 0 ? "Library, \(pending) signing" : "Library")
     }
 }
 
@@ -581,33 +583,32 @@ private struct AudioPanel: View {
     let markers: [TimeInterval]
 
     var body: some View {
-        VStack(spacing: 22) {
+        VStack(spacing: 18) {
             Spacer()
+            DotOrb(level: recorder.level, active: recorder.isRecording)
+                .frame(width: 260, height: 260)
             if let start = recorder.startedAt {
                 TimelineView(.periodic(from: start, by: 1)) { context in
-                    Text(CaptureScreen.clock(context.date.timeIntervalSince(start)))
-                        .font(.system(size: 64, weight: .light, design: .monospaced))
-                        .foregroundStyle(.white)
+                    Theme.dotText(CaptureScreen.clock(context.date.timeIntervalSince(start)), size: 56)
+                        .foregroundStyle(Theme.primary)
                 }
             } else {
-                Text("00:00")
-                    .font(.system(size: 64, weight: .light, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.35))
+                Theme.dotText("00:00", size: 56)
+                    .foregroundStyle(Theme.tertiary)
             }
             GeometryReader { proxy in
                 ZStack(alignment: .leading) {
-                    Rectangle().fill(.white.opacity(0.1))
-                    Rectangle().fill(recorder.level > 0.92 ? Color.red : Color.accentColor)
+                    Rectangle().fill(.white.opacity(0.08))
+                    Rectangle().fill(recorder.level > 0.92 ? Theme.live : recorder.level > 0.75 ? Theme.attention : Theme.primary)
                         .frame(width: proxy.size.width * CGFloat(recorder.level))
                         .animation(.linear(duration: 0.05), value: recorder.level)
                 }
             }
-            .frame(height: 8)
-            .clipShape(RoundedRectangle(cornerRadius: 1))
-            .padding(.horizontal, 40)
+            .frame(height: 3)
+            .padding(.horizontal, 70)
             Text(recorder.isRecording
                  ? (recorder.inputName.isEmpty ? "Recording" : recorder.inputName)
-                 : "Uncompressed WAV · no gain control · keeps recording when locked")
+                 : "WAV · 24-bit · no processing · runs when locked")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -615,7 +616,7 @@ private struct AudioPanel: View {
             if !markers.isEmpty {
                 Text(markers.enumerated().map { "M\($0.offset + 1) \(CaptureScreen.clock($0.element))" }.joined(separator: "   "))
                     .font(.caption.monospaced())
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(Theme.attention)
                     .lineLimit(2)
                     .padding(.horizontal, 30)
             }
