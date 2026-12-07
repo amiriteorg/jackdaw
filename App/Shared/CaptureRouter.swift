@@ -35,6 +35,7 @@ final class CaptureRouter {
     var isRecording = false
 
     @ObservationIgnored private var cameraIntentObserver: NSObjectProtocol?
+    @ObservationIgnored private var dictaphoneObserver: NSObjectProtocol?
 
     init() {
         cameraIntentObserver = NotificationCenter.default.addObserver(
@@ -45,6 +46,18 @@ final class CaptureRouter {
                 if !router.isRecording, router.mode == .audio { router.mode = .photo }
             }
         }
+        dictaphoneObserver = NotificationCenter.default.addObserver(
+            forName: .jackdawStartDictaphone, object: nil, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { CaptureRouter.shared.startDictaphone() }
+        }
+    }
+
+    /// Dictaphone mode, recording at once; nothing if something is already recording.
+    func startDictaphone() {
+        guard !isRecording else { return }
+        mode = .audio
+        startRequested = true
     }
 }
 
@@ -69,9 +82,7 @@ struct StartDictaphoneIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        guard !CaptureRouter.shared.isRecording else { return .result() }
-        CaptureRouter.shared.mode = .audio
-        CaptureRouter.shared.startRequested = true
+        CaptureRouter.shared.startDictaphone()
         return .result()
     }
 }

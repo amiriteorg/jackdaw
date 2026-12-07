@@ -7,13 +7,15 @@ struct JackdawApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
+        // Create the router now: @State builds an Observable lazily, and the controls'
+        // intents reach it by notification as soon as the app launches.
+        _ = CaptureRouter.shared
         AppModel.resetForUITestsIfRequested()
         _model = State(initialValue: AppModel())
         #if DEBUG
-        // Does what "Start recording with Jackdaw" does on a cold launch, for UI tests.
+        // Does what the dictaphone control does on a cold launch, for UI tests.
         if ProcessInfo.processInfo.arguments.contains("-JackdawStartDictaphone") {
-            CaptureRouter.shared.mode = .audio
-            CaptureRouter.shared.startRequested = true
+            NotificationCenter.default.post(name: .jackdawStartDictaphone, object: nil)
         }
         #endif
     }
