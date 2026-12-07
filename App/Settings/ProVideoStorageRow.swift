@@ -8,6 +8,7 @@ struct ProVideoStorageRow: View {
     @State private var configured = true
 
     var body: some View {
+#if compiler(>=6.4)  // Pro Video Storage API: iOS 27 SDK (Xcode 27)
         if #available(iOS 27.0, *), AVProVideoStorage.isSupported {
             VStack(alignment: .leading, spacing: 6) {
                 LabeledContent("Pro Video Storage", value: status)
@@ -22,8 +23,10 @@ struct ProVideoStorageRow: View {
             .task { refresh() }
             .onAppear { refresh() }
         }
+#endif
     }
 
+#if compiler(>=6.4)  // Pro Video Storage API: iOS 27 SDK (Xcode 27)
     @available(iOS 27.0, *)
     private func refresh() {
         guard let storage = AVProVideoStorage.shared else { status = "unavailable"; configured = false; return }
@@ -33,4 +36,5 @@ struct ProVideoStorageRow: View {
             status = "\(ByteCountFormatter.string(fromByteCount: Int64(max(0, remaining)), countStyle: .file)) of \(ByteCountFormatter.string(fromByteCount: Int64(initial), countStyle: .file)) free"
         }
     }
+#endif
 }
