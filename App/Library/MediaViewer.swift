@@ -17,6 +17,7 @@ final class PlayerModel {
     private(set) var frameRate: Double = 30
     var rate: Float = 1 { didSet { if isPlaying { player.rate = rate } } }
     private var observer: Any?
+    private var previousAudio: (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)?
 
     init(url: URL) {
         player = AVPlayer(url: url)
@@ -39,6 +40,14 @@ final class PlayerModel {
 
     func toggle() {
         if player.rate != 0 { player.pause() } else {
+            // The dictaphone leaves the audio session set to record only, where playback is
+            // silent. Playing switches it; the camera and dictaphone set their own again.
+            let session = AVAudioSession.sharedInstance()
+            if session.category != .playback {
+                if previousAudio == nil { previousAudio = (session.category, session.mode, session.categoryOptions) }
+                try? session.setCategory(.playback, mode: .default)
+                try? session.setActive(true)
+            }
             if duration > 0, time >= duration - 0.05 { seek(to: 0) }
             player.playImmediately(atRate: rate)
         }
@@ -59,7 +68,15 @@ final class PlayerModel {
         player.currentItem?.step(byCount: frames)
     }
 
-    func stop() { player.pause() }
+    /// Pauses, and hands back the audio session as it was before playing (the camera's
+    /// running capture session relies on its own setting).
+    func stop() {
+        player.pause()
+        if let previous = previousAudio {
+            try? AVAudioSession.sharedInstance().setCategory(previous.0, mode: previous.1, options: previous.2)
+            previousAudio = nil
+        }
+    }
 
     /// "HH:MM:SS.ff" with frames for video, tenths for audio.
     func timecode(_ seconds: Double, video: Bool) -> String {
