@@ -15,7 +15,11 @@ struct EvidenceDetailView: View {
     @State private var exportURL: URL?
     @State private var exporting = false
     @State private var exportError: String?
-    @State private var player: AVPlayer?
+    @State private var playback: PlayerModel?
+    @State private var peaks: [Float] = []
+    @State private var facts: [(String, String)] = []
+    @State private var zoomPhoto = false
+    @State private var shareOriginal: URL?
     @FocusState private var editingNotes: Bool
 
     private var item: EvidenceItem? { model.items.first { $0.id == id } }
@@ -24,10 +28,10 @@ struct EvidenceDetailView: View {
         if let item {
             ScrollView {
                 VStack(spacing: 14) {
-                    MediaPreview(item: item, url: model.mediaURL(for: item), player: player)
-                        .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+                    media(item)
                     receipt(item)
                     if let report, !report.signedCaptureSettings.isEmpty { captureCard(report) }
+                    if !facts.isEmpty { fileCard() }
                     if let marks = item.markers, !marks.isEmpty { markers(marks) }
                     if item.kind == .audio { transcript(item) }
                     notesCard(item)
@@ -50,12 +54,31 @@ struct EvidenceDetailView: View {
             .navigationTitle(item.createdAt.formatted(.dateTime.day().month(.abbreviated).hour().minute()))
             .navigationBarTitleDisplayMode(.inline)
             .sheet(item: $exportURL, onDismiss: model.cleanUpTemporaryFiles) { url in ShareSheet(items: [url]) }
+            .sheet(item: $shareOriginal) { url in ShareSheet(items: [url]) }
+            .fullScreenCover(isPresented: $zoomPhoto) { ZoomablePhoto(url: model.mediaURL(for: item)) }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button { shareOriginal = model.mediaURL(for: item) } label: {
+                            Label("Share original file", systemImage: "doc")
+                        }
+                        Button { Task { await export(item) } } label: {
+                            Label("Export signed copy (zip)", systemImage: "archivebox")
+                        }
+                    } label: { Image(systemName: "square.and.arrow.up") }
+                    .accessibilityLabel("Share")
+                }
+            }
+            .onDisappear { playback?.stop() }
             .alert("Export failed", isPresented: Binding(get: { exportError != nil }, set: { if !$0 { exportError = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: { Text(exportError ?? "") }
             .task {
                 notes = item.notes
-                if item.kind != .photo, player == nil { player = AVPlayer(url: model.mediaURL(for: item)) }
+                let url = model.mediaURL(for: item)
+                if item.kind != .photo, playback == nil { playback = PlayerModel(url: url) }
+                if item.kind == .audio, peaks.isEmpty { peaks = await Waveform.peaks(of: url) }
+                facts = await MediaFacts.of(url: url, kind: item.kind)
                 await verify(item, log: false)
             }
         } else {
@@ -134,7 +157,7 @@ struct EvidenceDetailView: View {
             ("exposure_bias_ev", "Exposure"), ("focus_exposure", "Focus"), ("stabilization", "Stabilization"),
             ("distortion_correction", "Distortion"), ("flash", "Flash"), ("encoding", "Encoding"),
             ("sample_rate_hz", "Sample rate"), ("bit_depth", "Bit depth"), ("audio_session_mode", "Processing"),
-            ("input", "Input"), ("audio", "Audio"), ("origin", "Origin")
+            ("input", "Input"), ("audio", "Audio"), ("format_fallback", "Note"), ("origin", "Origin")
         ]
         var rows: [(String, String)] = []
         for (key, label) in order {
@@ -155,14 +178,68 @@ struct EvidenceDetailView: View {
         return rows
     }
 
+    // MARK: Media
+
+    @ViewBuilder private func media(_ item: EvidenceItem) -> some View {
+        let url = model.mediaURL(for: item)
+        switch item.kind {
+        case .photo:
+            VStack(spacing: 0) {
+                PhotoPreview(url: url)
+                    .onTapGesture { zoomPhoto = true }
+                    .overlay(alignment: .bottomTrailing) {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.caption.weight(.semibold)).padding(8)
+                            .background(.black.opacity(0.6), in: Circle()).padding(10)
+                    }
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityHint("Opens the photo full screen")
+                Histogram(url: url).padding(12).background(Theme.surface)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        case .video:
+            VStack(spacing: 0) {
+                if let playback {
+                    VideoSurface(player: playback.player).frame(height: 230)
+                    VStack(spacing: 6) {
+                        Timeline(model: playback, peaks: [], markers: item.markers ?? [])
+                        Transport(model: playback, video: true)
+                    }
+                    .padding(14)
+                    .background(Theme.surface)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
+        case .audio:
+            Card {
+                if let playback {
+                    Timeline(model: playback, peaks: peaks, markers: item.markers ?? [])
+                    Transport(model: playback, video: false)
+                }
+            }
+        }
+    }
+
+    /// What the file itself says about its encoding, read with ImageIO / AVFoundation.
+    private func fileCard() -> some View {
+        Card {
+            HStack {
+                Eyebrow("File")
+                Spacer()
+                Eyebrow("from the media")
+            }
+            FactTable(rows: facts, monoValues: true)
+        }
+    }
+
     private func markers(_ marks: [TimeInterval]) -> some View {
         Card {
             Eyebrow("Markers")
             VStack(spacing: 0) {
                 ForEach(Array(marks.enumerated()), id: \.offset) { index, offset in
                     Button {
-                        player?.seek(to: CMTime(seconds: offset, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
-                        player?.play()
+                        playback?.seek(to: offset)
+                        if playback?.isPlaying == false { playback?.toggle() }
                     } label: {
                         HStack {
                             Image(systemName: "flag.fill").foregroundStyle(Theme.attention)
@@ -188,7 +265,11 @@ struct EvidenceDetailView: View {
                 if item.transcript != nil { Eyebrow("on device") }
             }
             if let transcript = item.transcript {
-                Text(transcript.text).font(.body).foregroundStyle(Theme.primary).textSelection(.enabled)
+                if transcript.segments.isEmpty {
+                    Text(transcript.text).font(.body).foregroundStyle(Theme.primary).textSelection(.enabled)
+                } else {
+                    TranscriptLines(transcript: transcript, playback: playback)
+                }
             } else {
                 Text("Speech recognition runs on this iPhone only; audio never leaves it. The transcript is a machine aid and is not part of the signed recording.")
                     .font(.footnote).foregroundStyle(Theme.secondary)
@@ -384,27 +465,6 @@ struct StateBadge: View {
     }
 }
 
-private struct MediaPreview: View {
-    let item: EvidenceItem
-    let url: URL
-    let player: AVPlayer?
-
-    var body: some View {
-        switch item.kind {
-        case .photo:
-            PhotoPreview(url: url)
-        case .video:
-            VideoPlayer(player: player).frame(height: 260)
-        case .audio:
-            VStack(spacing: 0) {
-                DotOrb(level: 0.15, active: false).frame(height: 170).padding(.top, 12)
-                VideoPlayer(player: player).frame(height: 54)
-            }
-            .background(Theme.surface)
-        }
-    }
-}
-
 /// A screen-sized rendering of a photo, made off the main thread without decoding the
 /// full RAW and without writing any cache.
 private struct PhotoPreview: View {
@@ -433,6 +493,61 @@ private struct PhotoPreview: View {
                 ] as CFDictionary)
             }.value
             if let cg { image = UIImage(cgImage: cg) } else { failed = true }
+        }
+    }
+}
+
+/// A transcript as timed lines: tap one to play from there; the line being played is lit.
+private struct TranscriptLines: View {
+    let transcript: Transcript
+    let playback: PlayerModel?
+
+    struct Line: Identifiable {
+        let id: Int
+        let start: TimeInterval
+        let end: TimeInterval
+        let text: String
+    }
+
+    private var lines: [Line] {
+        var result: [Line] = []
+        var words: [Transcript.Segment] = []
+        func flush() {
+            guard let first = words.first, let last = words.last else { return }
+            result.append(Line(id: result.count, start: first.start, end: last.start + last.duration,
+                               text: words.map(\.text).joined(separator: " ")))
+            words.removeAll()
+        }
+        for segment in transcript.segments {
+            words.append(segment)
+            let ends = segment.text.last.map { ".?!".contains($0) } ?? false
+            if ends || words.count >= 14 { flush() }
+        }
+        flush()
+        return result
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(lines) { line in
+                let current = (playback?.time ?? -1) >= line.start && (playback?.time ?? -1) < line.end
+                Button {
+                    playback?.seek(to: line.start)
+                    if playback?.isPlaying == false { playback?.toggle() }
+                } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text(CaptureScreen.clock(line.start)).font(Theme.mono(.caption)).foregroundStyle(Theme.tertiary)
+                        Text(line.text).font(.body).foregroundStyle(current ? Theme.primary : Theme.secondary)
+                            .multilineTextAlignment(.leading)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.vertical, 5)
+                    .padding(.horizontal, 6)
+                    .background(current ? Theme.raised : .clear, in: RoundedRectangle(cornerRadius: 6))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
         }
     }
 }

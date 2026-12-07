@@ -14,6 +14,7 @@ struct LibraryView: View {
     @State private var verifyURL: URL?
     @State private var filter: Filter = .all
     @State private var query = ""
+    @AppStorage("libraryGrid") private var showGrid = false
 
     enum Filter: String, CaseIterable, Identifiable {
         case all = "All", photo = "Photo", video = "Video", audio = "Audio"
@@ -50,39 +51,9 @@ struct LibraryView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            // Selection only while editing; otherwise rows navigate normally.
-            List(selection: editMode.isEditing ? $selection : nil) {
-                if model.pendingCount > 0 {
-                    Section {
-                        HStack(spacing: 10) {
-                            ProgressView().controlSize(.small)
-                            Text("\(model.pendingCount) waiting to be signed").font(.subheadline)
-                        }
-                        if let error = model.lastSigningError {
-                            Text(error).font(.caption).foregroundStyle(.red)
-                        }
-                    } footer: {
-                        Text("Signing needs the device unlocked. Captures are kept safely until then.")
-                    }
-                }
-                ForEach(days, id: \.day) { group in
-                    Section {
-                        ForEach(group.items) { item in
-                            NavigationLink(value: item.id) { EvidenceRow(item: item) }
-                                .listRowBackground(Theme.surface)
-                                .swipeActions(edge: .trailing) {
-                                    Button(role: .destructive) { confirmDelete = [item.id] } label: { Label("Delete", systemImage: "trash") }
-                                    Button { Task { await export([item]) } } label: { Label("Export", systemImage: "square.and.arrow.up") }
-                                        .tint(Theme.raised)
-                                }
-                        }
-                    } header: {
-                        DayHeader(day: group.day, items: group.items)
-                    }
-                }
+            Group {
+                if showGrid && !editMode.isEditing { grid } else { list }
             }
-            .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
             .background(Theme.ground)
             .searchable(text: $query, prompt: "Notes, transcripts, hashes")
             .safeAreaInset(edge: .top) {
@@ -112,6 +83,11 @@ struct LibraryView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() } }
                 ToolbarItem(placement: .topBarTrailing) { VerifyMenu(target: $verifyURL) }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showGrid.toggle() } label: { Image(systemName: showGrid ? "list.bullet" : "square.grid.3x3") }
+                        .accessibilityLabel(showGrid ? "Show as list" : "Show as grid")
+                        .disabled(editMode.isEditing)
+                }
                 ToolbarItem(placement: .topBarTrailing) { EditButton().disabled(model.items.isEmpty) }
                 if editMode.isEditing {
                     ToolbarItemGroup(placement: .bottomBar) {
@@ -147,6 +123,73 @@ struct LibraryView: View {
                 Button("OK", role: .cancel) {}
             } message: { Text(exportError ?? "") }
             .refreshable { await model.processInbox(); await model.reload() }
+        }
+    }
+
+    // Selection only while editing; otherwise rows navigate normally.
+    private var list: some View {
+            List(selection: editMode.isEditing ? $selection : nil) {
+                if model.pendingCount > 0 {
+                    Section {
+                        HStack(spacing: 10) {
+                            ProgressView().controlSize(.small)
+                            Text("\(model.pendingCount) waiting to be signed").font(.subheadline)
+                        }
+                        if let error = model.lastSigningError {
+                            Text(error).font(.caption).foregroundStyle(.red)
+                        }
+                    } footer: {
+                        Text("Signing needs the device unlocked. Captures are kept safely until then.")
+                    }
+                }
+                ForEach(days, id: \.day) { group in
+                    Section {
+                        ForEach(group.items) { item in
+                            NavigationLink(value: item.id) { EvidenceRow(item: item) }
+                                .listRowBackground(Theme.surface)
+                                .swipeActions(edge: .trailing) {
+                                    Button(role: .destructive) { confirmDelete = [item.id] } label: { Label("Delete", systemImage: "trash") }
+                                    Button { Task { await export([item]) } } label: { Label("Export", systemImage: "square.and.arrow.up") }
+                                        .tint(Theme.raised)
+                                }
+                        }
+                    } header: {
+                        DayHeader(day: group.day, items: group.items)
+                    }
+                }
+            }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+    }
+
+    private var grid: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 18) {
+                if model.pendingCount > 0 {
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text("\(model.pendingCount) waiting to be signed").font(.subheadline)
+                    }
+                    .padding(.horizontal, 16)
+                }
+                ForEach(days, id: \.day) { group in
+                    VStack(alignment: .leading, spacing: 8) {
+                        DayHeader(day: group.day, items: group.items)
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.secondary)
+                            .padding(.horizontal, 16)
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 3)], spacing: 3) {
+                            ForEach(group.items) { item in
+                                NavigationLink(value: item.id) { GridCell(item: item) }
+                                    .contextMenu {
+                                        Button { Task { await export([item]) } } label: { Label("Export", systemImage: "square.and.arrow.up") }
+                                        Button(role: .destructive) { confirmDelete = [item.id] } label: { Label("Delete", systemImage: "trash") }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.vertical, 8)
         }
     }
 
@@ -270,4 +313,34 @@ struct ShareSheet: UIViewControllerRepresentable {
         UIActivityViewController(activityItems: items, applicationActivities: nil)
     }
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+/// A square thumbnail with the capture time, length and format, for the grid.
+private struct GridCell: View {
+    let item: EvidenceItem
+
+    var body: some View {
+        Thumbnail(item: item)
+            .aspectRatio(1, contentMode: .fill)
+            .clipped()
+            .overlay(alignment: .bottomLeading) {
+                HStack(spacing: 4) {
+                    Text(Theme.clockTime(item.createdAt).prefix(5))
+                    if let duration = item.duration { Text(CaptureScreen.clock(duration)) }
+                }
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .padding(.horizontal, 4).padding(.vertical, 2)
+                .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 3))
+                .padding(4)
+            }
+            .overlay(alignment: .topTrailing) {
+                if item.mimeType == MediaFormat.dng.mimeType {
+                    Text("RAW").font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .padding(.horizontal, 4).padding(.vertical, 2)
+                        .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 3)).padding(4)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("\(item.kind.rawValue), \(Theme.clockTime(item.createdAt))")
+    }
 }

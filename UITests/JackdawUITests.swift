@@ -79,8 +79,30 @@ final class JackdawUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["INTACT"].waitForExistence(timeout: 10), "item did not verify as intact")
         XCTAssertTrue(app.staticTexts["Marker 1"].exists, "marker missing from the item")
         snap("detail")
+        // Player: play, pause, jump to the marker.
+        let play = app.buttons["Play"]
+        XCTAssertTrue(play.waitForExistence(timeout: 5), "no play control")
+        play.tap()
+        XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 3), "playback did not start")
+        app.buttons["Pause"].tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Marker 1'")).firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["FILE"].waitForExistence(timeout: 5), "file facts missing")
         app.swipeUp()
         snap("detail-lower")
+    }
+
+    func testGridOpensItems() {
+        recordAudio(seconds: 2)
+        openLibrary()
+        _ = waitForSignedItem()
+        app.buttons["Show as grid"].tap()
+        let cell = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'audio'")).firstMatch
+        XCTAssertTrue(cell.waitForExistence(timeout: 5), "grid cell missing")
+        snap("grid")
+        cell.tap()
+        XCTAssertTrue(app.staticTexts["INTACT"].waitForExistence(timeout: 10))
+        app.navigationBars.buttons.firstMatch.tap()
+        app.buttons["Show as list"].tap()
     }
 
     func testRecordingInterruptedByAKillIsRecovered() {
