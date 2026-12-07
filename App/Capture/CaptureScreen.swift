@@ -337,6 +337,9 @@ struct CaptureScreen: View {
     }
 
     private func configureForMode() async {
+        // Returning from Control Center or a notification mid-recording must not rebuild
+        // the pipeline under the movie being written.
+        guard !camera.isRecording else { return }
         switch mode {
         case .photo: await camera.configure(forVideo: false, video: model.settings.videoFormat)
         case .video: await camera.configure(forVideo: true, video: model.settings.videoFormat, appleLog: model.settings.appleLog)
@@ -437,9 +440,29 @@ struct CaptureScreen: View {
                 #if DEBUG
                 print("JACKDAW-ERROR", failure)
                 #endif
-                error = failure.localizedDescription
+                keepPartial(url, kind: .video, format: .quickTime, capturedAt: capturedAt, location: fix, markers: marks, failure: failure)
             }
         }
+    }
+
+    /// A recording that ends with an error keeps what was written: it's signed with a note
+    /// saying how it ended, instead of waiting in the recording folder for the next launch.
+    private func keepPartial(_ url: URL, kind: EvidenceItem.Kind, format: MediaFormat, capturedAt: Date,
+                             location fix: CaptureLocation?, markers marks: [TimeInterval], failure: Error) {
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        guard size > 0 else {
+            error = failure.localizedDescription
+            return
+        }
+        var settings = ["ended": "recording stopped early: \(failure.localizedDescription)"]
+        var duration: TimeInterval?
+        if format == .wav, let seconds = try? RecordingRecovery.repairWAV(at: url) {
+            duration = seconds
+            settings["recovery"] = "WAV header sizes rewritten to match the samples on disk; samples untouched"
+        }
+        model.submit(file: url, kind: kind, format: format,
+                     context: model.captureContext(at: capturedAt, location: fix, duration: duration, settings: settings, markers: marks))
+        error = "The recording stopped early (\(failure.localizedDescription)). What was recorded is saved and being signed."
     }
 
     private func startAudio() {
@@ -458,7 +481,7 @@ struct CaptureScreen: View {
                                  context: model.captureContext(at: capturedAt, location: fix, duration: duration, settings: settings, markers: marks))
                     show(toast: "Saved \(Self.clock(duration)) · signing")
                 case .failure(let failure):
-                    error = failure.localizedDescription
+                    keepPartial(url, kind: .audio, format: .wav, capturedAt: capturedAt, location: fix, markers: marks, failure: failure)
                 }
             }
         }
