@@ -140,19 +140,14 @@ struct GalleryView: View {
 
     // MARK: Actions
 
-    /// Re-hashes the file and checks its Content Credentials; the result is kept for the session.
+    /// Re-hashes the file and checks its Content Credentials; the result is kept for the
+    /// session. Checks run one at a time, and one for a page already swiped past is skipped.
     private func check(_ id: UUID) async {
         guard checks[id] == nil, let item = model.items.first(where: { $0.id == id }) else { return }
-        let url = model.mediaURL(for: item)
-        let mime = item.mimeType
-        let expected = item.sha256
-        let state = await Task.detached(priority: .utility) { () -> StateBadge.State in
-            guard let hash = try? Hashing.sha256Hex(ofFileAt: url), hash == expected,
-                  let report = try? ProvenanceVerifier.verify(fileAt: url, mimeType: mime),
-                  report.state == .valid || report.state == .trusted else { return .altered }
-            return .intact
-        }.value
-        if !Task.isCancelled { checks[id] = state }
+        let result = await IntegrityChecker.shared.check(url: model.mediaURL(for: item), mimeType: item.mimeType,
+                                                         expectedSHA256: item.sha256)
+        guard let result, !Task.isCancelled else { return }
+        checks[id] = result == .intact ? .intact : .altered
     }
 
     private func export(_ item: EvidenceItem) async {
@@ -269,24 +264,28 @@ struct ZoomableImage: View {
             }
         }
         .clipped()
-        .task(id: url) { detailed = false; image = await Self.load(url, maxPixel: 2400) }
+        // Pages next to the one showing load too; one decode at a time, and a page swiped
+        // past before its turn is skipped.
+        .task(id: url) {
+            detailed = false
+            if let first = await MediaWorkGate.viewer.run({ await Self.load(url, maxPixel: 2400) }) { image = first }
+        }
         .task(id: zoomed) {
             // Full detail only once someone zooms in, to keep swiping light.
             guard zoomed, !detailed else { return }
-            if let full = await Self.load(url, maxPixel: 6000) { image = full; detailed = true }
+            if let full = await MediaWorkGate.viewer.run({ await Self.load(url, maxPixel: 6000) }) { image = full; detailed = true }
         }
     }
 
-    static func load(_ url: URL, maxPixel: Int) async -> UIImage? {
-        let cg = await Task.detached(priority: .userInitiated) { () -> CGImage? in
-            guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
-            return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+    /// Decodes at most `maxPixel` on the long side. Call off the main actor.
+    nonisolated static func load(_ url: URL, maxPixel: Int) async -> UIImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceCreateThumbnailWithTransform: true,
                 kCGImageSourceThumbnailMaxPixelSize: maxPixel
-            ] as CFDictionary)
-        }.value
-        return cg.map { UIImage(cgImage: $0) }
+              ] as CFDictionary) else { return nil }
+        return UIImage(cgImage: cg)
     }
 }
 

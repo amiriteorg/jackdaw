@@ -49,13 +49,16 @@ final class ThumbnailCache {
     func image(for item: EvidenceItem, url: URL) async -> UIImage? {
         if let hit = cache.object(forKey: item.id as NSUUID) { return hit }
         let kind = item.kind
-        let cgImage: CGImage? = await Task.detached {
+        // A few at a time: a screen of RAW thumbnails decoded at once is enough memory
+        // pressure for iOS to interrupt the camera. A cell scrolled away before its turn is
+        // skipped.
+        let cgImage: CGImage? = await MediaWorkGate.thumbnails.run {
             switch kind {
             case .photo: return Self.photoThumbnail(url)
             case .video: return await Self.videoThumbnail(url)
             case .audio: return nil
             }
-        }.value
+        }
         guard let cgImage else { return nil }
         let image = UIImage(cgImage: cgImage)
         cache.setObject(image, forKey: item.id as NSUUID)
