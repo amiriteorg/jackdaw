@@ -76,7 +76,7 @@ struct CaptureScreen: View {
         .sheet(isPresented: $showLibrary) { LibraryView() }
         .sheet(isPresented: $showSettings) { SettingsView() }
         .sheet(item: $pinFor) { gate in
-            PINPad(title: "Enter PIN") { pin in
+            PINPad(title: "Enter PIN", retryAt: { model.appLock.retryAt }) { pin in
                 switch await model.appLock.check(pin) {
                 case .wrong:
                     if model.settings.clearAfterFailedPINs, model.appLock.failedAttempts >= AppLock.maxFailedAttempts {
