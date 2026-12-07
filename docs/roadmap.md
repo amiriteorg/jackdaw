@@ -4,9 +4,8 @@ Not built yet. Ordered by how much each would matter in the field, highest first
 
 ## Next
 
-- **Redacted copies.** Blur faces, plates or a voice in a derived copy that is signed with
-  a `c2pa.edited` action and the original as its ingredient. The original stays on the
-  device; the copy can be shared without exposing anyone in it.
+- **Covered audio and video.** Photos can be covered (see README). Next: a signed excerpt of
+  a recording (trim) and a voice made unrecognisable; video with tracked covers.
 - **Trusted signer certificate.** Enrol the Secure Enclave key with a CA on the C2PA trust
   list (`CertificateManager.createCSR`), so validators show the signer as trusted.
 - **Darkh case export.** Write captures as a `darkh-case/v1` bundle: device time as

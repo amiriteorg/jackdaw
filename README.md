@@ -33,6 +33,20 @@ meter. The Dynamic Island and Lock Screen show the recording with Mark and Stop.
 the capture signed before it, inside its signed manifest. The library shows whether the
 sequence is unbroken, where captures were removed, and any link that doesn't match.
 
+**Viewer.** A full-screen gallery across the library: swipe between items, a filmstrip to
+jump, pinch to zoom (full resolution once zoomed), video with frame stepping and audio with a
+waveform scrubber. Each item's hash and signature are re-checked as it opens.
+
+**Covered copies.** Paint over faces, number plates or text in a photo (Vision finds faces
+and text to start from; drag to add more) and save the result as a new signed JPEG. The
+cover is opaque black, not blur. The copy carries none of the source's metadata, and its
+manifest names the source by SHA-256 only, not as an ingredient: an ingredient would embed
+the source's whole manifest (location, device, thumbnail). The original stays untouched, and
+the copy takes no place in the sequence.
+
+**Folders.** File items under a folder; filter by it, select all, export. Folders are listed in
+exports and are not part of any signed file.
+
 **Nothing lost.** A recording cut off by a crash or a dead battery is repaired at the next
 launch (WAV header sizes rewritten; samples untouched) and signed, marked as recovered.
 
