@@ -43,4 +43,32 @@ struct LockedCaptureTests {
         let signed = await inbox.process(with: EvidenceIngestor(store: store, signer: ProvenanceSigner(identity: try .ephemeral(), timestampAuthority: nil)))
         #expect(signed.count == 2)
     }
+
+    @Test("Media without a record (the extension ended before writing one) is imported too, once it has settled")
+    func importOrphans() async throws {
+        let dir = try Fixtures.tempDirectory()
+        let session = dir.appendingPathComponent("session")
+        try FileManager.default.createDirectory(at: session, withIntermediateDirectories: true)
+        let inbox = try CaptureInbox(root: dir.appendingPathComponent("inbox"))
+
+        let old = session.appendingPathComponent("video-1.mov")
+        try Data(repeating: 7, count: 4096).write(to: old)
+        let written = Date().addingTimeInterval(-120)
+        try FileManager.default.setAttributes([.modificationDate: written, .creationDate: written], ofItemAtPath: old.path)
+        // Just written: may still be in use, so it waits for the next pass.
+        try Data(repeating: 8, count: 4096).write(to: session.appendingPathComponent("video-2.mov"))
+        try Data().write(to: session.appendingPathComponent("empty.jpg"))
+        try Data("x".utf8).write(to: session.appendingPathComponent("notes.txt"))
+
+        let imported = await LockedCaptureImporter.importAll(from: session, into: inbox)
+        #expect(imported == [.init(fileName: "video-1.mov", unchangedSinceCapture: false)])
+        let pending = await inbox.pending()
+        #expect(pending.count == 1)
+        #expect(pending[0].kind == .video)
+        #expect(pending[0].format == .quickTime)
+        #expect(pending[0].context.captureSettings["sha256_at_capture_check"]?.hasPrefix("none") == true)
+        #expect(abs(pending[0].context.capturedAt.timeIntervalSince(written)) < 2)
+        let left = Set(try FileManager.default.contentsOfDirectory(atPath: session.path))
+        #expect(left == ["video-2.mov", "empty.jpg", "notes.txt"])
+    }
 }

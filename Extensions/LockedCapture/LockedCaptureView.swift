@@ -82,6 +82,12 @@ struct LockedCaptureView: View {
                 case .success(let (duration, settings)):
                     save(kind: .video, format: .quickTime, url: url, at: capturedAt, duration: duration, settings: settings)
                 case .failure(let failure):
+                    // Keep what was written, with a note, rather than leave it unrecorded.
+                    let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                    if size > 0 {
+                        save(kind: .video, format: .quickTime, url: url, at: capturedAt, duration: nil,
+                             settings: ["ended": "recording stopped early: \(failure.localizedDescription)"])
+                    }
                     error = failure.localizedDescription
                 }
             }

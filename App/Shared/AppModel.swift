@@ -154,7 +154,9 @@ final class AppModel {
     func importLockedCaptures() async {
         let manager = LockedCameraCaptureManager.shared
         for folder in manager.sessionContentURLs {
-            _ = await LockedCaptureImporter.importAll(from: folder, into: inbox)
+            let here = captureContext(at: Date(), location: nil, settings: [:])
+            _ = await LockedCaptureImporter.importAll(from: folder, into: inbox,
+                                                      device: (here.deviceModel, here.systemVersion, here.appVersion))
             let left = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
             if left.isEmpty { try? await manager.invalidateSessionContent(at: folder) }
         }
