@@ -112,7 +112,8 @@ def main():
             "sexualContentGraphicAndNudity", "sexualContentOrNudity", "violenceCartoonOrFantasy",
             "violenceRealisticProlongedGraphicOrSadistic", "violenceRealistic"]
     false = ["advertising", "gambling", "lootBox", "messagingAndChat", "parentalControls", "ageAssurance",
-             "unrestrictedWebAccess", "userGeneratedContent", "healthOrWellnessTopics", "sharedLocation", "socialMedia"]
+             "unrestrictedWebAccess", "userGeneratedContent", "healthOrWellnessTopics", "sharedLocation", "socialMedia",
+             "datingAndRelationships", "socialMediaAgeRestricted"]
     attrs = {k: "NONE" for k in none} | {k: False for k in false}
     call("PATCH", f"/v1/ageRatingDeclarations/{iid}", {"data": {"type": "ageRatingDeclarations", "id": iid, "attributes": attrs}})
     print("age rating: every answer none/no")
