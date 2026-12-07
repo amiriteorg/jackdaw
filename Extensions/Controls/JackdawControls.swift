@@ -6,6 +6,7 @@ import WidgetKit
 struct JackdawControls: WidgetBundle {
     var body: some Widget {
         JackdawCaptureControl()
+        RecordingLiveActivity()
     }
 }
 

@@ -21,6 +21,7 @@ struct SettingsView: View {
                     Toggle("ProRes video when available", isOn: $settings.preferProRes)
                     Toggle("Volume buttons take the shot", isOn: $settings.volumeShutter)
                     Toggle("Framing grid", isOn: $settings.showGrid)
+                    Toggle("Show recording on Lock Screen", isOn: $settings.liveActivity)
                 } header: {
                     Text("Capture")
                 } footer: {

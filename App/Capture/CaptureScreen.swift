@@ -25,6 +25,7 @@ struct CaptureScreen: View {
     @State private var discreet = false
     @State private var savedBrightness: CGFloat?
     @State private var toast: String?
+    @State private var liveActivity = RecordingActivityController()
 
     enum Gate: String, Identifiable { case library, settings; var id: String { rawValue } }
 
@@ -92,7 +93,22 @@ struct CaptureScreen: View {
         .task(id: mode) { focus = nil; await configureForMode() }
         .onChange(of: model.settings.recordLocation, initial: true) { _, on in location.setEnabled(on) }
         .onChange(of: model.settings.preferProRes) { _, _ in Task { await configureForMode() } }
-        .onChange(of: busy) { _, recording in if !recording { setDiscreet(false) } }
+        .onChange(of: busy) { _, recording in
+            if recording {
+                if model.settings.liveActivity, mode != .photo {
+                    liveActivity.start(mode: mode == .video ? "Video" : "Audio", at: recordingStart ?? Date())
+                }
+            } else {
+                setDiscreet(false)
+                liveActivity.end()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .jackdawStopRecording)) { _ in
+            if camera.isRecording { camera.stopRecording() } else if recorder.isRecording { recorder.stop() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .jackdawMarkRecording)) { _ in
+            if busy { dropMarker() }
+        }
         .onChange(of: router.startRequested) { _, requested in
             if requested, router.mode == .audio, !recorder.isRecording {
                 router.startRequested = false
@@ -260,6 +276,7 @@ struct CaptureScreen: View {
         else if let start = camera.recordingStarted { offset = Date().timeIntervalSince(start) }
         else { return }
         markers.append(offset)
+        liveActivity.update(markers: markers.count)
         UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
         show(toast: "Marker \(markers.count) at \(Self.clock(offset))")
     }

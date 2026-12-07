@@ -48,6 +48,7 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown]
         UIBackgroundModes: [audio]
+        NSSupportsLiveActivities: true
         LSSupportsOpeningDocumentsInPlace: false
         UIAppFonts: [Doto.ttf]
         CFBundleDocumentTypes:

@@ -17,6 +17,8 @@ final class AppSettings {
     var photoFormat: PhotoFormat { didSet { defaults.set(photoFormat.rawValue, forKey: "photoFormat") } }
     var preferProRes: Bool { didSet { defaults.set(preferProRes, forKey: "preferProRes") } }
     var showGrid: Bool { didSet { defaults.set(showGrid, forKey: "showGrid") } }
+    /// Show an active recording in the Dynamic Island and on the Lock Screen.
+    var liveActivity: Bool { didSet { defaults.set(liveActivity, forKey: "liveActivity") } }
     /// The volume buttons work as the shutter (also with gloves, and when the screen is dark).
     var volumeShutter: Bool { didSet { defaults.set(volumeShutter, forKey: "volumeShutter") } }
     var recordLocation: Bool { didSet { defaults.set(recordLocation, forKey: "recordLocation") } }
@@ -34,6 +36,7 @@ final class AppSettings {
         photoFormat = PhotoFormat(rawValue: defaults.string(forKey: "photoFormat") ?? "") ?? .raw
         preferProRes = defaults.object(forKey: "preferProRes") as? Bool ?? true
         showGrid = defaults.object(forKey: "showGrid") as? Bool ?? false
+        liveActivity = defaults.object(forKey: "liveActivity") as? Bool ?? true
         volumeShutter = defaults.object(forKey: "volumeShutter") as? Bool ?? true
         recordLocation = defaults.object(forKey: "recordLocation") as? Bool ?? false
         useTimestamp = defaults.object(forKey: "useTimestamp") as? Bool ?? true
