@@ -19,15 +19,10 @@ enum Theme {
     static let cardRadius: CGFloat = 18
 
     /// Dot-matrix display face for clocks and counters (Doto, SIL OFL; App/Fonts).
-    /// Dot-matrix digits with plain colons: Doto's own colon is drawn as a cross, which
-    /// reads as noise in a clock. Use for any time or counter.
-    static func dotText(_ value: String, size: CGFloat) -> Text {
-        value.split(separator: ":", omittingEmptySubsequences: false).enumerated().reduce(Text("")) { text, part in
-            let digits = Text(String(part.element)).font(dots(size))
-            guard part.offset > 0 else { return text + digits }
-            let colon = Text(":").font(.system(size: size * 0.8, weight: .light)).kerning(-size * 0.06)
-            return text + colon + digits
-        }
+    /// Dot-matrix digits for a time or counter. Doto draws its colon as a cross, so the
+    /// colons are drawn as two dots sized to match the font's own dot pitch.
+    static func dotText(_ value: String, size: CGFloat) -> DotClock {
+        DotClock(value: value, size: size)
     }
 
     /// 24-hour "HH:mm:ss", independent of locale separators, for clock faces.
@@ -112,5 +107,32 @@ struct Eyebrow: View {
             .font(.system(size: 11, weight: .semibold, design: .monospaced))
             .tracking(0.6)
             .foregroundStyle(Theme.secondary)
+    }
+}
+
+struct DotClock: View {
+    let value: String
+    let size: CGFloat
+
+    var body: some View {
+        HStack(alignment: .center, spacing: size * 0.06) {
+            ForEach(Array(value.split(separator: ":", omittingEmptySubsequences: false).enumerated()), id: \.offset) { index, part in
+                if index > 0 { colon }
+                Text(String(part)).font(Theme.dots(size))
+            }
+        }
+        .accessibilityElement()
+        .accessibilityLabel(value)
+    }
+
+    /// Two dots, one cell apart, centred on the digits' x-height band.
+    private var colon: some View {
+        let dot = size * 0.075
+        return VStack(spacing: dot * 1.6) {
+            Rectangle().frame(width: dot, height: dot)
+            Rectangle().frame(width: dot, height: dot)
+        }
+        .padding(.horizontal, dot * 0.3)
+        .offset(y: size * 0.04)
     }
 }

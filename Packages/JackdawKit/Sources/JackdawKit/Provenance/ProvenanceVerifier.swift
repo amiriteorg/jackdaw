@@ -57,6 +57,11 @@ public struct VerificationReport: Sendable, Hashable {
     public var manifestCount: Int = 0
     /// True when the active manifest carries this app's capture assertion.
     public var isOwnCapture: Bool = false
+    /// The capture settings signed into this app's capture assertion (lens, ISO, codec…),
+    /// read back from the manifest rather than from any side file.
+    public var signedCaptureSettings: [String: String] = [:]
+    /// The device model recorded in this app's capture assertion.
+    public var signedDeviceModel: String?
 
     /// True when any action in the active manifest declares generative-AI content.
     public var declaresGenerativeAI: Bool { actions.contains(where: \.declaresGenerativeAI) }
@@ -109,6 +114,7 @@ public enum ProvenanceVerifier {
         let signature = manifest?["signature_info"] as? [String: Any]
         let generator = (manifest?["claim_generator_info"] as? [[String: Any]])?.first
         let assertions = manifest?["assertions"] as? [[String: Any]] ?? []
+        let captureData = assertions.first { ($0["label"] as? String) == ManifestFactory.captureAssertionLabel }?["data"] as? [String: Any]
         let actions: [VerificationReport.Action] = assertions
             .filter { ($0["label"] as? String)?.hasPrefix("c2pa.actions") == true }
             .flatMap { (($0["data"] as? [String: Any])?["actions"] as? [[String: Any]]) ?? [] }
@@ -158,7 +164,9 @@ public enum ProvenanceVerifier {
             actions: actions,
             ingredientCount: (manifest?["ingredients"] as? [Any])?.count ?? 0,
             manifestCount: manifests?.count ?? 0,
-            isOwnCapture: assertions.contains { ($0["label"] as? String) == ManifestFactory.captureAssertionLabel }
+            isOwnCapture: assertions.contains { ($0["label"] as? String) == ManifestFactory.captureAssertionLabel },
+            signedCaptureSettings: ((captureData?["capture_settings"] as? [String: Any]) ?? [:]).mapValues { "\($0)" },
+            signedDeviceModel: captureData?["device_model"] as? String
         )
     }
 }

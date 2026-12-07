@@ -1,4 +1,5 @@
 import AVKit
+import ImageIO
 import JackdawKit
 import SwiftUI
 
@@ -26,6 +27,7 @@ struct EvidenceDetailView: View {
                     MediaPreview(item: item, url: model.mediaURL(for: item), player: player)
                         .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
                     receipt(item)
+                    if let report, !report.signedCaptureSettings.isEmpty { captureCard(report) }
                     if let marks = item.markers, !marks.isEmpty { markers(marks) }
                     if item.kind == .audio { transcript(item) }
                     notesCard(item)
@@ -110,6 +112,46 @@ struct EvidenceDetailView: View {
         } else {
             rows.append(("Location", "not recorded"))
         }
+        return rows
+    }
+
+    /// How the capture was made, as signed into its manifest.
+    private func captureCard(_ report: VerificationReport) -> some View {
+        Card {
+            HStack {
+                Eyebrow("Capture")
+                Spacer()
+                Eyebrow("signed")
+            }
+            FactTable(rows: Self.captureRows(report.signedCaptureSettings, device: report.signedDeviceModel), monoValues: true)
+        }
+    }
+
+    static func captureRows(_ settings: [String: String], device: String?) -> [(String, String)] {
+        let order: [(String, String)] = [
+            ("camera", "Camera"), ("pipeline", "Pipeline"), ("codec", "Codec"), ("sampling", "Sampling"),
+            ("resolution", "Resolution"), ("color", "Colour"), ("exposure_duration_s", "Shutter"), ("iso", "ISO"),
+            ("exposure_bias_ev", "Exposure"), ("focus_exposure", "Focus"), ("stabilization", "Stabilization"),
+            ("distortion_correction", "Distortion"), ("flash", "Flash"), ("encoding", "Encoding"),
+            ("sample_rate_hz", "Sample rate"), ("bit_depth", "Bit depth"), ("audio_session_mode", "Processing"),
+            ("input", "Input"), ("audio", "Audio"), ("origin", "Origin")
+        ]
+        var rows: [(String, String)] = []
+        for (key, label) in order {
+            guard var value = settings[key] else { continue }
+            switch key {
+            case "camera": value = value.replacingOccurrences(of: " (physical)", with: "")
+            case "exposure_duration_s":
+                if let seconds = Double(value), seconds > 0 {
+                    value = seconds >= 0.5 ? String(format: "%.1f s", seconds) : "1/\(Int((1 / seconds).rounded())) s"
+                }
+            case "sample_rate_hz": value = (Double(value).map { String(format: "%.1f kHz", $0 / 1000) }) ?? value
+            case "bit_depth": value += "-bit"
+            default: break
+            }
+            rows.append((label, value))
+        }
+        if let device { rows.append(("Device", device)) }
         return rows
     }
 
@@ -350,11 +392,7 @@ private struct MediaPreview: View {
     var body: some View {
         switch item.kind {
         case .photo:
-            if let image = UIImage(contentsOfFile: url.path) {
-                Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: .infinity).background(Color.black)
-            } else {
-                Theme.surface.frame(height: 220).overlay { Text("Preview unavailable").foregroundStyle(Theme.secondary) }
-            }
+            PhotoPreview(url: url)
         case .video:
             VideoPlayer(player: player).frame(height: 260)
         case .audio:
@@ -363,6 +401,38 @@ private struct MediaPreview: View {
                 VideoPlayer(player: player).frame(height: 54)
             }
             .background(Theme.surface)
+        }
+    }
+}
+
+/// A screen-sized rendering of a photo, made off the main thread without decoding the
+/// full RAW and without writing any cache.
+private struct PhotoPreview: View {
+    let url: URL
+    @State private var image: UIImage?
+    @State private var failed = false
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: .infinity).background(Color.black)
+            } else if failed {
+                Theme.surface.frame(height: 220).overlay { Text("Preview unavailable").foregroundStyle(Theme.secondary) }
+            } else {
+                Theme.surface.frame(height: 260).overlay { ProgressView() }
+            }
+        }
+        .task(id: url) {
+            let url = url
+            let cg = await Task.detached { () -> CGImage? in
+                guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+                return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 2400
+                ] as CFDictionary)
+            }.value
+            if let cg { image = UIImage(cgImage: cg) } else { failed = true }
         }
     }
 }
