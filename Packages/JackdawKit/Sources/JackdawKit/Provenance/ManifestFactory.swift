@@ -44,7 +44,8 @@ public enum ManifestFactory {
     public static let captureAssertionLabel = "org.amirite.jackdaw.capture"
     static let digitalCapture = "http://cv.iptc.org/newscodes/digitalsourcetype/digitalCapture"
 
-    public static func manifestJSON(kind: EvidenceItem.Kind, format: MediaFormat, title: String, context: CaptureContext) throws -> String {
+    public static func manifestJSON(kind: EvidenceItem.Kind, format: MediaFormat, title: String, context: CaptureContext,
+                                    sequence: SequenceLink? = nil) throws -> String {
         let when = context.capturedAt.formatted(.iso8601)
 
         var capture: [String: Any] = [
@@ -59,6 +60,10 @@ public enum ManifestFactory {
         }
         if let markers = context.markers, !markers.isEmpty {
             capture["markers_seconds"] = markers.map { ($0 * 1000).rounded() / 1000 }
+        }
+        if let sequence {
+            capture["sequence"] = sequence.number
+            capture["previous_sha256"] = sequence.previousSHA256 ?? "none (first in sequence)"
         }
         if let duration = context.duration {
             capture["duration_seconds"] = duration

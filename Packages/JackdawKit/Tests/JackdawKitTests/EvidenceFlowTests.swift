@@ -105,3 +105,39 @@ struct CaptureInboxTests {
         #expect(try await store.all().count == 2)
     }
 }
+
+@Suite("Signing sequence")
+struct SequenceTests {
+    @Test("Captures chain to the one signed before; removal shows as a gap; the link is signed")
+    func chain() async throws {
+        let dir = try Fixtures.tempDirectory()
+        let store = try EvidenceStore(root: dir.appendingPathComponent("store"))
+        let ingestor = EvidenceIngestor(store: store, signer: ProvenanceSigner(identity: try .ephemeral(), timestampAuthority: nil))
+        var items: [EvidenceItem] = []
+        for i in 0..<3 {
+            let raw = dir.appendingPathComponent("\(i).wav")
+            try Fixtures.wav(at: raw)
+            items.append(try await ingestor.ingest(unsignedFile: raw, kind: .audio, format: .wav,
+                context: CaptureContext(capturedAt: Date(), deviceModel: "T", systemVersion: "1", appVersion: "0")))
+        }
+        #expect(items.map { $0.sequence?.number } == [1, 2, 3])
+        #expect(items[0].sequence?.previousSHA256 == nil)
+        #expect(items[1].sequence?.previousSHA256 == items[0].sha256)
+        #expect(items[2].sequence?.previousSHA256 == items[1].sha256)
+
+        let report = try ProvenanceVerifier.verify(fileAt: store.mediaURL(for: items[2]), mimeType: "wav")
+        #expect(report.rawJSON.contains(items[1].sha256), "previous hash must be signed into the manifest")
+
+        #expect(SequenceAudit(items: items).isUnbroken)
+        #expect(SequenceAudit(items: items).range == 1...3)
+
+        let withGap = SequenceAudit(items: [items[0], items[2]])
+        #expect(withGap.missing == [2])
+        #expect(withGap.broken.isEmpty)
+
+        var forged = items[2]
+        forged.sequence = SequenceLink(number: 3, previousSHA256: String(repeating: "0", count: 64))
+        #expect(SequenceAudit(items: [items[0], items[1], forged]).broken == [3])
+        #expect(try await store.all().count == 3, "sequence.json must not be listed as an item")
+    }
+}

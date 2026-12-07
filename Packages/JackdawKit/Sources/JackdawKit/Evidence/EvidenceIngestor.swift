@@ -28,7 +28,8 @@ public struct EvidenceIngestor: Sendable {
         let destination = dir.appendingPathComponent(fileName)
 
         do {
-            let manifest = try ManifestFactory.manifestJSON(kind: kind, format: format, title: title, context: context)
+            let link = await store.nextSequenceLink()
+            let manifest = try ManifestFactory.manifestJSON(kind: kind, format: format, title: title, context: context, sequence: link)
             let outcome = try signer.sign(
                 source: unsignedFile, destination: destination, mimeType: format.mimeType, manifestJSON: manifest
             )
@@ -55,6 +56,7 @@ public struct EvidenceIngestor: Sendable {
                 byteCount: size,
                 duration: context.duration,
                 markers: context.markers,
+                sequence: link,
                 location: context.location,
                 signature: SignatureRecord(
                     signedAt: signedAt,
@@ -67,6 +69,7 @@ public struct EvidenceIngestor: Sendable {
                 custody: custody
             )
             try await store.save(item)
+            try await store.advanceSequence(to: link.number, sha256: sha)
             try? FileManager.default.removeItem(at: unsignedFile)
             // Return the record as stored, so callers see exactly what is on disk.
             return try await store.item(id: id) ?? item

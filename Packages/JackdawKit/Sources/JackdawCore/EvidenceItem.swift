@@ -21,6 +21,8 @@ public struct EvidenceItem: Codable, Identifiable, Hashable, Sendable {
     public var duration: TimeInterval?
     /// Markers dropped while recording, in seconds from the start. Signed into the manifest.
     public var markers: [TimeInterval]?
+    /// This capture's place in the device's signing sequence, signed into its manifest.
+    public var sequence: SequenceLink?
     public var location: CaptureLocation?
     public var signature: SignatureRecord
     public var title: String
@@ -39,6 +41,7 @@ public struct EvidenceItem: Codable, Identifiable, Hashable, Sendable {
         byteCount: Int64,
         duration: TimeInterval? = nil,
         markers: [TimeInterval]? = nil,
+        sequence: SequenceLink? = nil,
         location: CaptureLocation? = nil,
         signature: SignatureRecord,
         title: String,
@@ -55,6 +58,7 @@ public struct EvidenceItem: Codable, Identifiable, Hashable, Sendable {
         self.byteCount = byteCount
         self.duration = duration
         self.markers = markers
+        self.sequence = sequence
         self.location = location
         self.signature = signature
         self.title = title
@@ -85,6 +89,19 @@ public struct MediaFormat: Codable, Hashable, Sendable {
     /// Uncompressed linear PCM.
     public static let wav = MediaFormat(mimeType: "audio/wav", fileExtension: "wav")
     public static let m4a = MediaFormat(mimeType: "audio/mp4", fileExtension: "m4a")
+}
+
+/// A link in the signing sequence: each capture names the one signed before it, so a run of
+/// captures proves its own order and shows where something was removed.
+public struct SequenceLink: Codable, Hashable, Sendable {
+    public var number: Int
+    /// SHA-256 of the capture signed immediately before; nil for the first.
+    public var previousSHA256: String?
+
+    public init(number: Int, previousSHA256: String?) {
+        self.number = number
+        self.previousSHA256 = previousSHA256
+    }
 }
 
 public struct CaptureLocation: Codable, Hashable, Sendable {

@@ -65,7 +65,12 @@ public struct EvidenceBundleExporter: Sendable {
                 """
                 try write(Data(text.utf8), to: folder, name: "transcript.txt", sums: &sums, prefix: folderName)
             }
-            index.append(["id": item.id.uuidString, "kind": item.kind.rawValue, "folder": folderName, "sha256": item.sha256])
+            var entry = ["id": item.id.uuidString, "kind": item.kind.rawValue, "folder": folderName, "sha256": item.sha256]
+            if let link = item.sequence {
+                entry["sequence"] = String(link.number)
+                entry["previous_sha256"] = link.previousSHA256 ?? "none"
+            }
+            index.append(entry)
             _ = try? await store.update(id: item.id) {
                 $0.appendCustody(CustodyEvent(.exported, at: now, detail: "Export \(bundle.lastPathComponent)"))
             }

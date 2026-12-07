@@ -26,6 +26,7 @@ public actor EvidenceStore {
     public func all() throws -> [EvidenceItem] {
         let fm = FileManager.default
         let dirs = try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+            .filter { $0.hasDirectoryPath }
         return dirs.compactMap { dir in
             guard let data = try? Data(contentsOf: dir.appendingPathComponent("item.json")) else { return nil }
             return try? JSONCoding.decoder().decode(EvidenceItem.self, from: data)
@@ -53,6 +54,23 @@ public actor EvidenceStore {
         change(&item)
         try save(item)
         return item
+    }
+
+    // MARK: Signing sequence
+
+    private struct ChainState: Codable { var lastNumber: Int; var lastSHA256: String? }
+    private nonisolated var chainURL: URL { root.appendingPathComponent("sequence.json") }
+
+    /// The link for the next capture to be signed. Call `advanceSequence` once it is stored.
+    public func nextSequenceLink() -> SequenceLink {
+        let state = (try? Data(contentsOf: chainURL)).flatMap { try? JSONDecoder().decode(ChainState.self, from: $0) }
+            ?? ChainState(lastNumber: 0, lastSHA256: nil)
+        return SequenceLink(number: state.lastNumber + 1, previousSHA256: state.lastSHA256)
+    }
+
+    public func advanceSequence(to number: Int, sha256: String) throws {
+        let data = try JSONEncoder().encode(ChainState(lastNumber: number, lastSHA256: sha256))
+        try data.write(to: chainURL, options: Self.writeOptions)
     }
 
     public func delete(id: UUID) throws {
