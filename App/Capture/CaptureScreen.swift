@@ -325,6 +325,9 @@ struct CaptureScreen: View {
                 model.submit(file: url, kind: .photo, format: format,
                              context: model.captureContext(at: capturedAt, location: fix, settings: settings))
             case .failure(let failure):
+                #if DEBUG
+                print("JACKDAW-ERROR", failure)
+                #endif
                 error = failure.localizedDescription
             }
         }
@@ -345,6 +348,9 @@ struct CaptureScreen: View {
                              context: model.captureContext(at: capturedAt, location: fix, duration: duration, settings: settings, markers: marks))
                 show(toast: "Saved \(Self.clock(duration)) · signing")
             case .failure(let failure):
+                #if DEBUG
+                print("JACKDAW-ERROR", failure)
+                #endif
                 error = failure.localizedDescription
             }
         }

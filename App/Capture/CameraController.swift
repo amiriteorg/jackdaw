@@ -144,6 +144,15 @@ final class CameraController {
     }
 }
 
+enum CameraError: LocalizedError {
+    case notStreaming
+    var errorDescription: String? {
+        switch self {
+        case .notStreaming: "The camera isn't streaming right now. Wait a moment and try again; if it persists, switch to HEVC in Settings."
+        }
+    }
+}
+
 /// Owns the capture outputs and does all session work on one serial queue.
 private final class CameraWorker: NSObject, @unchecked Sendable {
     // @unchecked: every mutable property is touched only on `queue`.
@@ -166,7 +175,12 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
     private var movieHandler: ((Result<(TimeInterval, [String: String]), Error>) -> Void)?
     private var movieSettings: [String: String] = [:]
     private var configuredForVideo: Bool?
+    /// The session this worker configures; set on first configure.
+    private(set) var session: AVCaptureSession?
+    private var runtimeObserver: NSObjectProtocol?
     private var configuredOptions: (video: VideoFormat, log: Bool)?
+    /// Set when the requested video format could not stream and HEVC was used instead.
+    private var fallbackNote: String?
 
     private static let physicalTypes: [AVCaptureDevice.DeviceType] = [.builtInUltraWideCamera, .builtInWideAngleCamera, .builtInTelephotoCamera]
 
@@ -200,6 +214,19 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
     }
 
     private func configureOnQueue(session: AVCaptureSession, forVideo: Bool, video: VideoFormat, appleLog: Bool, lensID: String?, force: Bool) -> ConfigureResult {
+        if self.session == nil {
+            self.session = session
+            runtimeObserver = NotificationCenter.default.addObserver(
+                forName: AVCaptureSession.runtimeErrorNotification, object: session, queue: nil
+            ) { [weak self] note in
+                let error = note.userInfo?[AVCaptureSessionErrorKey] as? NSError
+                #if DEBUG
+                print("JACKDAW-RUNTIME-ERROR", error as Any)
+                #endif
+                // Media services reset or a transient fault: try to start again.
+                self?.queue.async { if !session.isRunning { session.startRunning() } }
+            }
+        }
         let devices = availableLenses()
         let sameOptions = configuredOptions.map { $0.video == video && $0.log == appleLog } ?? false
         if configuredForVideo == forVideo, sameOptions, !force, let current = videoInput?.device {
@@ -226,6 +253,20 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
         configuredForVideo = forVideo
         configuredOptions = (video, appleLog)
         if !session.isRunning { session.startRunning() }
+
+        // Some ProRes configurations are accepted but never stream. Never leave the user
+        // with a camera that can't record: fall back to HEVC and say so.
+        if forVideo, video != .hevc {
+            let connection = movieOutput.connection(with: .video)
+            if !(session.isRunning && connection?.isActive == true && connection?.isEnabled == true) {
+                #if DEBUG
+                print("JACKDAW-FALLBACK \(video) did not stream; running:", session.isRunning, "active:", connection?.isActive ?? false)
+                #endif
+                fallbackNote = "\(video.label) unavailable on this camera right now; recorded HEVC"
+                return configureOnQueue(session: session, forVideo: true, video: .hevc, appleLog: false, lensID: camera.uniqueID, force: true)
+            }
+        }
+        if forVideo, video == configuredOptions?.video, video != .hevc { fallbackNote = nil }
         return .success(info(devices: devices, current: camera))
     }
 
@@ -450,6 +491,10 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
                 self.queue.async { self.photoHandlers[id] = nil }
                 completion(result)
             }
+            guard self.session?.isRunning == true, self.photoOutput.connection(with: .video)?.isActive == true else {
+                completion(.failure(CameraError.notStreaming))
+                return
+            }
             self.photoHandlers[settings.uniqueID] = handler
             self.photoOutput.capturePhoto(with: settings, delegate: handler)
         }
@@ -476,11 +521,26 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
                 }
             }
             described["audio"] = "AAC 48 kHz (system default for movie files)"
+            if let note = self.fallbackNote { described["format_fallback"] = note }
             if let format = self.videoInput?.device.activeFormat {
                 let dims = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
                 described["resolution"] = "\(dims.width)x\(dims.height)"
             }
             self.movieSettings = described
+            // startRecording throws (and takes the app down) when the output has no live
+            // video connection, for example when the session stopped on a runtime error.
+            // Check first and report a normal failure instead.
+            let connection = self.movieOutput.connection(with: .video)
+            #if DEBUG
+            print("JACKDAW-REC", described, "running:", self.session?.isRunning ?? false,
+                  "active:", connection?.isActive ?? false, "enabled:", connection?.isEnabled ?? false,
+                  "codecs:", self.movieOutput.availableVideoCodecTypes.map(\.rawValue))
+            #endif
+            guard self.session?.isRunning == true, let connection, connection.isActive, connection.isEnabled else {
+                self.movieHandler = nil
+                completion(.failure(CameraError.notStreaming))
+                return
+            }
             self.movieOutput.startRecording(to: url, recordingDelegate: self)
         }
     }
