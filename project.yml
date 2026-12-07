@@ -34,9 +34,10 @@ targets:
         basedOnDependencyAnalysis: false
     settings:
       base:
+        # iPhone only: the capture tools are built for a phone in the hand.
         PRODUCT_BUNDLE_IDENTIFIER: org.amirite.jackdaw
+        TARGETED_DEVICE_FAMILY: "1"
         SWIFT_OBJC_BRIDGING_HEADER: App/Support/Jackdaw-Bridging-Header.h
-        TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_STYLE: Automatic
         ENABLE_PREVIEWS: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -55,7 +56,6 @@ targets:
         UIRequiresFullScreen: true
         UIStatusBarStyle: UIStatusBarStyleLightContent
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown]
         UIBackgroundModes: [audio]
         NSSupportsLiveActivities: true
         LSSupportsOpeningDocumentsInPlace: false
@@ -88,6 +88,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.amirite.jackdaw.lockedcapture
+        TARGETED_DEVICE_FAMILY: "1"
         SWIFT_OBJC_BRIDGING_HEADER: App/Support/Jackdaw-Bridging-Header.h
         CODE_SIGN_STYLE: Automatic
     info:
@@ -110,6 +111,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.amirite.jackdaw.controls
+        TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
     info:
       path: Extensions/Controls/Info.plist
@@ -130,6 +132,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.amirite.jackdaw.uitests
+        TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: Jackdaw
 
