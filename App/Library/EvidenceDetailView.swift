@@ -217,7 +217,9 @@ struct EvidenceDetailView: View {
             ("exposure_bias_ev", "Exposure"), ("focus_exposure", "Focus"), ("stabilization", "Stabilization"),
             ("distortion_correction", "Distortion"), ("flash", "Flash"), ("encoding", "Encoding"),
             ("sample_rate_hz", "Sample rate"), ("bit_depth", "Bit depth"), ("audio_session_mode", "Processing"),
-            ("input", "Input"), ("audio", "Audio"), ("format_fallback", "Note"), ("origin", "Origin")
+            ("input", "Input"), ("audio", "Audio"), ("format_fallback", "Note"), ("origin", "Origin"),
+            ("pre_roll", "Pre-roll"), ("interruptions", "Interruptions"), ("ended", "Ended"), ("recovery", "Recovery"),
+            ("sha256_at_capture_check", "Capture hash")
         ]
         var rows: [(String, String)] = []
         for (key, label) in order {

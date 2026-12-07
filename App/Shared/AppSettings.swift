@@ -25,6 +25,9 @@ final class AppSettings {
     var liveActivity: Bool { didSet { defaults.set(liveActivity, forKey: "liveActivity") } }
     /// The volume buttons work as the shutter (also with gloves, and when the screen is dark).
     var volumeShutter: Bool { didSet { defaults.set(volumeShutter, forKey: "volumeShutter") } }
+    /// Keep the last 10 seconds in memory while the dictaphone is open, and start recordings
+    /// with them. The microphone runs meanwhile, so it is off until turned on.
+    var preRoll: Bool { didSet { defaults.set(preRoll, forKey: "preRoll") } }
     var recordLocation: Bool { didSet { defaults.set(recordLocation, forKey: "recordLocation") } }
     var useTimestamp: Bool { didSet { defaults.set(useTimestamp, forKey: "useTimestamp") } }
     var timestampURL: String { didSet { defaults.set(timestampURL, forKey: "timestampURL") } }
@@ -47,6 +50,7 @@ final class AppSettings {
         liveActivity = defaults.object(forKey: "liveActivity") as? Bool ?? true
         volumeShutter = defaults.object(forKey: "volumeShutter") as? Bool ?? true
         recordLocation = defaults.object(forKey: "recordLocation") as? Bool ?? false
+        preRoll = defaults.object(forKey: "preRoll") as? Bool ?? false
         useTimestamp = defaults.object(forKey: "useTimestamp") as? Bool ?? true
         timestampURL = defaults.string(forKey: "timestampURL") ?? Self.defaultTimestampURL
         signerName = defaults.string(forKey: "signerName") ?? anon.commonName

@@ -63,6 +63,31 @@ struct MediaEditTests {
         #expect(out[3899] == 3900 && out[3900] == 0 && out[3999] == 0)
     }
 
+    @Test("Two WAVs in the same format join into one: the first's samples, then the second's")
+    func join() throws {
+        let dir = try Fixtures.tempDirectory()
+        let a = dir.appendingPathComponent("a.wav"), b = dir.appendingPathComponent("b.wav"), out = dir.appendingPathComponent("ab.wav")
+        try wav(seconds: 2, at: a)
+        try wav(seconds: 3, at: b)
+        let length = try AudioEditor.joinWAV(a, b, to: out)
+        #expect(abs(length - 5) < 0.001)
+        let samples = try samples(out)
+        #expect(samples.count == 5000)
+        #expect(samples[1999] == 2000 && samples[2000] == 1 && samples[4999] == 3000)
+        #expect(try AVAudioFile(forReading: out).length == 5000)
+    }
+
+    @Test("WAVs in different formats are not joined")
+    func joinMismatch() throws {
+        let dir = try Fixtures.tempDirectory()
+        let a = dir.appendingPathComponent("a.wav"), b = dir.appendingPathComponent("b.wav")
+        try wav(seconds: 1, at: a)
+        try Fixtures.wav(at: b)  // 48 kHz 24-bit
+        #expect(throws: AudioEditor.EditError.formatsDiffer) {
+            try AudioEditor.joinWAV(a, b, to: dir.appendingPathComponent("ab.wav"))
+        }
+    }
+
     @Test("Ranges outside the recording are refused")
     func badRange() throws {
         let dir = try Fixtures.tempDirectory()

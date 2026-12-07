@@ -29,9 +29,58 @@ final class AudioRecorder: NSObject {
     /// The file's own length, read just before stopping (the recorder resets it to 0).
     private var recordedSeconds: TimeInterval?
     private var interruptionObserver: NSObjectProtocol?
+    /// Listening before the button is pressed (Settings › Pre-roll), when armed.
+    private var preRoll: PreRoll?
+    /// The pre-roll written for this recording, joined in front of it when it stops.
+    private var preRollFile: (url: URL, seconds: TimeInterval)?
+    /// True while the pre-roll is listening.
+    private(set) var isPreRolling = false
 
     static let sampleRate = 48_000.0
     static let bitDepth = 24
+
+    private static let fileSettings: [String: Any] = [
+        AVFormatIDKey: kAudioFormatLinearPCM,
+        AVSampleRateKey: sampleRate,
+        AVNumberOfChannelsKey: 1,
+        AVLinearPCMBitDepthKey: bitDepth,
+        AVLinearPCMIsFloatKey: false,
+        AVLinearPCMIsBigEndianKey: false,
+        AVLinearPCMIsNonInterleaved: false
+    ]
+
+    private static func configureSession() throws -> AVAudioSession {
+        let session = AVAudioSession.sharedInstance()
+        // No Bluetooth options: HFP would drop the microphone to 16 kHz narrowband.
+        try session.setCategory(.record, mode: .measurement)
+        try session.setPreferredSampleRate(sampleRate)
+        try session.setActive(true)
+        return session
+    }
+
+    /// Starts keeping the last `seconds` in memory. Only with microphone permission already
+    /// given: arming never asks.
+    func armPreRoll(seconds: Double) {
+        guard !isRecording, !starting, preRoll == nil, AVAudioApplication.shared.recordPermission == .granted else { return }
+        do {
+            _ = try Self.configureSession()
+            let roll = PreRoll(seconds: seconds)
+            try roll.start()
+            preRoll = roll
+            isPreRolling = true
+        } catch {
+            disarmPreRoll()
+        }
+    }
+
+    func disarmPreRoll() {
+        preRoll?.stop()
+        preRoll = nil
+        isPreRolling = false
+        if !isRecording, !starting {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+    }
 
     func start(to url: URL, completion: @escaping (Result<(URL, TimeInterval, [String: String]), Error>) -> Void) async {
         guard !isRecording, !starting else { return }
@@ -41,24 +90,25 @@ final class AudioRecorder: NSObject {
             completion(.failure(RecorderError.permissionDenied))
             return
         }
+        // Take what the pre-roll kept before the recorder claims the microphone.
+        preRollFile = nil
+        if let roll = preRoll {
+            let samples = roll.take()
+            let rate = roll.sampleRate
+            preRoll = nil
+            isPreRolling = false
+            if !samples.isEmpty, rate == Self.sampleRate {
+                let file = url.deletingPathExtension().appendingPathExtension("preroll.wav")
+                if (try? PreRoll.write(samples, sampleRate: rate, to: file, settings: Self.fileSettings)) != nil {
+                    preRollFile = (file, Double(samples.count) / rate)
+                }
+            }
+        }
         do {
-            let session = AVAudioSession.sharedInstance()
-            // No Bluetooth options: HFP would drop the microphone to 16 kHz narrowband.
-            try session.setCategory(.record, mode: .measurement)
-            try session.setPreferredSampleRate(Self.sampleRate)
-            try session.setActive(true)
+            let session = try Self.configureSession()
             inputName = Self.describe(session.currentRoute.inputs.first)
 
-            let settings: [String: Any] = [
-                AVFormatIDKey: kAudioFormatLinearPCM,
-                AVSampleRateKey: Self.sampleRate,
-                AVNumberOfChannelsKey: 1,
-                AVLinearPCMBitDepthKey: Self.bitDepth,
-                AVLinearPCMIsFloatKey: false,
-                AVLinearPCMIsBigEndianKey: false,
-                AVLinearPCMIsNonInterleaved: false
-            ]
-            let recorder = try AVAudioRecorder(url: url, settings: settings)
+            let recorder = try AVAudioRecorder(url: url, settings: Self.fileSettings)
             recorder.isMeteringEnabled = true
             recorder.delegate = self
             guard recorder.record() else { throw RecorderError.couldNotStart }
@@ -73,19 +123,22 @@ final class AudioRecorder: NSObject {
                 "audio_session_mode": "measurement (no AGC or voice processing)",
                 "input": inputName
             ]
-            startedAt = Date()
+            // The clock and markers count from the start of the pre-roll.
+            startedAt = Date().addingTimeInterval(-(preRollFile?.seconds ?? 0))
             interruptions = 0
             recordedSeconds = nil
             isRecording = true
             startMetering()
             observeInterruptions()
         } catch {
+            if let file = preRollFile?.url { try? FileManager.default.removeItem(at: file) }
+            preRollFile = nil
             completion(.failure(error))
         }
     }
 
     /// Seconds recorded so far, from the recorder's own clock.
-    var currentTime: TimeInterval { recorder?.currentTime ?? 0 }
+    var currentTime: TimeInterval { (recorder?.currentTime ?? 0) + (preRollFile?.seconds ?? 0) }
 
     /// A readable name for the input in use (the system's port names are internal codes).
     static func describe(_ port: AVAudioSessionPortDescription?) -> String {
@@ -146,7 +199,7 @@ final class AudioRecorder: NSObject {
         meterTask?.cancel()
         let url = recorder?.url
         // The file's length, not the wall clock: they differ after an interruption.
-        let duration = recordedSeconds ?? startedAt.map { Date().timeIntervalSince($0) } ?? 0
+        var duration = recordedSeconds ?? startedAt.map { Date().timeIntervalSince($0) } ?? 0
         if let interruptionObserver { NotificationCenter.default.removeObserver(interruptionObserver) }
         interruptionObserver = nil
         recorder = nil
@@ -157,10 +210,31 @@ final class AudioRecorder: NSObject {
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         let completion = completion
         self.completion = nil
+        if let (file, seconds) = preRollFile {
+            preRollFile = nil
+            if successfully, let url { duration = joinPreRoll(file, seconds: seconds, to: url) ?? duration }
+            try? FileManager.default.removeItem(at: file)
+        }
         if successfully, let url {
             completion?(.success((url, duration, settingsDescription)))
         } else {
             completion?(.failure(error ?? RecorderError.stoppedEarly))
+        }
+    }
+
+    /// Puts the pre-roll in front of the recording, in place. Returns the joined length, or
+    /// nil (recording kept as it was) if the join failed.
+    private func joinPreRoll(_ file: URL, seconds: TimeInterval, to url: URL) -> TimeInterval? {
+        let joined = url.deletingPathExtension().appendingPathExtension("joined.wav")
+        do {
+            let length = try AudioEditor.joinWAV(file, url, to: joined)
+            _ = try FileManager.default.replaceItemAt(url, withItemAt: joined)
+            settingsDescription["pre_roll"] = String(format: "%.1f s heard before Record was pressed, joined in front; a fraction of a second at the join may be missing", seconds)
+            return length
+        } catch {
+            try? FileManager.default.removeItem(at: joined)
+            settingsDescription["pre_roll"] = "kept \(Int(seconds)) s but could not join it: \(error.localizedDescription)"
+            return nil
         }
     }
 

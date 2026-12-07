@@ -309,6 +309,36 @@ final class JackdawUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Sequence unbroken"].waitForExistence(timeout: 5))
     }
 
+    func testPreRollStartsTheRecordingEarlier() {
+        // Microphone permission first, so arming (which never asks) can listen.
+        recordAudio(seconds: 1)
+        app.buttons["Settings"].tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        let toggle = app.switches["Dictaphone pre-roll"]
+        scrollTo(toggle)
+        toggle.switches.firstMatch.exists ? toggle.switches.firstMatch.tap() : toggle.tap()
+        app.buttons["Done"].tap()
+
+        let armed = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Pre-roll on'")).firstMatch
+        XCTAssertTrue(armed.waitForExistence(timeout: 5), "pre-roll did not arm on the dictaphone")
+        Thread.sleep(forTimeInterval: 4)
+        app.buttons["Record"].tap()
+        XCTAssertTrue(app.buttons["Stop"].waitForExistence(timeout: 10))
+        Thread.sleep(forTimeInterval: 2)
+        app.buttons["Stop"].tap()
+
+        openLibrary()
+        // 2 s pressed, plus the 4 s or more the pre-roll was listening (up to its 10 s).
+        let row = app.buttons.matching(NSPredicate(format: "label MATCHES '^([4-9]|1[0-9]) seconds,.*'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 20), "recording does not include the pre-roll")
+        row.tap()
+        XCTAssertTrue(intactBadge.waitForExistence(timeout: 10))
+        let note = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'before Record was pressed'")).firstMatch
+        for _ in 0..<8 where !note.exists { app.swipeUp() }
+        snap("pre-roll-detail")
+        XCTAssertTrue(note.exists, "the file does not say it starts with pre-roll")
+    }
+
     func testTrimmedRecordingIsSignedAsACopy() {
         seededLibrary()
         app.buttons["Show as grid"].tap()
