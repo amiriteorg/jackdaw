@@ -277,6 +277,7 @@ private struct DayHeader: View {
 
 struct EvidenceRow: View {
     let item: EvidenceItem
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         HStack(spacing: 12) {
@@ -293,18 +294,27 @@ struct EvidenceRow: View {
                 }
             }
             VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Theme.dotText(Theme.clockTime(item.createdAt), size: 17)
-                        .foregroundStyle(Theme.primary)
+                // At accessibility sizes the format drops under the time instead of
+                // squeezing it.
+                let tags = Group {
                     Text(formatLabel).font(.caption2.weight(.semibold).monospaced()).foregroundStyle(Theme.secondary)
                     if item.derivedFrom != nil {
                         Text("COPY").font(.caption2.weight(.semibold).monospaced()).foregroundStyle(Theme.attention)
                     }
                 }
+                if typeSize.isAccessibilitySize {
+                    Theme.dotText(Theme.clockTime(item.createdAt), size: 17).foregroundStyle(Theme.primary)
+                    HStack(spacing: 6) { tags }
+                } else {
+                    HStack(spacing: 6) {
+                        Theme.dotText(Theme.clockTime(item.createdAt), size: 17).foregroundStyle(Theme.primary)
+                        tags
+                    }
+                }
                 Text(subtitle)
                     .font(.caption.monospaced())
                     .foregroundStyle(Theme.secondary)
-                    .lineLimit(1)
+                    .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                 if !item.notes.isEmpty {
                     Text(item.notes).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }

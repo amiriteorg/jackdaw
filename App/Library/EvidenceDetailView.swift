@@ -109,7 +109,9 @@ struct EvidenceDetailView: View {
                     Text(item.createdAt, format: .dateTime.weekday(.wide).day().month(.wide).year())
                         .font(.subheadline).foregroundStyle(Theme.secondary)
                 }
-                Spacer()
+                // Ahead of the spacer, or the date wraps to share the row with it equally.
+                .layoutPriority(1)
+                Spacer(minLength: 8)
                 StateBadge(state: integrityState, verifying: verifying)
             }
             Text(integritySummary(item)).font(.footnote).foregroundStyle(Theme.secondary)

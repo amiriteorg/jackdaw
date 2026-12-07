@@ -113,26 +113,31 @@ struct Eyebrow: View {
 struct DotClock: View {
     let value: String
     let size: CGFloat
+    /// The digits grow with Dynamic Type (the font is relative to .largeTitle); the drawn
+    /// colons grow with them.
+    @ScaledMetric(relativeTo: .largeTitle) private var scale: CGFloat = 1
 
     var body: some View {
-        HStack(alignment: .center, spacing: size * 0.06) {
+        HStack(alignment: .center, spacing: size * 0.06 * scale) {
             ForEach(Array(value.split(separator: ":", omittingEmptySubsequences: false).enumerated()), id: \.offset) { index, part in
                 if index > 0 { colon }
-                Text(String(part)).font(Theme.dots(size))
+                Text(String(part)).font(Theme.dots(size)).lineLimit(1)
             }
         }
+        // A clock never wraps inside itself.
+        .fixedSize()
         .accessibilityElement()
         .accessibilityLabel(value)
     }
 
     /// Two dots, one cell apart, centred on the digits' x-height band.
     private var colon: some View {
-        let dot = size * 0.075
+        let dot = size * 0.075 * scale
         return VStack(spacing: dot * 1.6) {
             Rectangle().frame(width: dot, height: dot)
             Rectangle().frame(width: dot, height: dot)
         }
         .padding(.horizontal, dot * 0.3)
-        .offset(y: size * 0.04)
+        .offset(y: size * 0.04 * scale)
     }
 }
