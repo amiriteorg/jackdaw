@@ -8,7 +8,7 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     SWIFT_STRICT_CONCURRENCY: complete
-    MARKETING_VERSION: "0.1.0"
+    MARKETING_VERSION: "1.0"
     CURRENT_PROJECT_VERSION: "1"
     DEVELOPMENT_TEAM: XKA8CGC2AB
 packages:
@@ -44,6 +44,8 @@ targets:
     info:
       path: App/Info.plist
       properties:
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleDisplayName: Jackdaw
         UILaunchScreen: {}
         UIApplicationSupportsIndirectInputEvents: true
@@ -85,6 +87,8 @@ targets:
     info:
       path: Extensions/LockedCapture/Info.plist
       properties:
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleDisplayName: Jackdaw
         EXAppExtensionAttributes:
           EXExtensionPointIdentifier: com.apple.securecapture
@@ -104,6 +108,8 @@ targets:
     info:
       path: Extensions/Controls/Info.plist
       properties:
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleDisplayName: Jackdaw Controls
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
