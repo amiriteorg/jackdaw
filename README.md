@@ -1,11 +1,11 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<img src="assets/icon.png" width="64" height="64" alt="">
 
 # Jackdaw
 
-Field capture for journalists. An iPhone app that records photos, video and audio
-with as little processing as the hardware allows, and signs every capture with
-[C2PA Content Credentials](https://c2pa.org) the moment it is made. The aim is to
-capture reality, and to be able to prove later that it was not changed.
+An iPhone camera and recorder that keeps photos, video and audio as close to the sensor
+and microphone as the hardware allows, and signs every capture with
+[C2PA Content Credentials](https://c2pa.org) the moment it is made, so it can later be
+shown not to have changed.
 
 Jackdaw is the field companion to [Darkh](https://github.com/amiriteorg/darkh), the OSINT
 workbench that traces a claim back to the earliest material it can find. Darkh works
@@ -21,7 +21,34 @@ proof from the moment of capture.
 | **Dictaphone** | Uncompressed 24-bit / 48 kHz PCM in `.measurement` mode: no automatic gain, noise suppression or voice processing. Keeps recording with the screen locked. | WAV |
 | **Transcription** | On-device speech recognition only; it refuses rather than send audio to a server. Bound to the recording by its SHA-256. | (sidecar) |
 | **Verify** | Check the Content Credentials of any file (from Files, from Photos as the original bytes, or sent with *Open in…*): intact or altered, who signed it, what it declares, including AI generation. Exports a JSON report; stores nothing. | |
-| **Export** | Evidence bundle (zip): the signed originals byte for byte, `SHA256SUMS`, the signer's certificate chain, each file's Content Credentials as JSON, metadata and custody log, transcripts, and a README telling the recipient how to verify. | |
+| **Export** | Signed export (zip): the signed originals byte for byte, `SHA256SUMS`, the signer's certificate chain, each file's Content Credentials as JSON, metadata and history, transcripts, and a README telling the recipient how to verify. | |
+
+**Professional tools, out of the way.** Tap to focus, hold for AE/AF lock, drag for
+exposure compensation; a physical lens picker; the volume buttons as a shutter; a framing
+grid; storage left shown as recording time. While recording: markers (signed into the
+manifest, and seekable later), a discreet mode that blacks out the screen, and a level
+meter. The Dynamic Island and Lock Screen show the recording with Mark and Stop.
+
+**Sequence.** Every capture signed on a device carries a sequence number and the hash of
+the capture signed before it, inside its signed manifest. The library shows whether the
+sequence is unbroken, where captures were removed, and any link that doesn't match.
+
+**Viewer.** A full-screen gallery across the library: swipe between items, a filmstrip to
+jump, pinch to zoom (full resolution once zoomed), video with frame stepping and audio with a
+waveform scrubber. Each item's hash and signature are re-checked as it opens.
+
+**Covered copies.** Paint over faces, number plates or text in a photo (Vision finds faces
+and text to start from; drag to add more) and save the result as a new signed JPEG. The
+cover is opaque black, not blur. The copy carries none of the source's metadata, and its
+manifest names the source by SHA-256 only, not as an ingredient: an ingredient would embed
+the source's whole manifest (location, device, thumbnail). The original stays untouched, and
+the copy takes no place in the sequence.
+
+**Folders.** File items under a folder; filter by it, select all, export. Folders are listed in
+exports and are not part of any signed file.
+
+**Nothing lost.** A recording cut off by a crash or a dead battery is repaired at the next
+launch (WAV header sizes rewritten; samples untouched) and signed, marked as recovered.
 
 **Built for speed.** The app opens on the viewfinder. One shutter, three modes
 (swipe or tap). Pressing the shutter hands the file to a durable on-disk inbox and
@@ -32,11 +59,12 @@ which also works from the Action button.
 **From the lock screen.** The *Jackdaw Capture* control (Control Center, lock screen or
 Action button) opens Jackdaw's camera over the lock screen without unlocking. That camera
 can't reach the signing key, so it saves each capture with its SHA-256; at the next unlock
-the app checks the hash, then signs, and records both in the manifest and custody log.
+the app checks the hash, then signs, and records both in the manifest and the history.
 
-**Protection.** An optional PIN guards the evidence list, export and settings; capture
-never waits for it. A **duress PIN** unlocks normally after silently erasing every
-capture and the signing key, and *Erase everything now* does the same on demand.
+**Protection.** An optional PIN guards the library, export and settings; capture never
+waits for it. A **second PIN** opens the app with the library and signing key cleared,
+and *Hold to clear everything* does the same on demand. The interface avoids wording that
+draws attention, and the on-disk store is plainly named.
 
 ## How signing works
 
@@ -49,7 +77,7 @@ capture and the signing key, and *Erase everything now* does the same on demand.
   the signer, not about tampering: any change to the content still breaks the signature.
   Replacing it with a certificate from a trust-list CA is the upgrade path.
 - **Manifest.** `c2pa.created` with IPTC `digitalCapture`, plus a
-  `com.amiriteorg.jackdaw.capture` assertion: capture time, device model, OS, capture
+  `org.amirite.jackdaw.capture` assertion: capture time, device model, OS, capture
   pipeline settings (RAW or not, codec, ISO and exposure, audio mode), and location
   *only if you turned it on*.
 - **Timestamp.** Optional RFC 3161 countersignature (default
@@ -90,8 +118,10 @@ Requires Xcode 26.4+ and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
 
 ```sh
 make test       # JackdawKit tests: real C2PA signing of JPEG, DNG, WAV, MOV; tamper detection
+make uitest     # UI flows in the Simulator: record, sign, verify, recover, PINs, clear
 make project    # generate Jackdaw.xcodeproj
 make open       # open in Xcode; set your team to run on a device
+scripts/testflight.sh   # archive, sign for distribution, upload to TestFlight
 ```
 
 The camera and Secure Enclave need a physical iPhone. The Simulator runs the dictaphone,
@@ -109,3 +139,7 @@ or drop the file on <https://contentcredentials.org/verify>.
 ## Status
 
 Early. See [docs/roadmap.md](docs/roadmap.md).
+
+## License
+
+MIT. See [LICENSE](LICENSE).

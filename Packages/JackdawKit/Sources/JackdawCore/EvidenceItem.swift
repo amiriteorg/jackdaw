@@ -19,11 +19,20 @@ public struct EvidenceItem: Codable, Identifiable, Hashable, Sendable {
     public let sha256: String
     public let byteCount: Int64
     public var duration: TimeInterval?
+    /// Markers dropped while recording, in seconds from the start. Signed into the manifest.
+    public var markers: [TimeInterval]?
+    /// This capture's place in the device's signing sequence, signed into its manifest.
+    public var sequence: SequenceLink?
     public var location: CaptureLocation?
     public var signature: SignatureRecord
     public var title: String
     public var notes: String
     public var transcript: Transcript?
+    /// Set on a copy made from another item, such as one with areas covered. A copy is not a
+    /// capture: it has no place in the signing sequence.
+    public var derivedFrom: DerivedSource?
+    /// A folder name the user filed the item under; nil when unfiled. Not signed.
+    public var folder: String?
     /// Append-only record of what happened to this item. Use `appendCustody` to add.
     public private(set) var custody: [CustodyEvent]
 
@@ -36,11 +45,15 @@ public struct EvidenceItem: Codable, Identifiable, Hashable, Sendable {
         sha256: String,
         byteCount: Int64,
         duration: TimeInterval? = nil,
+        markers: [TimeInterval]? = nil,
+        sequence: SequenceLink? = nil,
         location: CaptureLocation? = nil,
         signature: SignatureRecord,
         title: String,
         notes: String = "",
         transcript: Transcript? = nil,
+        derivedFrom: DerivedSource? = nil,
+        folder: String? = nil,
         custody: [CustodyEvent] = []
     ) {
         self.id = id
@@ -51,16 +64,35 @@ public struct EvidenceItem: Codable, Identifiable, Hashable, Sendable {
         self.sha256 = sha256
         self.byteCount = byteCount
         self.duration = duration
+        self.markers = markers
+        self.sequence = sequence
         self.location = location
         self.signature = signature
         self.title = title
         self.notes = notes
         self.transcript = transcript
+        self.derivedFrom = derivedFrom
+        self.folder = folder
         self.custody = custody
     }
 
     public mutating func appendCustody(_ event: CustodyEvent) {
         custody.append(event)
+    }
+}
+
+/// Where a derived copy came from. The copy's manifest names the source by hash only, so the
+/// copy carries none of the source's signed details (place, device, pixels).
+public struct DerivedSource: Codable, Hashable, Sendable {
+    public var sourceID: UUID
+    public var sourceSHA256: String
+    /// What was done, in plain words ("3 areas covered").
+    public var edit: String
+
+    public init(sourceID: UUID, sourceSHA256: String, edit: String) {
+        self.sourceID = sourceID
+        self.sourceSHA256 = sourceSHA256
+        self.edit = edit
     }
 }
 
@@ -81,6 +113,19 @@ public struct MediaFormat: Codable, Hashable, Sendable {
     /// Uncompressed linear PCM.
     public static let wav = MediaFormat(mimeType: "audio/wav", fileExtension: "wav")
     public static let m4a = MediaFormat(mimeType: "audio/mp4", fileExtension: "m4a")
+}
+
+/// A link in the signing sequence: each capture names the one signed before it, so a run of
+/// captures proves its own order and shows where something was removed.
+public struct SequenceLink: Codable, Hashable, Sendable {
+    public var number: Int
+    /// SHA-256 of the capture signed immediately before; nil for the first.
+    public var previousSHA256: String?
+
+    public init(number: Int, previousSHA256: String?) {
+        self.number = number
+        self.previousSHA256 = previousSHA256
+    }
 }
 
 public struct CaptureLocation: Codable, Hashable, Sendable {
@@ -153,7 +198,7 @@ public struct Transcript: Codable, Hashable, Sendable {
 
 public struct CustodyEvent: Codable, Hashable, Sendable {
     public enum Action: String, Codable, Sendable {
-        case captured, signed, timestampUnavailable, verified, transcribed, annotated, exported
+        case captured, signed, timestampUnavailable, verified, transcribed, annotated, exported, derived
     }
 
     public var action: Action

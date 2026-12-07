@@ -12,7 +12,7 @@ public struct IdentityStore: Sendable {
     public let keyTag: String
     public let directory: URL
 
-    public init(keyTag: String = "com.amiriteorg.jackdaw.signing-key", directory: URL) {
+    public init(keyTag: String = "org.amirite.jackdaw.signing-key", directory: URL) {
         self.keyTag = keyTag
         self.directory = directory
     }

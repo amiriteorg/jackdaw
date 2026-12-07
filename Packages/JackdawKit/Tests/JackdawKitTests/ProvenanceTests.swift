@@ -144,3 +144,31 @@ struct ProvenanceTests {
         #expect(identity.fingerprint.count == 64)
     }
 }
+
+@Suite("Markers")
+struct MarkerTests {
+    @Test("Markers dropped while recording are signed into the manifest and kept on the item")
+    func markersSignedAndStored() async throws {
+        let dir = try Fixtures.tempDirectory()
+        let store = try EvidenceStore(root: dir.appendingPathComponent("store"))
+        let raw = dir.appendingPathComponent("a.wav")
+        try Fixtures.wav(at: raw)
+        let item = try await EvidenceIngestor(store: store, signer: ProvenanceSigner(identity: try .ephemeral(), timestampAuthority: nil))
+            .ingest(unsignedFile: raw, kind: .audio, format: .wav,
+                    context: CaptureContext(capturedAt: Date(), deviceModel: "T", systemVersion: "1", appVersion: "0",
+                                            duration: 1, markers: [0.25, 0.7504]))
+        #expect(item.markers == [0.25, 0.7504])
+        let report = try ProvenanceVerifier.verify(fileAt: store.mediaURL(for: item), mimeType: "wav")
+        #expect(report.rawJSON.contains("markers_seconds"))
+        #expect(report.isIntact)
+    }
+
+    @Test("A queued capture written before markers existed still decodes")
+    func legacyContextDecodes() throws {
+        let json = #"{"capturedAt":"2026-12-06T21:00:00Z","deviceModel":"T","systemVersion":"1","appVersion":"0","captureSettings":{}}"#
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let context = try decoder.decode(CaptureContext.self, from: Data(json.utf8))
+        #expect(context.markers == nil)
+    }
+}

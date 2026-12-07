@@ -6,36 +6,75 @@ import UIKit
 /// Drives the camera for photo and video evidence.
 ///
 /// The pipeline is set up to keep as much of the original signal as the hardware allows:
-/// the physical wide camera rather than a virtual multi-camera, Bayer RAW (not ProRAW,
-/// which is computational) when available, no flash, no distortion correction, no video
-/// stabilization (it crops and warps frames), and ProRes when the device offers it.
+/// one physical lens at a time rather than a virtual multi-camera that switches and fuses,
+/// Bayer RAW (not ProRAW, which is computational) when available, no flash, no distortion
+/// correction, no video stabilization (it crops and warps frames), and ProRes when the
+/// device offers it.
 @MainActor @Observable
 final class CameraController {
     enum State: Equatable { case idle, unavailable(String), ready }
+
+    /// A physical back camera.
+    struct Lens: Identifiable, Equatable, Sendable {
+        let id: String          // AVCaptureDevice.uniqueID
+        let label: String       // ".5", "1", "3"
+        let name: String        // "Ultra Wide", "Wide", "Telephoto"
+    }
 
     private(set) var state: State = .idle
     private(set) var isRecording = false
     private(set) var recordingStarted: Date?
     private(set) var rawSupported = false
     private(set) var videoCodecLabel = ""
+    /// Set when ProRes could not start because Pro Video Storage isn't set up; Settings shows it.
+    nonisolated(unsafe) static var proStorageNeeded = false
+    /// The video pipeline is recording Apple Log (flat, ungraded).
+    private(set) var logActive = false
+    private(set) var lenses: [Lens] = []
+    private(set) var currentLensID: String?
+    /// Focus and exposure are held at the point last long-pressed.
+    private(set) var isLocked = false
+    private(set) var exposureBias: Float = 0
+    private(set) var biasRange: ClosedRange<Float> = -2...2
+    /// Average input level while recording video, 0…1.
+    private(set) var audioLevel: Float = 0
 
     nonisolated let session = AVCaptureSession()
     private let worker = CameraWorker()
+    private var meterTask: Task<Void, Never>?
+    private var appleLog = false
 
-    func configure(forVideo: Bool, preferProRes: Bool) async {
+    func configure(forVideo: Bool, video: VideoFormat, appleLog: Bool = false) async {
+        self.appleLog = appleLog
         guard await Self.authorize(.video) else {
             state = .unavailable("Camera access is off. Turn it on in Settings › Jackdaw.")
             return
         }
         if forVideo { _ = await Self.authorize(.audio) }
-        let session = session
-        let result = await worker.configure(session: session, forVideo: forVideo, preferProRes: preferProRes)
+        let result = await worker.configure(session: session, forVideo: forVideo, video: video, appleLog: appleLog, lensID: currentLensID)
+        apply(result)
+    }
+
+    func selectLens(_ lens: Lens, forVideo: Bool, video: VideoFormat) async {
+        guard lens.id != currentLensID, !isRecording else { return }
+        currentLensID = lens.id
+        let result = await worker.configure(session: session, forVideo: forVideo, video: video, appleLog: appleLog, lensID: lens.id, force: true)
+        apply(result)
+    }
+
+    private func apply(_ result: CameraWorker.ConfigureResult) {
         switch result {
         case .failure(let message):
             state = .unavailable(message)
         case .success(let info):
             rawSupported = info.rawSupported
             videoCodecLabel = info.codec
+            logActive = info.logActive
+            lenses = info.lenses
+            currentLensID = info.lensID
+            biasRange = info.biasRange
+            exposureBias = 0
+            isLocked = false
             state = .ready
         }
     }
@@ -45,8 +84,22 @@ final class CameraController {
         worker.queue.async { if session.isRunning { session.stopRunning() } }
     }
 
-    /// Takes a photo. `completion` gets the unsigned file, its format and a description
-    /// of the capture settings, or an error.
+    /// Focuses and meters at `point` (device coordinates, 0…1). With `lock`, holds focus and
+    /// exposure there until the next tap.
+    func focus(at point: CGPoint, lock: Bool) {
+        isLocked = lock
+        exposureBias = 0
+        worker.focus(at: point, lock: lock)
+    }
+
+    func setExposureBias(_ bias: Float) {
+        let clamped = min(max(bias, biasRange.lowerBound), biasRange.upperBound)
+        exposureBias = clamped
+        worker.setExposureBias(clamped)
+    }
+
+    /// Takes a photo. `completion` gets the unsigned file's format and a description of the
+    /// capture settings, or an error.
     func capturePhoto(raw: Bool, to url: URL, completion: @escaping @MainActor @Sendable (Result<(MediaFormat, [String: String]), Error>) -> Void) {
         worker.capturePhoto(raw: raw, to: url) { result in
             Task { @MainActor in completion(result) }
@@ -56,10 +109,13 @@ final class CameraController {
     func startRecording(to url: URL, completion: @escaping @MainActor @Sendable (Result<(TimeInterval, [String: String]), Error>) -> Void) {
         isRecording = true
         recordingStarted = Date()
+        startMetering()
         worker.startRecording(to: url) { [weak self] result in
             Task { @MainActor in
                 self?.isRecording = false
                 self?.recordingStarted = nil
+                self?.meterTask?.cancel()
+                self?.audioLevel = 0
                 completion(result)
             }
         }
@@ -67,6 +123,18 @@ final class CameraController {
 
     func stopRecording() {
         worker.stopRecording()
+    }
+
+    private func startMetering() {
+        meterTask?.cancel()
+        meterTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                let db = await self.worker.audioPower()
+                self.audioLevel = db.map { max(0, min(1, ($0 + 60) / 60)) } ?? 0
+                try? await Task.sleep(for: .milliseconds(80))
+            }
+        }
     }
 
     static func authorize(_ media: AVMediaType) async -> Bool {
@@ -78,13 +146,29 @@ final class CameraController {
     }
 }
 
+enum CameraError: LocalizedError {
+    case notStreaming
+    var errorDescription: String? {
+        switch self {
+        case .notStreaming: "The camera isn't streaming right now. Wait a moment and try again; if it persists, switch to HEVC in Settings."
+        }
+    }
+}
+
 /// Owns the capture outputs and does all session work on one serial queue.
 private final class CameraWorker: NSObject, @unchecked Sendable {
     // @unchecked: every mutable property is touched only on `queue`.
-    struct Info: Sendable { var rawSupported: Bool; var codec: String }
+    struct Info: Sendable {
+        var rawSupported: Bool
+        var codec: String
+        var lenses: [CameraController.Lens]
+        var lensID: String
+        var biasRange: ClosedRange<Float>
+        var logActive: Bool
+    }
     enum ConfigureResult: Sendable { case success(Info), failure(String) }
 
-    let queue = DispatchQueue(label: "com.amiriteorg.jackdaw.camera")
+    let queue = DispatchQueue(label: "org.amirite.jackdaw.camera")
     private let photoOutput = AVCapturePhotoOutput()
     private let movieOutput = AVCaptureMovieFileOutput()
     private var videoInput: AVCaptureDeviceInput?
@@ -93,37 +177,143 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
     private var movieHandler: ((Result<(TimeInterval, [String: String]), Error>) -> Void)?
     private var movieSettings: [String: String] = [:]
     private var configuredForVideo: Bool?
+    /// The session this worker configures; set on first configure.
+    private(set) var session: AVCaptureSession?
+    private var runtimeObserver: NSObjectProtocol?
+    private var configuredOptions: (video: VideoFormat, log: Bool)?
+    /// Set when the requested video format could not stream and HEVC was used instead.
+    private var fallbackNote: String?
 
-    func configure(session: AVCaptureSession, forVideo: Bool, preferProRes: Bool) async -> ConfigureResult {
+    private static let physicalTypes: [AVCaptureDevice.DeviceType] = [.builtInUltraWideCamera, .builtInWideAngleCamera, .builtInTelephotoCamera]
+
+    func configure(session: AVCaptureSession, forVideo: Bool, video: VideoFormat, appleLog: Bool, lensID: String?, force: Bool = false) async -> ConfigureResult {
         await withCheckedContinuation { continuation in
             queue.async {
-                continuation.resume(returning: self.configureOnQueue(session: session, forVideo: forVideo, preferProRes: preferProRes))
+                continuation.resume(returning: self.configureOnQueue(session: session, forVideo: forVideo, video: video, appleLog: appleLog, lensID: lensID, force: force))
             }
         }
     }
 
-    private func configureOnQueue(session: AVCaptureSession, forVideo: Bool, preferProRes: Bool) -> ConfigureResult {
-        if configuredForVideo == forVideo {
-            if !session.isRunning { session.startRunning() }
-            return .success(Info(rawSupported: rawFormat != nil, codec: codecLabel))
+    private func availableLenses() -> [AVCaptureDevice] {
+        AVCaptureDevice.DiscoverySession(deviceTypes: Self.physicalTypes, mediaType: .video, position: .back).devices
+    }
+
+    private func lensInfo(_ devices: [AVCaptureDevice]) -> [CameraController.Lens] {
+        guard let wide = devices.first(where: { $0.deviceType == .builtInWideAngleCamera }) else { return [] }
+        let wideFOV = Double(wide.activeFormat.videoFieldOfView)
+        return devices.map { device in
+            let factor = wideFOV / Double(device.activeFormat.videoFieldOfView)
+            let label: String
+            switch device.deviceType {
+            case .builtInUltraWideCamera: label = ".5"
+            case .builtInWideAngleCamera: label = "1"
+            default: label = factor.rounded() >= 2 ? String(Int(factor.rounded())) : String(format: "%.1f", factor)
+            }
+            let name = device.deviceType == .builtInUltraWideCamera ? "Ultra Wide"
+                : device.deviceType == .builtInTelephotoCamera ? "Telephoto" : "Wide"
+            return CameraController.Lens(id: device.uniqueID, label: label, name: name)
         }
-        guard let camera = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) else {
+    }
+
+    private func configureOnQueue(session: AVCaptureSession, forVideo: Bool, video: VideoFormat, appleLog: Bool, lensID: String?, force: Bool) -> ConfigureResult {
+        if self.session == nil {
+            self.session = session
+            runtimeObserver = NotificationCenter.default.addObserver(
+                forName: AVCaptureSession.runtimeErrorNotification, object: session, queue: nil
+            ) { [weak self] note in
+                let error = note.userInfo?[AVCaptureSessionErrorKey] as? NSError
+                #if DEBUG
+                print("JACKDAW-RUNTIME-ERROR", error as Any)
+                #endif
+                // Media services reset or a transient fault: try to start again.
+                self?.queue.async { if !session.isRunning { session.startRunning() } }
+            }
+        }
+        let devices = availableLenses()
+        let sameOptions = configuredOptions.map { $0.video == video && $0.log == appleLog } ?? false
+        if configuredForVideo == forVideo, sameOptions, !force, let current = videoInput?.device {
+            if !session.isRunning { session.startRunning() }
+            return .success(info(devices: devices, current: current))
+        }
+        guard let camera = devices.first(where: { $0.uniqueID == lensID })
+                ?? devices.first(where: { $0.deviceType == .builtInWideAngleCamera }) else {
             return .failure("No camera on this device. The dictaphone still works.")
         }
 
+        // Configure inside one begin/commit pair, and start running only after the commit:
+        // startRunning() between beginConfiguration() and commitConfiguration() throws.
         session.beginConfiguration()
-        defer { session.commitConfiguration() }
+        let failure = applyConfiguration(session: session, camera: camera, forVideo: forVideo, video: video, appleLog: appleLog)
+        session.commitConfiguration()
+        if let failure { return .failure(failure) }
+        // The movie output lists ProRes, and accepts audio settings, only once the new
+        // format and connections are committed; choosing them earlier silently falls back
+        // to HEVC and AAC.
+        if forVideo {
+            applyMovieSettings(video: video)
+            // A 4:2:2 or Bayer format offers only ProRes codecs, and the output's default
+            // codec can't encode it; one more configuration pass rebuilds the pipeline with
+            // the codec just chosen.
+            session.beginConfiguration()
+            session.commitConfiguration()
+        }
 
-        if videoInput == nil {
+        resetFocus(camera)
+        configuredForVideo = forVideo
+        configuredOptions = (video, appleLog)
+        if !session.isRunning { session.startRunning() }
+
+        // Some ProRes configurations are accepted but never stream. Never leave the user
+        // with a camera that can't record: fall back to HEVC and say so.
+        if forVideo, video != .hevc {
+            let connection = movieOutput.connection(with: .video)
+            if !(session.isRunning && connection?.isActive == true && connection?.isEnabled == true) {
+                #if DEBUG
+                print("JACKDAW-FALLBACK \(video) did not stream; running:", session.isRunning, "active:", connection?.isActive ?? false)
+                #endif
+                fallbackNote = "\(video.label) unavailable on this camera right now; recorded HEVC"
+                return configureOnQueue(session: session, forVideo: true, video: .hevc, appleLog: false, lensID: camera.uniqueID, force: true)
+            }
+        }
+        if forVideo, video == configuredOptions?.video, video != .hevc { fallbackNote = nil }
+        return .success(info(devices: devices, current: camera))
+    }
+
+    /// Changes inputs and outputs. Call between beginConfiguration and commitConfiguration.
+    /// Returns an error message, or nil on success.
+    private func applyConfiguration(session: AVCaptureSession, camera: AVCaptureDevice, forVideo: Bool, video: VideoFormat, appleLog: Bool) -> String? {
+        if videoInput?.device.uniqueID != camera.uniqueID {
+            if let old = videoInput { session.removeInput(old); videoInput = nil }
             guard let input = try? AVCaptureDeviceInput(device: camera), session.canAddInput(input) else {
-                return .failure("The camera could not be opened.")
+                return "The camera could not be opened."
             }
             session.addInput(input)
             videoInput = input
         }
 
         if forVideo {
-            session.sessionPreset = session.canSetSessionPreset(.hd4K3840x2160) ? .hd4K3840x2160 : .high
+            // ProRes is offered only on 10-bit 4:2:2 formats, and ProRes RAW only on the Bayer
+            // formats; no session preset selects either, so choose the format explicitly.
+            if let format = Self.captureFormat(camera, for: video) {
+                session.sessionPreset = .inputPriority
+                // Choose the colour space ourselves: left automatic, 10-bit formats turn on
+                // HLG HDR, a tone curve applied to the picture. Log if asked (RAW is log by
+                // nature), otherwise plain Rec.709 / sRGB.
+                session.automaticallyConfiguresCaptureDeviceForWideColor = false
+                if (try? camera.lockForConfiguration()) != nil {
+                    camera.activeFormat = format
+                    let frame = CMTime(value: 1, timescale: 30)
+                    camera.activeVideoMinFrameDuration = frame
+                    camera.activeVideoMaxFrameDuration = frame
+                    let spaces = format.supportedColorSpaces
+                    if (appleLog || video == .proResRaw), spaces.contains(.appleLog) { camera.activeColorSpace = .appleLog }
+                    else if spaces.contains(.sRGB) { camera.activeColorSpace = .sRGB }
+                    camera.unlockForConfiguration()
+                }
+            } else {
+                session.automaticallyConfiguresCaptureDeviceForWideColor = true
+                session.sessionPreset = session.canSetSessionPreset(.hd4K3840x2160) ? .hd4K3840x2160 : .high
+            }
             if session.outputs.contains(photoOutput) { session.removeOutput(photoOutput) }
             if !session.outputs.contains(movieOutput), session.canAddOutput(movieOutput) { session.addOutput(movieOutput) }
             if audioInput == nil, AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
@@ -132,15 +322,9 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
                 session.addInput(input)
                 audioInput = input
             }
-            if let connection = movieOutput.connection(with: .video) {
-                if connection.isVideoStabilizationSupported { connection.preferredVideoStabilizationMode = .off }
-                let available = movieOutput.availableVideoCodecTypes
-                let codec: AVVideoCodecType? = preferProRes && available.contains(.proRes422HQ) ? .proRes422HQ
-                    : preferProRes && available.contains(.proRes422) ? .proRes422
-                    : available.contains(.hevc) ? .hevc : nil
-                if let codec { movieOutput.setOutputSettings([AVVideoCodecKey: codec], for: connection) }
-            }
+
         } else {
+            session.automaticallyConfiguresCaptureDeviceForWideColor = true
             session.sessionPreset = .photo
             if session.outputs.contains(movieOutput) { session.removeOutput(movieOutput) }
             if let audioInput { session.removeInput(audioInput); self.audioInput = nil }
@@ -148,10 +332,139 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
             photoOutput.maxPhotoQualityPrioritization = .quality
             if photoOutput.isAutoDeferredPhotoDeliverySupported { photoOutput.isAutoDeferredPhotoDeliveryEnabled = false }
         }
-        configuredForVideo = forVideo
-        if !session.isRunning { session.startRunning() }
-        return .success(Info(rawSupported: rawFormat != nil, codec: codecLabel))
+        return nil
     }
+
+    /// Why Pro Video Storage can't take a recording now, or nil when it can.
+    @available(iOS 27.0, *)
+    static func proStorageProblem() -> String? {
+        guard let storage = AVProVideoStorage.shared else { return "unavailable" }
+        if storage.initialCapacity <= 0 { return "not set up in Settings › Camera" }
+        if !storage.busyReasons.isEmpty { return "busy" }
+        if storage.remainingCapacity < 2_000_000_000 { return "under 2 GB left" }
+        return nil
+    }
+
+    /// Blocks the camera queue up to ~1.5 s until the video connection is live again.
+    private func waitForStream() {
+        for _ in 0..<30 {
+            if session?.isRunning == true, movieOutput.connection(with: .video)?.isActive == true { return }
+            usleep(50_000)
+        }
+    }
+
+    /// Codec for the movie output. Call after commitConfiguration: the output lists ProRes
+    /// only once a ProRes-capable format is committed.
+    /// (Audio stays AAC: on iOS the movie file output accepts no audio settings; uncompressed
+    /// audio in video would need an AVAssetWriter pipeline.)
+    private func applyMovieSettings(video: VideoFormat) {
+        guard let connection = movieOutput.connection(with: .video) else { return }
+        if connection.isVideoStabilizationSupported { connection.preferredVideoStabilizationMode = .off }
+        let available = movieOutput.availableVideoCodecTypes
+        let wanted: [AVVideoCodecType]
+        switch video {
+        case .proResRaw: wanted = [AVVideoCodecType(rawValue: "aprh"), AVVideoCodecType(rawValue: "aprn"), .proRes422HQ, .hevc]
+        case .proRes: wanted = [.proRes422HQ, .proRes422, .hevc]
+        case .hevc: wanted = [.hevc, .h264]
+        }
+        if let codec = wanted.first(where: available.contains) {
+            movieOutput.setOutputSettings([AVVideoCodecKey: codec], for: connection)
+        }
+        // On newer iPhones ProRes must be written to Pro Video Storage, space the user
+        // reserves in Settings › Camera; starting without it throws.
+        if #available(iOS 27.0, *) {
+            let wantsPro = video != .hevc
+            if movieOutput.isProVideoStorageSupported || !wantsPro {
+                _ = JDCatchException { self.movieOutput.usesProVideoStorage = wantsPro && self.movieOutput.isProVideoStorageSupported }
+            }
+        }
+    }
+
+    private func info(devices: [AVCaptureDevice], current: AVCaptureDevice) -> Info {
+        Info(rawSupported: rawFormat != nil, codec: codecLabel, lenses: lensInfo(devices), lensID: current.uniqueID,
+             biasRange: current.minExposureTargetBias...current.maxExposureTargetBias,
+             logActive: configuredForVideo == true && Self.isLog(current.activeColorSpace))
+    }
+
+    static func isLog(_ space: AVCaptureColorSpace) -> Bool {
+        if space == .appleLog { return true }
+        if #available(iOS 26.0, *) { return space == .appleLog2 }
+        return false
+    }
+
+    static func fourCC(_ format: AVCaptureDevice.Format) -> String {
+        let sub = CMFormatDescriptionGetMediaSubType(format.formatDescription)
+        return String(bytes: [24, 16, 8, 0].map { UInt8((sub >> $0) & 0xFF) }, encoding: .ascii) ?? ""
+    }
+
+    /// The capture format for a video choice at 30 fps, or nil to use the session preset.
+    /// ProRes: 4K 10-bit 4:2:2 ('x422'), preferring a 30 fps-only format (no binning).
+    /// ProRes RAW: the Bayer format ('btp2'), largest frame first.
+    static func captureFormat(_ device: AVCaptureDevice, for video: VideoFormat) -> AVCaptureDevice.Format? {
+        let at30 = device.formats.filter { format in format.videoSupportedFrameRateRanges.contains { $0.minFrameRate <= 30 && $0.maxFrameRate >= 30 } }
+        switch video {
+        case .hevc:
+            return nil
+        case .proRes:
+            let fourK = at30.filter {
+                let dims = CMVideoFormatDescriptionGetDimensions($0.formatDescription)
+                return fourCC($0) == "x422" && dims.width == 3840 && dims.height == 2160
+            }
+            return fourK.min { a, b in
+                (a.videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? 0) < (b.videoSupportedFrameRateRanges.map(\.maxFrameRate).max() ?? 0)
+            }
+        case .proResRaw:
+            return at30.filter { fourCC($0) == "btp2" }.max { a, b in
+                let da = CMVideoFormatDescriptionGetDimensions(a.formatDescription), db = CMVideoFormatDescriptionGetDimensions(b.formatDescription)
+                return Int(da.width) * Int(da.height) < Int(db.width) * Int(db.height)
+            }
+        }
+    }
+
+    // MARK: Focus and exposure
+
+    private func resetFocus(_ device: AVCaptureDevice) {
+        guard (try? device.lockForConfiguration()) != nil else { return }
+        if device.isFocusModeSupported(.continuousAutoFocus) { device.focusMode = .continuousAutoFocus }
+        if device.isExposureModeSupported(.continuousAutoExposure) { device.exposureMode = .continuousAutoExposure }
+        device.setExposureTargetBias(0)
+        device.unlockForConfiguration()
+    }
+
+    func focus(at point: CGPoint, lock: Bool) {
+        queue.async {
+            guard let device = self.videoInput?.device, (try? device.lockForConfiguration()) != nil else { return }
+            if device.isFocusPointOfInterestSupported { device.focusPointOfInterest = point }
+            if device.isExposurePointOfInterestSupported { device.exposurePointOfInterest = point }
+            // Lock by focusing once at the point and then holding (.autoFocus / .autoExpose
+            // settle and stay); unlocked, keep tracking continuously from that point.
+            let focus: AVCaptureDevice.FocusMode = lock ? .autoFocus : .continuousAutoFocus
+            let exposure: AVCaptureDevice.ExposureMode = lock ? .autoExpose : .continuousAutoExposure
+            if device.isFocusModeSupported(focus) { device.focusMode = focus }
+            if device.isExposureModeSupported(exposure) { device.exposureMode = exposure }
+            device.setExposureTargetBias(0)
+            device.unlockForConfiguration()
+        }
+    }
+
+    func setExposureBias(_ bias: Float) {
+        queue.async {
+            guard let device = self.videoInput?.device, (try? device.lockForConfiguration()) != nil else { return }
+            device.setExposureTargetBias(bias)
+            device.unlockForConfiguration()
+        }
+    }
+
+    func audioPower() async -> Float? {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                let channel = self.movieOutput.connection(with: .audio)?.audioChannels.first
+                continuation.resume(returning: channel?.averagePowerLevel)
+            }
+        }
+    }
+
+    // MARK: Capture
 
     /// Bayer RAW only: Apple ProRAW is excluded because it is the output of the
     /// computational pipeline, not the sensor.
@@ -163,6 +476,8 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
         guard let connection = movieOutput.connection(with: .video),
               let codec = movieOutput.outputSettings(for: connection)[AVVideoCodecKey] as? String else { return "" }
         switch AVVideoCodecType(rawValue: codec) {
+        case AVVideoCodecType(rawValue: "aprh"): return "ProRes RAW HQ"
+        case AVVideoCodecType(rawValue: "aprn"): return "ProRes RAW"
         case .proRes422HQ: return "ProRes 422 HQ"
         case .proRes422: return "ProRes 422"
         case .hevc: return "HEVC"
@@ -171,10 +486,24 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
         }
     }
 
+    private func describe(_ device: AVCaptureDevice?) -> [String: String] {
+        guard let device else { return [:] }
+        var out: [String: String] = [
+            "camera": "\(device.localizedName) (physical)",
+            "exposure_duration_s": String(format: "%.5f", device.exposureDuration.seconds),
+            "iso": String(format: "%.0f", device.iso),
+            "lens_position": String(format: "%.3f", device.lensPosition),
+            "focus_exposure": device.focusMode == .continuousAutoFocus ? "auto" : "locked at point"
+        ]
+        if abs(device.exposureTargetBias) >= 0.05 { out["exposure_bias_ev"] = String(format: "%+.1f", device.exposureTargetBias) }
+        return out
+    }
+
     func capturePhoto(raw: Bool, to url: URL, completion: @escaping @Sendable (Result<(MediaFormat, [String: String]), Error>) -> Void) {
         queue.async {
             let settings: AVCapturePhotoSettings
-            var described: [String: String] = ["camera": "back wide (physical)", "flash": "off"]
+            var described = self.describe(self.videoInput?.device)
+            described["flash"] = "off"
             let format: MediaFormat
             if raw, let rawType = self.rawFormat {
                 settings = AVCapturePhotoSettings(rawPixelFormatType: rawType)
@@ -193,14 +522,13 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
                 settings.isAutoContentAwareDistortionCorrectionEnabled = false
                 described["distortion_correction"] = "off"
             }
-            if let device = self.videoInput?.device {
-                described["exposure_duration_s"] = String(format: "%.5f", device.exposureDuration.seconds)
-                described["iso"] = String(format: "%.0f", device.iso)
-                described["lens_position"] = String(format: "%.3f", device.lensPosition)
-            }
             let handler = PhotoHandler(url: url, format: format, settings: described) { id, result in
                 self.queue.async { self.photoHandlers[id] = nil }
                 completion(result)
+            }
+            guard self.session?.isRunning == true, self.photoOutput.connection(with: .video)?.isActive == true else {
+                completion(.failure(CameraError.notStreaming))
+                return
             }
             self.photoHandlers[settings.uniqueID] = handler
             self.photoOutput.capturePhoto(with: settings, delegate: handler)
@@ -210,17 +538,82 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
     func startRecording(to url: URL, completion: @escaping @Sendable (Result<(TimeInterval, [String: String]), Error>) -> Void) {
         queue.async {
             self.movieHandler = completion
-            var described: [String: String] = [
-                "camera": "back wide (physical)",
-                "stabilization": "off",
-                "codec": self.codecLabel
-            ]
+            var described = self.describe(self.videoInput?.device)
+            described["stabilization"] = "off"
+            described["codec"] = self.codecLabel
+            if let device = self.videoInput?.device {
+                switch Self.fourCC(device.activeFormat) {
+                case "btp2": described["sampling"] = "Bayer RAW (sensor data)"
+                case "x422": described["sampling"] = "10-bit 4:2:2"
+                case "x420": described["sampling"] = "10-bit 4:2:0"
+                default: described["sampling"] = "8-bit 4:2:0"
+                }
+                switch device.activeColorSpace {
+                case _ where Self.isLog(device.activeColorSpace): described["color"] = "Apple Log (ungraded)"
+                case .HLG_BT2020: described["color"] = "HLG BT.2020 (HDR)"
+                case .P3_D65: described["color"] = "Display P3"
+                default: described["color"] = "Rec.709 / sRGB"
+                }
+            }
+            described["audio"] = "AAC 48 kHz (system default for movie files)"
+            if let note = self.fallbackNote { described["format_fallback"] = note }
             if let format = self.videoInput?.device.activeFormat {
                 let dims = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
                 described["resolution"] = "\(dims.width)x\(dims.height)"
             }
             self.movieSettings = described
-            self.movieOutput.startRecording(to: url, recordingDelegate: self)
+            // ProRes on Pro Video Storage fails mid-recording (and loses the file) when the
+            // reserved space isn't set up or is nearly used. Check first; record HEVC if so.
+            if #available(iOS 27.0, *), self.movieOutput.usesProVideoStorage, let reason = Self.proStorageProblem(),
+               let session = self.session, let camera = self.videoInput?.device {
+                self.fallbackNote = "ProRes needs Pro Video Storage (\(reason)); recorded HEVC"
+                DispatchQueue.main.async { CameraController.proStorageNeeded = true }
+                _ = self.configureOnQueue(session: session, forVideo: true, video: .hevc, appleLog: false, lensID: camera.uniqueID, force: true)
+                self.waitForStream()
+                described["codec"] = self.codecLabel
+                described["sampling"] = "8-bit 4:2:0"
+                described["format_fallback"] = self.fallbackNote
+                self.movieSettings = described
+            }
+            // startRecording throws (and takes the app down) when the output has no live
+            // video connection, for example when the session stopped on a runtime error.
+            // Check first and report a normal failure instead.
+            let connection = self.movieOutput.connection(with: .video)
+            #if DEBUG
+            if #available(iOS 27.0, *), let storage = AVProVideoStorage.shared {
+                print("JACKDAW-PVS initial", storage.initialCapacity, "remaining", storage.remainingCapacity,
+                      "busy", storage.busyReasons, "outputSupports", self.movieOutput.isProVideoStorageSupported, "uses", self.movieOutput.usesProVideoStorage)
+            }
+            print("JACKDAW-REC", described, "running:", self.session?.isRunning ?? false,
+                  "active:", connection?.isActive ?? false, "enabled:", connection?.isEnabled ?? false,
+                  "codecs:", self.movieOutput.availableVideoCodecTypes.map(\.rawValue))
+            #endif
+            guard self.session?.isRunning == true, let connection, connection.isActive, connection.isEnabled else {
+                self.movieHandler = nil
+                completion(.failure(CameraError.notStreaming))
+                return
+            }
+            if let exception = JDCatchException({ self.movieOutput.startRecording(to: url, recordingDelegate: self) }) {
+                #if DEBUG
+                print("JACKDAW-EXCEPTION", exception.name.rawValue, exception.reason ?? "")
+                #endif
+                // Fall back to HEVC once, so the moment is still recorded.
+                if let session = self.session, let camera = self.videoInput?.device,
+                   self.configuredOptions?.video != .hevc {
+                    let needsStorage = (exception.reason ?? "").contains("Pro Video Storage")
+                    self.fallbackNote = needsStorage
+                        ? "ProRes needs Pro Video Storage (Settings › Camera); recorded HEVC"
+                        : "recording in \(self.configuredOptions?.video.label ?? "the chosen format") failed to start; recorded HEVC"
+                    DispatchQueue.main.async { CameraController.proStorageNeeded = needsStorage }
+                    _ = self.configureOnQueue(session: session, forVideo: true, video: .hevc, appleLog: false, lensID: camera.uniqueID, force: true)
+                    self.waitForStream()
+                    self.movieSettings["codec"] = self.codecLabel
+                    self.movieSettings["format_fallback"] = self.fallbackNote
+                    if JDCatchException({ self.movieOutput.startRecording(to: url, recordingDelegate: self) }) == nil { return }
+                }
+                self.movieHandler = nil
+                completion(.failure(CameraError.notStreaming))
+            }
         }
     }
 
@@ -237,6 +630,9 @@ extension CameraWorker: AVCaptureFileOutputRecordingDelegate {
             self.movieHandler = nil
             // A recording stopped by an interruption still finishes successfully.
             let finished = (error as NSError?)?.userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool
+            if #available(iOS 27.0, *), self.movieOutput.usesProVideoStorage {
+                AVProVideoStorage.shared?.replenishCapacity(completionHandler: nil)
+            }
             if let error, finished != true {
                 handler?(.failure(error))
             } else {

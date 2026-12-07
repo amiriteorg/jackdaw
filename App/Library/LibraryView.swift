@@ -9,70 +9,146 @@ struct LibraryView: View {
     @State private var exportURL: URL?
     @State private var exporting = false
     @State private var exportError: String?
-    @State private var confirmDelete = false
+    @State private var confirmDelete: Set<UUID>?
     @State private var path: [UUID] = []
     @State private var verifyURL: URL?
+    @State private var filter: Filter = .all
+    @State private var query = ""
+    @State private var folder: String?
+    @State private var gallery: GalleryStart?
+    @AppStorage("libraryGrid") private var showGrid = false
+
+    enum Filter: String, CaseIterable, Identifiable {
+        case all = "All", photo = "Photo", video = "Video", audio = "Audio"
+        var id: String { rawValue }
+        var kind: EvidenceItem.Kind? {
+            switch self {
+            case .all: nil
+            case .photo: .photo
+            case .video: .video
+            case .audio: .audio
+            }
+        }
+    }
+
+    private var visible: [EvidenceItem] {
+        model.items.filter { item in
+            (filter.kind == nil || item.kind == filter.kind) && (folder == nil || item.folder == folder) && matches(item)
+        }
+    }
+
+    private func matches(_ item: EvidenceItem) -> Bool { Self.matches(item, query) }
+
+    static func matches(_ item: EvidenceItem, _ query: String) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return true }
+        return [item.title, item.notes, item.transcript?.text ?? "", item.sha256, item.folder ?? ""]
+            .contains { $0.localizedCaseInsensitiveContains(q) }
+    }
+
+    /// Items grouped by calendar day, newest first.
+    private var days: [(day: Date, items: [EvidenceItem])] {
+        let calendar = Calendar.current
+        let groups = Dictionary(grouping: visible) { calendar.startOfDay(for: $0.createdAt) }
+        return groups.keys.sorted(by: >).map { ($0, groups[$0]!.sorted { $0.createdAt > $1.createdAt }) }
+    }
 
     var body: some View {
         NavigationStack(path: $path) {
-            List(selection: $selection) {
-                if model.pendingCount > 0 {
-                    Section {
-                        Label("\(model.pendingCount) capture\(model.pendingCount == 1 ? "" : "s") waiting to be signed", systemImage: "clock.badge")
-                            .foregroundStyle(.secondary)
-                        if let error = model.lastSigningError {
-                            Text(error).font(.caption).foregroundStyle(.red)
-                        }
-                    } footer: {
-                        Text("Signing needs the device unlocked. Captures are kept safely until then.")
+            Group {
+                if showGrid && !editMode.isEditing { grid } else { list }
+            }
+            .background(Theme.ground)
+            .searchable(text: $query, prompt: "Notes, transcripts, hashes")
+            .safeAreaInset(edge: .top) {
+                VStack(spacing: 8) {
+                    Picker("Type", selection: $filter) {
+                        ForEach(Filter.allCases) { Text($0.rawValue).tag($0) }
                     }
+                    .pickerStyle(.segmented)
+                    if !model.folders.isEmpty { FolderChips(folders: model.folders, selection: $folder) }
+                    if !model.items.isEmpty { SequenceStatus(audit: SequenceAudit(items: model.items)) }
                 }
-                ForEach(model.items) { item in
-                    NavigationLink(value: item.id) { EvidenceRow(item: item) }
-                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
+                .background(Theme.ground)
             }
             .overlay {
                 if model.items.isEmpty && model.pendingCount == 0 {
-                    ContentUnavailableView("No evidence yet", systemImage: "camera.aperture",
-                                           description: Text("Photos, video and recordings appear here, signed."))
+                    ContentUnavailableView {
+                        Label("Nothing here yet", systemImage: "camera.aperture")
+                    } description: {
+                        Text("Photos, video and recordings appear here, signed when taken.")
+                    }
+                } else if visible.isEmpty && !model.items.isEmpty {
+                    ContentUnavailableView.search(text: query)
                 }
             }
-            .navigationTitle("Evidence")
+            .navigationTitle("Library")
+            // Inline: on iOS 26 the large title sat hidden behind the filter bar inset.
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: UUID.self) { id in EvidenceDetailView(id: id) }
             .environment(\.editMode, $editMode)
-            // Outside edit mode a tap selects the row; turn that into navigation.
-            .onChange(of: selection) { _, picked in
-                guard !editMode.isEditing, let id = picked.first else { return }
-                selection.removeAll()
-                path.append(id)
-            }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() } }
-                ToolbarItem(placement: .topBarTrailing) { EditButton().disabled(model.items.isEmpty) }
                 ToolbarItem(placement: .topBarTrailing) { VerifyMenu(target: $verifyURL) }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showGrid.toggle() } label: { Image(systemName: showGrid ? "list.bullet" : "square.grid.3x3") }
+                        .accessibilityLabel(showGrid ? "Show as list" : "Show as grid")
+                        .disabled(editMode.isEditing)
+                }
+                // An explicit toggle, not EditButton: a toolbar EditButton reads the navigation
+                // stack's edit mode, not this list's, and on iOS 26 it toggled nothing visible.
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(editMode.isEditing ? "Cancel" : "Select") {
+                        withAnimation {
+                            if editMode.isEditing { editMode = .inactive; selection = [] } else { editMode = .active }
+                        }
+                    }
+                    .fontWeight(editMode.isEditing ? .semibold : .regular)
+                    .disabled(model.items.isEmpty)
+                }
                 if editMode.isEditing {
                     ToolbarItemGroup(placement: .bottomBar) {
-                        Button(role: .destructive) { confirmDelete = true } label: { Image(systemName: "trash") }
+                        Button(role: .destructive) { confirmDelete = selection } label: { Image(systemName: "trash") }
                             .disabled(selection.isEmpty)
+                            .accessibilityLabel("Delete selected")
+                        FolderMenu(ids: selection) { Image(systemName: "folder") }
+                            .accessibilityLabel("File selected in a folder")
+                        Spacer()
+                        Button(selection.count == visible.count ? "Select none" : "Select all") {
+                            selection = selection.count == visible.count ? [] : Set(visible.map(\.id))
+                        }
+                        .font(.footnote)
                         Spacer()
                         Button {
                             Task { await export(model.items.filter { selection.contains($0.id) }) }
                         } label: {
-                            if exporting { ProgressView() } else { Text("Export \(selection.count)") }
+                            if exporting { ProgressView() } else { Text("Export") }
                         }
                         .disabled(selection.isEmpty || exporting)
                     }
                 }
             }
-            .confirmationDialog("Delete \(selection.count) item\(selection.count == 1 ? "" : "s")? The signed originals are removed from this device.",
-                                isPresented: $confirmDelete, titleVisibility: .visible) {
+            .confirmationDialog(
+                deletePrompt,
+                isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }),
+                titleVisibility: .visible
+            ) {
                 Button("Delete", role: .destructive) {
-                    Task { await model.delete(selection); selection.removeAll(); editMode = .inactive }
+                    let ids = confirmDelete ?? []
+                    Task { await model.delete(ids); selection.subtract(ids); if selection.isEmpty { editMode = .inactive } }
                 }
             }
-            .sheet(item: $exportURL) { url in ShareSheet(items: [url]) }
-            .sheet(item: $verifyURL) { url in VerifyFileView(url: url) }
+            .sheet(item: $exportURL, onDismiss: model.cleanUpTemporaryFiles) { url in ShareSheet(items: [url]) }
+            .sheet(item: $verifyURL, onDismiss: model.cleanUpTemporaryFiles) { url in VerifyFileView(url: url) }
+            .fullScreenCover(item: $gallery) { start in
+                let kind = filter.kind, folder = folder, query = query
+                GalleryView(include: { item in
+                    (kind == nil || item.kind == kind) && (folder == nil || item.folder == folder) && Self.matches(item, query)
+                }, current: start.id)
+            }
+            .onChange(of: model.folders) { _, folders in if let f = folder, !folders.contains(f) { folder = nil } }
             .alert("Export failed", isPresented: Binding(get: { exportError != nil }, set: { if !$0 { exportError = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: { Text(exportError ?? "") }
@@ -80,7 +156,81 @@ struct LibraryView: View {
         }
     }
 
+    // Selection only while editing; otherwise rows navigate normally.
+    private var list: some View {
+            List(selection: editMode.isEditing ? $selection : nil) {
+                if model.pendingCount > 0 {
+                    Section {
+                        HStack(spacing: 10) {
+                            ProgressView().controlSize(.small)
+                            Text("\(model.pendingCount) waiting to be signed").font(.subheadline)
+                        }
+                        if let error = model.lastSigningError {
+                            Text(error).font(.caption).foregroundStyle(.red)
+                        }
+                    } footer: {
+                        Text("Signing needs the device unlocked. Captures are kept safely until then.")
+                    }
+                }
+                ForEach(days, id: \.day) { group in
+                    Section {
+                        ForEach(group.items) { item in
+                            NavigationLink(value: item.id) { EvidenceRow(item: item) }
+                                .listRowBackground(Theme.surface)
+                                .swipeActions(edge: .trailing) {
+                                    Button(role: .destructive) { confirmDelete = [item.id] } label: { Label("Delete", systemImage: "trash") }
+                                    Button { Task { await export([item]) } } label: { Label("Export", systemImage: "square.and.arrow.up") }
+                                        .tint(Theme.raised)
+                                }
+                        }
+                    } header: {
+                        DayHeader(day: group.day, items: group.items)
+                    }
+                }
+            }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+    }
+
+    private var grid: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 18) {
+                if model.pendingCount > 0 {
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text("\(model.pendingCount) waiting to be signed").font(.subheadline)
+                    }
+                    .padding(.horizontal, 16)
+                }
+                ForEach(days, id: \.day) { group in
+                    VStack(alignment: .leading, spacing: 8) {
+                        DayHeader(day: group.day, items: group.items)
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.secondary)
+                            .padding(.horizontal, 16)
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 3)], spacing: 3) {
+                            ForEach(group.items) { item in
+                                Button { gallery = GalleryStart(id: item.id) } label: { GridCell(item: item) }
+                                    .buttonStyle(.plain)
+                                    .contextMenu {
+                                        Button { Task { await export([item]) } } label: { Label("Export", systemImage: "square.and.arrow.up") }
+                                        Button(role: .destructive) { confirmDelete = [item.id] } label: { Label("Delete", systemImage: "trash") }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.vertical, 8)
+        }
+    }
+
+    private var deletePrompt: String {
+        let count = confirmDelete?.count ?? 0
+        return "Delete \(count == 1 ? "this item" : "\(count) items")? The signed originals are removed from this device. Exported bundles are not affected."
+    }
+
     private func export(_ items: [EvidenceItem]) async {
+        guard !items.isEmpty else { return }
         exporting = true
         defer { exporting = false }
         do { exportURL = try await model.exportBundle(items) } catch { exportError = error.localizedDescription }
@@ -91,43 +241,104 @@ extension URL: @retroactive Identifiable {
     public var id: String { absoluteString }
 }
 
+private struct DayHeader: View {
+    let day: Date
+    let items: [EvidenceItem]
+
+    var body: some View {
+        HStack {
+            Text(label)
+            Spacer()
+            Text("\(items.count)").monospacedDigit()
+        }
+    }
+
+    private var label: String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(day) { return "Today" }
+        if calendar.isDateInYesterday(day) { return "Yesterday" }
+        return day.formatted(.dateTime.weekday(.wide).day().month(.abbreviated).year())
+    }
+}
+
 struct EvidenceRow: View {
     let item: EvidenceItem
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: item.kind == .photo ? "photo" : item.kind == .video ? "video" : "waveform")
-                .font(.system(size: 18))
-                .frame(width: 36, height: 36)
-                .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
-            VStack(alignment: .leading, spacing: 3) {
-                Text(item.title).font(.subheadline.weight(.medium)).lineLimit(1)
-                HStack(spacing: 6) {
-                    Text(item.createdAt, format: .dateTime.month(.abbreviated).day().hour().minute().second())
-                    if let duration = item.duration { Text(Duration.seconds(duration), format: .time(pattern: .minuteSecond)) }
-                    Text(ByteCountFormatter.string(fromByteCount: item.byteCount, countStyle: .file))
+            ZStack(alignment: .bottomTrailing) {
+                Thumbnail(item: item)
+                    .frame(width: 54, height: 54)
+                    .clipShape(RoundedRectangle(cornerRadius: 5))
+                if let duration = item.duration {
+                    Text(CaptureScreen.clock(duration))
+                        .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                        .padding(.horizontal, 3).padding(.vertical, 1)
+                        .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 2))
+                        .padding(2)
                 }
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
             }
-            Spacer()
-            HStack(spacing: 4) {
-                if item.mimeType == MediaFormat.dng.mimeType { Tag("RAW") }
-                if item.signature.timestamped { Image(systemName: "clock.badge.checkmark").foregroundStyle(.green) }
-                if item.transcript != nil { Image(systemName: "text.quote").foregroundStyle(.secondary) }
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Theme.dotText(Theme.clockTime(item.createdAt), size: 17)
+                        .foregroundStyle(Theme.primary)
+                    Text(formatLabel).font(.caption2.weight(.semibold).monospaced()).foregroundStyle(Theme.secondary)
+                    if item.derivedFrom != nil {
+                        Text("COPY").font(.caption2.weight(.semibold).monospaced()).foregroundStyle(Theme.attention)
+                    }
+                }
+                Text(subtitle)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(Theme.secondary)
+                    .lineLimit(1)
+                if !item.notes.isEmpty {
+                    Text(item.notes).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
             }
-            .font(.caption)
+            Spacer(minLength: 4)
+            StatusGlyphs(item: item)
         }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var formatLabel: String {
+        switch item.mimeType {
+        case MediaFormat.dng.mimeType: "DNG"
+        case MediaFormat.jpeg.mimeType: "JPEG"
+        case MediaFormat.quickTime.mimeType: "MOV"
+        case MediaFormat.wav.mimeType: "WAV"
+        default: item.mimeType
+        }
+    }
+
+    private var subtitle: String {
+        let size = ByteCountFormatter.string(fromByteCount: item.byteCount, countStyle: .file)
+        let place = item.folder.map { " · \($0)" } ?? ""
+        return "\(item.sha256.prefix(8).uppercased()) · \(size)\(place)"
     }
 }
 
-struct Tag: View {
-    let text: String
-    init(_ text: String) { self.text = text }
+/// Status at a glance: signed, timestamped, transcribed, marked, exported.
+struct StatusGlyphs: View {
+    let item: EvidenceItem
+
     var body: some View {
-        Text(text).font(.system(size: 10, weight: .bold, design: .monospaced))
-            .padding(.horizontal, 5).padding(.vertical, 2)
-            .background(.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+        HStack(spacing: 5) {
+            if let marks = item.markers, !marks.isEmpty {
+                Label("\(marks.count)", systemImage: "flag.fill").labelStyle(.titleAndIcon)
+                    .font(.caption2.monospacedDigit()).foregroundStyle(Theme.attention)
+            }
+            if item.transcript != nil { glyph("text.quote", .secondary, "Transcribed") }
+            if item.custody.contains(where: { $0.action == .exported }) { glyph("arrow.up.forward.square", .secondary, "Exported") }
+            glyph(item.signature.timestamped ? "clock.badge.checkmark" : "clock", item.signature.timestamped ? Theme.intact : Theme.tertiary,
+                  item.signature.timestamped ? "Trusted timestamp" : "No trusted timestamp")
+        }
+        .font(.caption)
+    }
+
+    private func glyph(_ name: String, _ style: Color, _ label: String) -> some View {
+        Image(systemName: name).foregroundStyle(style).accessibilityLabel(label)
     }
 }
 
@@ -137,4 +348,106 @@ struct ShareSheet: UIViewControllerRepresentable {
         UIActivityViewController(activityItems: items, applicationActivities: nil)
     }
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+/// A square thumbnail with the capture time, length and format, for the grid.
+private struct GridCell: View {
+    let item: EvidenceItem
+
+    var body: some View {
+        Thumbnail(item: item)
+            .aspectRatio(1, contentMode: .fill)
+            .clipped()
+            .overlay(alignment: .bottomLeading) {
+                HStack(spacing: 4) {
+                    Text(Theme.clockTime(item.createdAt).prefix(5))
+                    if let duration = item.duration { Text(CaptureScreen.clock(duration)) }
+                }
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .padding(.horizontal, 4).padding(.vertical, 2)
+                .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 3))
+                .padding(4)
+            }
+            .overlay(alignment: .topTrailing) {
+                if item.derivedFrom != nil || item.mimeType == MediaFormat.dng.mimeType {
+                    Text(item.derivedFrom != nil ? "COPY" : "RAW").font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .padding(.horizontal, 4).padding(.vertical, 2)
+                        .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 3)).padding(4)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("\(item.kind.rawValue), \(Theme.clockTime(item.createdAt))")
+    }
+}
+
+/// One line on the signing sequence: unbroken, gaps where captures were removed, or a broken
+/// link where a recorded previous hash doesn't match.
+private struct SequenceStatus: View {
+    let audit: SequenceAudit
+
+    var body: some View {
+        if let range = audit.range {
+            HStack(spacing: 8) {
+                Circle().fill(color).frame(width: 7, height: 7)
+                Text(summary).font(Theme.mono(.caption)).foregroundStyle(Theme.secondary)
+                Spacer(minLength: 0)
+                Text(range.lowerBound == range.upperBound ? "#\(range.lowerBound)" : "#\(range.lowerBound)–\(range.upperBound)")
+                    .font(Theme.mono(.caption)).foregroundStyle(Theme.tertiary)
+            }
+            .padding(.horizontal, 4)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private var summary: String {
+        if !audit.broken.isEmpty { return "Sequence broken at #" + audit.broken.map(String.init).joined(separator: ", #") }
+        if !audit.missing.isEmpty {
+            let shown = audit.missing.prefix(4).map(String.init).joined(separator: ", #")
+            return "Sequence gaps: #" + shown + (audit.missing.count > 4 ? " +\(audit.missing.count - 4)" : "")
+        }
+        return "Sequence unbroken"
+    }
+
+    private var color: Color {
+        if !audit.broken.isEmpty { return Theme.live }
+        if !audit.missing.isEmpty { return Theme.attention }
+        return Theme.intact
+    }
+}
+
+struct GalleryStart: Identifiable { let id: UUID }
+
+/// Folder filter as a row of chips under the type picker.
+private struct FolderChips: View {
+    let folders: [String]
+    @Binding var selection: String?
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                chip("All folders", selected: selection == nil) { selection = nil }
+                ForEach(folders, id: \.self) { folder in
+                    chip(folder, symbol: "folder", selected: selection == folder) { selection = selection == folder ? nil : folder }
+                }
+            }
+        }
+        .scrollClipDisabled()
+    }
+
+    private func chip(_ title: String, symbol: String? = nil, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if let symbol { Image(systemName: symbol).font(.system(size: 10, weight: .semibold)) }
+                Text(title).lineLimit(1)
+            }
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(selected ? Color.black : Theme.primary)
+            .padding(.horizontal, 12)
+            .frame(height: 30)
+            .background(selected ? Theme.primary : Theme.raised, in: Capsule())
+            .overlay(Capsule().stroke(selected ? .clear : Theme.hairline))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
 }

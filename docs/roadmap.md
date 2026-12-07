@@ -1,16 +1,39 @@
 # Roadmap
 
-Not built yet, roughly in priority order.
+Not built yet. Ordered by how much each would matter in the field, highest first.
 
-- **Trusted signer certificate.** Enrol the Secure Enclave key with a CA on the C2PA
-  trust list (the c2pa-swift `CertificateManager.createCSR` path), so validators show the
-  signer as trusted.
-- **CAWG identity assertion.** Optionally bind a verified identity (newsroom, not
-  personal) to captures.
-- **Audio in the evidence bundle viewer.** Waveform with transcript segments aligned to time.
+## Next
+
+- **Covered audio and video.** Photos can be covered (see README). Next: a signed excerpt of
+  a recording (trim) and a voice made unrecognisable; video with tracked covers.
+- **Trusted signer certificate.** Enrol the Secure Enclave key with a CA on the C2PA trust
+  list (`CertificateManager.createCSR`), so validators show the signer as trusted.
 - **Darkh case export.** Write captures as a `darkh-case/v1` bundle: device time as
   `claimed`, the RFC 3161 time as an existence bound, GPS as a `claimed` place.
-- **Lock-screen dictaphone and RAW setting.** The lock-screen camera always prefers RAW and
-  has no audio-only mode; an app group would let it follow the app's settings.
-- **Upload to newsroom.** End-to-end-encrypted transfer of bundles to an editor's key.
-- **Android.** c2pa-rs has Kotlin bindings; the evidence bundle format is platform-neutral.
+- **Encrypted send.** Encrypt a signed export to a recipient's public key (age / X25519),
+  so it can travel over any channel, and the phone keeps no plaintext copy of what left it.
+
+## Capture
+
+- **External microphones.** Choose the input (USB-C, Lightning, wireless lavalier), with a
+  safety track recorded 12 dB lower in case the main one clips.
+- **Video controls.** Manual ISO and shutter, focus peaking, zebras, frame-rate choice and
+  Apple Log on devices that have it.
+- **Photo bursts and intervals.** Fast sequential RAW, and timed captures for long scenes.
+- **Lock-screen dictaphone and settings.** The lock-screen camera always prefers RAW and has
+  no audio-only mode; an app group would let it follow the app's settings.
+- **Apple Watch.** Remote shutter, start/stop and markers from the wrist.
+
+## Trust and safety
+
+- **Second timestamp.** Anchor each capture with a second, independent authority (or
+  OpenTimestamps), so a single authority's compromise doesn't remove the time bound.
+- **Auto-clear after time.** Clear the library after a chosen time without use.
+- **Uncompressed audio in video.** The movie file output only writes AAC; an AVAssetWriter
+  pipeline would allow PCM.
+
+## Elsewhere
+
+- **Verify station on iPad and Mac** (Mac Catalyst) for desks receiving material.
+- **Localization**: Ukrainian, Arabic, Farsi, Russian, Spanish, French first.
+- **Android.** c2pa-rs has Kotlin bindings; the export format is platform-neutral.

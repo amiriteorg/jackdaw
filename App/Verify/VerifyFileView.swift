@@ -45,6 +45,8 @@ struct VerifyFileView: View {
                     HStack { ProgressView(); Text("Reading Content Credentials…").foregroundStyle(.secondary) }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(Theme.ground)
             .navigationTitle("Verify")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

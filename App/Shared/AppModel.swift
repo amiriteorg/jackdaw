@@ -24,9 +24,11 @@ final class AppModel {
         let fm = FileManager.default
         let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Jackdaw", isDirectory: true)
-        scratch = fm.temporaryDirectory.appendingPathComponent("captures", isDirectory: true)
+        // Recordings in progress live here, not in tmp: iOS may empty tmp while the app is
+        // not running, and a recording cut short by a crash must survive until the next launch.
+        scratch = support.appendingPathComponent("Recording", isDirectory: true)
         try? fm.createDirectory(at: scratch, withIntermediateDirectories: true)
-        // Evidence stays on this device: no iCloud backup of originals or keys.
+        // Captures stay on this device: no iCloud backup of originals or keys.
         var supportURL = support
         try? fm.createDirectory(at: support, withIntermediateDirectories: true)
         var values = URLResourceValues()
@@ -34,10 +36,10 @@ final class AppModel {
         try? supportURL.setResourceValues(values)
 
         do {
-            store = try EvidenceStore(root: support.appendingPathComponent("Evidence", isDirectory: true))
+            store = try EvidenceStore(root: support.appendingPathComponent("Captures", isDirectory: true))
             inbox = try CaptureInbox(root: support.appendingPathComponent("Inbox", isDirectory: true))
         } catch {
-            fatalError("Cannot create the evidence store: \(error)")
+            fatalError("Cannot create the capture store: \(error)")
         }
         identityStore = IdentityStore(directory: support.appendingPathComponent("Identity", isDirectory: true))
 
@@ -48,14 +50,65 @@ final class AppModel {
         }
     }
 
+    /// UI tests start from a clean slate: no captures, no queue, no PIN, default settings.
+    /// Runs before the model (and its settings and PIN lock) is created. Debug builds only.
+    static func resetForUITestsIfRequested() {
+        #if DEBUG
+        guard ProcessInfo.processInfo.arguments.contains("-JackdawUITestReset") else { return }
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Jackdaw", isDirectory: true)
+        try? FileManager.default.removeItem(at: support)
+        if let bundle = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: bundle) }
+        SecItemDelete([kSecClass as String: kSecClassGenericPassword] as CFDictionary)
+        #endif
+    }
+
     var appVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
     }
 
     func start() async {
+        cleanUpTemporaryFiles()
         await loadIdentity()
+        await recoverInterruptedCaptures()
         await reload()
         await processInbox()
+        #if DEBUG
+        await DebugSeed.runIfRequested(self)
+        #endif
+    }
+
+    /// Anything still in the recording folder at launch was cut off when the app last
+    /// stopped (crash, memory pressure, dead battery). Repair what can be repaired and queue
+    /// it for signing, marked as recovered, rather than lose it.
+    func recoverInterruptedCaptures() async {
+        let fm = FileManager.default
+        let files = (try? fm.contentsOfDirectory(at: scratch, includingPropertiesForKeys: [.creationDateKey, .fileSizeKey])) ?? []
+        for file in files {
+            let size = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            guard size > 0 else { try? fm.removeItem(at: file); continue }
+            let created = (try? file.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date()
+            var settings = ["origin": "recovered after the app stopped during recording"]
+            var duration: TimeInterval?
+            let kind: EvidenceItem.Kind
+            let format: MediaFormat
+            switch file.pathExtension.lowercased() {
+            case "wav":
+                kind = .audio; format = .wav
+                if let seconds = try? RecordingRecovery.repairWAV(at: file) {
+                    duration = seconds
+                    settings["recovery"] = "WAV header sizes rewritten to match the samples on disk; samples untouched"
+                }
+            case "mov":
+                kind = .video; format = .quickTime
+                settings["recovery"] = "file kept as written (fragmented movie)"
+            case "dng": kind = .photo; format = .dng
+            case "jpg": kind = .photo; format = .jpeg
+            default: continue
+            }
+            let context = captureContext(at: created, location: nil, duration: duration, settings: settings)
+            _ = try? await inbox.enqueue(file: file, kind: kind, format: format, context: context)
+        }
     }
 
     func loadIdentity() async {
@@ -115,7 +168,7 @@ final class AppModel {
         if !signed.isEmpty { await reload() } else { pendingCount = pending.count }
     }
 
-    func captureContext(at date: Date, location: CaptureLocation?, duration: TimeInterval? = nil, settings captureSettings: [String: String]) -> CaptureContext {
+    func captureContext(at date: Date, location: CaptureLocation?, duration: TimeInterval? = nil, settings captureSettings: [String: String], markers: [TimeInterval] = []) -> CaptureContext {
         CaptureContext(
             capturedAt: date,
             location: location,
@@ -123,7 +176,8 @@ final class AppModel {
             systemVersion: "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)",
             appVersion: appVersion,
             duration: duration,
-            captureSettings: captureSettings
+            captureSettings: captureSettings,
+            markers: markers.isEmpty ? nil : markers
         )
     }
 
@@ -145,7 +199,64 @@ final class AppModel {
 
     func mediaURL(for item: EvidenceItem) -> URL { store.mediaURL(for: item) }
 
+    /// Folder names in use, sorted.
+    var folders: [String] { Set(items.compactMap(\.folder)).sorted { $0.localizedStandardCompare($1) == .orderedAscending } }
+
+    /// Files items under a folder, or takes them out of one with nil.
+    func file(_ ids: Set<UUID>, under folder: String?) async {
+        for id in ids {
+            try? await update(id) { item in
+                guard item.folder != folder else { return }
+                item.folder = folder
+                item.appendCustody(CustodyEvent(.annotated, detail: folder.map { "Filed under \"\($0)\"" } ?? "Removed from folder"))
+            }
+        }
+    }
+
+    /// Renders `item` with `regions` painted black and signs the result as a new item.
+    /// The rendered file sits in tmp under the export prefix, so if anything fails, launch
+    /// clean-up removes it; it never touches the recording folder, which recovery would sign.
+    func makeCoveredCopy(of item: EvidenceItem, regions: [CGRect]) async throws -> EvidenceItem {
+        if identity == nil { await loadIdentity() }
+        guard let identity else { throw CocoaError(.featureUnsupported) }
+        let source = mediaURL(for: item)
+        let rendered = FileManager.default.temporaryDirectory.appendingPathComponent("export-cover-\(UUID().uuidString).jpg")
+        try await Task.detached(priority: .userInitiated) {
+            try CoverRenderer.render(source: source, regions: regions, to: rendered)
+        }.value
+        let ingestor = EvidenceIngestor(
+            store: store, signer: ProvenanceSigner(identity: identity, timestampAuthority: settings.timestampAuthority)
+        )
+        let count = regions.count
+        do {
+            let copy = try await ingestor.ingestDerived(
+                unsignedFile: rendered, format: .jpeg, source: item,
+                edit: "\(count) area\(count == 1 ? "" : "s") covered", regions: count, appVersion: appVersion
+            )
+            try? await update(item.id) {
+                $0.appendCustody(CustodyEvent(.derived, detail: "Covered copy made, SHA-256 \(copy.sha256.prefix(16).uppercased())"))
+            }
+            await reload()
+            return copy
+        } catch {
+            try? FileManager.default.removeItem(at: rendered)
+            throw error
+        }
+    }
+
     /// Builds and zips an evidence bundle; returns the zip's URL.
+    /// Exports, files received for verification and verification reports are copies in the
+    /// temporary folder. Delete them as soon as they have been handed on, and at launch, so
+    /// no second copy of anything lingers on the device.
+    func cleanUpTemporaryFiles() {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory
+        let entries = (try? fm.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil)) ?? []
+        for entry in entries where ["export-", "received", "verification-"].contains(where: entry.lastPathComponent.hasPrefix) {
+            try? fm.removeItem(at: entry)
+        }
+    }
+
     func exportBundle(_ items: [EvidenceItem]) async throws -> URL {
         guard let identity else { throw CocoaError(.featureUnsupported) }
         let exporter = EvidenceBundleExporter(store: store, signerChainPEM: identity.certificateChainPEM, appVersion: appVersion)
@@ -174,6 +285,7 @@ final class AppModel {
         settings.signerOrganization = anon.organization
         settings.signerCountry = anon.country
         identity = nil
+        ThumbnailCache.shared.clear()
         try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
         await reload()
         await loadIdentity()

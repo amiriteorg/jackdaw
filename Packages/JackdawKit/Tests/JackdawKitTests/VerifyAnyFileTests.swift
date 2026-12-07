@@ -47,12 +47,15 @@ struct VerifyAnyFileTests {
     func ownCapture() throws {
         let manifest = try ManifestFactory.manifestJSON(
             kind: .photo, format: .jpeg, title: "t",
-            context: CaptureContext(capturedAt: Date(), deviceModel: "T", systemVersion: "1", appVersion: "0")
+            context: CaptureContext(capturedAt: Date(), deviceModel: "T", systemVersion: "1", appVersion: "0",
+                                    captureSettings: ["iso": "320", "camera": "Back Camera (physical)"])
         )
         let report = try ProvenanceVerifier.verify(fileAt: try signed(manifest: manifest), mimeType: "jpg")
         #expect(report.isOwnCapture)
+        #expect(report.signedCaptureSettings == ["iso": "320", "camera": "Back Camera (physical)"])
         #expect(!report.declaresGenerativeAI)
         #expect(report.actions.first?.action == "c2pa.created")
         #expect(report.actions.first?.digitalSourceType?.hasSuffix("/digitalCapture") == true)
+        #expect(report.signedDeviceModel == "T")
     }
 }
