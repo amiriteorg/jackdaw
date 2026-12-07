@@ -12,9 +12,12 @@ struct Thumbnail: View {
     @State private var image: UIImage?
 
     var body: some View {
+        // A cached thumbnail shows in the first frame, so cells scrolled back into view don't
+        // flash empty while the task runs.
+        let shown = image ?? item.flatMap { ThumbnailCache.shared.cached($0.id) }
         ZStack {
             Rectangle().fill(Color(white: 0.14))
-            if let image {
+            if let image = shown {
                 Image(uiImage: image).resizable().scaledToFill()
             } else if let item {
                 Image(systemName: Self.symbol(item.kind)).font(.system(size: 18)).foregroundStyle(.white.opacity(0.7))
@@ -24,7 +27,7 @@ struct Thumbnail: View {
         }
         .task(id: item?.id) {
             image = nil
-            guard let item, item.kind != .audio else { return }
+            guard let item, item.kind != .audio, ThumbnailCache.shared.cached(item.id) == nil else { return }
             image = await ThumbnailCache.shared.image(for: item, url: model.mediaURL(for: item))
         }
     }
@@ -59,24 +62,33 @@ final class ThumbnailCache {
         return image
     }
 
+    func cached(_ id: UUID) -> UIImage? { cache.object(forKey: id as NSUUID) }
+
     func clear() { cache.removeAllObjects() }
 
-    /// Uses the preview embedded in a DNG or JPEG when there is one; never writes anything.
+    /// Uses the preview embedded in the file when it is big enough (a DNG's usually is; a
+    /// JPEG's EXIF thumbnail is about 160 px, too soft for the grid), otherwise decodes the
+    /// photo itself. Never writes anything.
     nonisolated static func photoThumbnail(_ url: URL) -> CGImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageIfAbsent: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 240,
-            kCGImageSourceShouldCacheImmediately: false
-        ]
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        let size = 360
+        func make(always: Bool) -> CGImage? {
+            let options: [CFString: Any] = [
+                always ? kCGImageSourceCreateThumbnailFromImageAlways : kCGImageSourceCreateThumbnailFromImageIfAbsent: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: size,
+                kCGImageSourceShouldCacheImmediately: false
+            ]
+            return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        }
+        if let embedded = make(always: false), max(embedded.width, embedded.height) >= size * 2 / 3 { return embedded }
+        return make(always: true)
     }
 
     nonisolated static func videoThumbnail(_ url: URL) async -> CGImage? {
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
         generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width: 240, height: 240)
+        generator.maximumSize = CGSize(width: 360, height: 360)
         return try? await generator.image(at: .zero).image
     }
 }

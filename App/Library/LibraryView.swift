@@ -56,7 +56,7 @@ struct LibraryView: View {
     var body: some View {
         NavigationStack(path: $path) {
             Group {
-                if showGrid && !editMode.isEditing { grid } else { list }
+                if showGrid { grid } else { list }
             }
             .background(Theme.ground)
             .searchable(text: $query, prompt: "Notes, transcripts, hashes")
@@ -84,7 +84,7 @@ struct LibraryView: View {
                     ContentUnavailableView.search(text: query)
                 }
             }
-            .navigationTitle("Library")
+            .navigationTitle(editMode.isEditing ? (selection.isEmpty ? "Select items" : "\(selection.count) selected") : "Library")
             // Inline: on iOS 26 the large title sat hidden behind the filter bar inset.
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: UUID.self) { id in EvidenceDetailView(id: id) }
@@ -95,7 +95,6 @@ struct LibraryView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showGrid.toggle() } label: { Image(systemName: showGrid ? "list.bullet" : "square.grid.3x3") }
                         .accessibilityLabel(showGrid ? "Show as list" : "Show as grid")
-                        .disabled(editMode.isEditing)
                 }
                 // An explicit toggle, not EditButton: a toolbar EditButton reads the navigation
                 // stack's edit mode, not this list's, and on iOS 26 it toggled nothing visible.
@@ -209,12 +208,23 @@ struct LibraryView: View {
                             .padding(.horizontal, 16)
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 3)], spacing: 3) {
                             ForEach(group.items) { item in
-                                Button { gallery = GalleryStart(id: item.id) } label: { GridCell(item: item) }
-                                    .buttonStyle(.plain)
-                                    .contextMenu {
-                                        Button { Task { await export([item]) } } label: { Label("Export", systemImage: "square.and.arrow.up") }
-                                        Button(role: .destructive) { confirmDelete = [item.id] } label: { Label("Delete", systemImage: "trash") }
+                                let chosen = selection.contains(item.id)
+                                Button {
+                                    if editMode.isEditing {
+                                        if chosen { selection.remove(item.id) } else { selection.insert(item.id) }
+                                    } else {
+                                        gallery = GalleryStart(id: item.id)
                                     }
+                                } label: {
+                                    GridCell(item: item, selecting: editMode.isEditing, selected: chosen)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityAddTraits(chosen ? .isSelected : [])
+                                .contextMenu {
+                                    Button { path.append(item.id) } label: { Label("Details", systemImage: "info.circle") }
+                                    Button { Task { await export([item]) } } label: { Label("Export", systemImage: "square.and.arrow.up") }
+                                    Button(role: .destructive) { confirmDelete = [item.id] } label: { Label("Delete", systemImage: "trash") }
+                                }
                             }
                         }
                     }
@@ -353,30 +363,66 @@ struct ShareSheet: UIViewControllerRepresentable {
 /// A square thumbnail with the capture time, length and format, for the grid.
 private struct GridCell: View {
     let item: EvidenceItem
+    var selecting = false
+    var selected = false
 
     var body: some View {
-        Thumbnail(item: item)
-            .aspectRatio(1, contentMode: .fill)
+        // A square that takes its width from the grid column; the thumbnail fills it and is
+        // cropped to it (an aspect-ratio modifier on the image alone lets it spill over).
+        Color.clear
+            .aspectRatio(1, contentMode: .fit)
+            .overlay { Thumbnail(item: item) }
             .clipped()
+            .contentShape(Rectangle())
             .overlay(alignment: .bottomLeading) {
                 HStack(spacing: 4) {
                     Text(Theme.clockTime(item.createdAt).prefix(5))
+                    if item.kind == .video { Image(systemName: "play.fill").font(.system(size: 7, weight: .bold)) }
                     if let duration = item.duration { Text(CaptureScreen.clock(duration)) }
                 }
                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                .padding(.horizontal, 4).padding(.vertical, 2)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 4).frame(height: 18)
                 .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 3))
                 .padding(4)
             }
             .overlay(alignment: .topTrailing) {
-                if item.derivedFrom != nil || item.mimeType == MediaFormat.dng.mimeType {
-                    Text(item.derivedFrom != nil ? "COPY" : "RAW").font(.system(size: 9, weight: .bold, design: .monospaced))
-                        .padding(.horizontal, 4).padding(.vertical, 2)
+                if let badge {
+                    Text(badge).font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .foregroundStyle(item.derivedFrom != nil ? Theme.attention : .white)
+                        .padding(.horizontal, 4).frame(height: 16)
                         .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 3)).padding(4)
                 }
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("\(item.kind.rawValue), \(Theme.clockTime(item.createdAt))")
+            .overlay {
+                if selecting && selected { Rectangle().fill(.black.opacity(0.35)) }
+            }
+            .overlay(alignment: .topLeading) {
+                if selecting {
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 20, weight: .semibold))
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(selected ? Color.black : .white, selected ? Theme.primary : .black.opacity(0.25))
+                        .shadow(color: .black.opacity(0.4), radius: 2)
+                        .padding(5)
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(accessibility)
+    }
+
+    private var badge: String? {
+        if item.derivedFrom != nil { return "COPY" }
+        if item.mimeType == MediaFormat.dng.mimeType { return "RAW" }
+        if !(item.markers ?? []).isEmpty { return "⚑\(item.markers?.count ?? 0)" }
+        return nil
+    }
+
+    private var accessibility: String {
+        var parts = ["\(item.kind.rawValue), \(Theme.clockTime(item.createdAt))"]
+        if let duration = item.duration { parts.append(CaptureScreen.clock(duration)) }
+        if let badge { parts.append(badge.replacingOccurrences(of: "⚑", with: "markers ")) }
+        return parts.joined(separator: ", ")
     }
 }
 
