@@ -14,6 +14,8 @@ final class AppModel {
     private(set) var identity: SigningIdentity?
     private(set) var identityError: String?
     private(set) var lastSigningError: String?
+    /// Counts wipes, so a signing pass that was running when one happened can tell.
+    private var wipes = 0
 
     let store: EvidenceStore
     let inbox: CaptureInbox
@@ -162,7 +164,16 @@ final class AppModel {
             store: store,
             signer: ProvenanceSigner(identity: identity, timestampAuthority: settings.timestampAuthority)
         )
+        let wipesBefore = wipes
         let signed = await inbox.process(with: ingestor)
+        if wipes != wipesBefore {
+            // A wipe landed while this pass was signing: whatever it wrote (an item signed
+            // with the destroyed key, the sequence counter) goes too.
+            let directories = [store.root, inbox.root]
+            _ = await Task.detached { PanicWipe.wipe(directories: directories) {} }.value
+            await reload()
+            return
+        }
         let pending = await inbox.pending()
         lastSigningError = pending.compactMap(\.lastError).last
         if !signed.isEmpty { await reload() } else { pendingCount = pending.count }
@@ -274,6 +285,7 @@ final class AppModel {
     /// stays, so after a duress wipe the app looks exactly as before, only empty.
     @discardableResult
     func panicWipe() async -> PanicWipe.Report {
+        wipes += 1
         let tmp = FileManager.default.temporaryDirectory
         let directories = [store.root, inbox.root, identityStore.directory, scratch, tmp]
         let identityStore = identityStore

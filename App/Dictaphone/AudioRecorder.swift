@@ -19,11 +19,22 @@ final class AudioRecorder: NSObject {
     private var meterTask: Task<Void, Never>?
     private var completion: ((Result<(URL, TimeInterval, [String: String]), Error>) -> Void)?
     private var settingsDescription: [String: String] = [:]
+    /// Between the shutter and the recorder running (permission and session set-up await),
+    /// so a second tap can't start a second recorder.
+    private var starting = false
+    /// Calls and other audio interruptions during this recording.
+    private var interruptions = 0
+    /// The file's own length, read just before stopping (the recorder resets it to 0).
+    private var recordedSeconds: TimeInterval?
+    private var interruptionObserver: NSObjectProtocol?
 
     static let sampleRate = 48_000.0
     static let bitDepth = 24
 
     func start(to url: URL, completion: @escaping (Result<(URL, TimeInterval, [String: String]), Error>) -> Void) async {
+        guard !isRecording, !starting else { return }
+        starting = true
+        defer { starting = false }
         guard await AVAudioApplication.requestRecordPermission() else {
             completion(.failure(RecorderError.permissionDenied))
             return
@@ -61,8 +72,11 @@ final class AudioRecorder: NSObject {
                 "input": inputName
             ]
             startedAt = Date()
+            interruptions = 0
+            recordedSeconds = nil
             isRecording = true
             startMetering()
+            observeInterruptions()
         } catch {
             completion(.failure(error))
         }
@@ -84,7 +98,31 @@ final class AudioRecorder: NSObject {
     }
 
     func stop() {
+        recordedSeconds = recorder?.currentTime
         recorder?.stop()
+    }
+
+    /// A call (or another app taking the audio session) pauses the recorder, and it does not
+    /// resume by itself. Resume when the interruption ends, and note it in the signed
+    /// settings, so the file says it has a gap.
+    private func observeInterruptions() {
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification, object: AVAudioSession.sharedInstance(), queue: .main
+        ) { [weak self] note in
+            let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
+            MainActor.assumeIsolated {
+                guard let self, let recorder = self.recorder else { return }
+                switch type {
+                case .began:
+                    self.interruptions += 1
+                    self.settingsDescription["interruptions"] = "\(self.interruptions) (recording paused, e.g. by a call; the file has no audio for those spans)"
+                case .ended:
+                    try? AVAudioSession.sharedInstance().setActive(true)
+                    if !recorder.isRecording { _ = recorder.record() }
+                default: break
+                }
+            }
+        }
     }
 
     private func startMetering() {
@@ -103,7 +141,10 @@ final class AudioRecorder: NSObject {
     private func finish(successfully: Bool, error: Error?) {
         meterTask?.cancel()
         let url = recorder?.url
-        let duration = startedAt.map { Date().timeIntervalSince($0) } ?? 0
+        // The file's length, not the wall clock: they differ after an interruption.
+        let duration = recordedSeconds ?? startedAt.map { Date().timeIntervalSince($0) } ?? 0
+        if let interruptionObserver { NotificationCenter.default.removeObserver(interruptionObserver) }
+        interruptionObserver = nil
         recorder = nil
         isRecording = false
         startedAt = nil

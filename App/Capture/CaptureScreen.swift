@@ -102,6 +102,7 @@ struct CaptureScreen: View {
         .onChange(of: model.settings.videoFormat) { _, _ in Task { await configureForMode() } }
         .onChange(of: model.settings.appleLog) { _, _ in Task { await configureForMode() } }
         .onChange(of: busy) { _, recording in
+            router.isRecording = recording
             if recording {
                 if model.settings.liveActivity, mode != .photo {
                     liveActivity.start(mode: mode == .video ? "Video" : "Audio", at: recordingStart ?? Date())
@@ -117,11 +118,11 @@ struct CaptureScreen: View {
         .onReceive(NotificationCenter.default.publisher(for: .jackdawMarkRecording)) { _ in
             if busy { dropMarker() }
         }
-        .onChange(of: router.startRequested) { _, requested in
-            if requested, router.mode == .audio, !recorder.isRecording {
-                router.startRequested = false
-                startAudio()
-            }
+        .onChange(of: router.startRequested, initial: true) { _, requested in
+            guard requested else { return }
+            // Always consume the request, or the next one wouldn't register as a change.
+            router.startRequested = false
+            if router.mode == .audio, !busy { startAudio() }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background {
