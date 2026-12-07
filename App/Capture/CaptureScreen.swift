@@ -189,7 +189,11 @@ struct CaptureScreen: View {
             if let start = recordingStart {
                 RecordingClock(since: start)
                 if mode == .video { LevelBar(level: camera.audioLevel).frame(width: 46) }
-                if !markers.isEmpty { HUDTag("\(markers.count) MARK", tone: .attention) }
+                if !markers.isEmpty {
+                    HUDTag("\(markers.count) MARK", tone: .attention)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(markers.count == 1 ? "1 marker" : "\(markers.count) markers")
+                }
             } else {
                 specTags
             }
@@ -197,6 +201,7 @@ struct CaptureScreen: View {
             if let storage = StorageEstimate.label(mode: mode, raw: rawActive, video: model.settings.videoFormat) {
                 HUDTag(storage.replacingOccurrences(of: "≈ ", with: ""), symbol: mode == .photo ? "photo.stack" : "internaldrive",
                        tone: storage == "LOW" ? .warning : .plain)
+                    .accessibilityElement(children: .ignore)
                     .accessibilityLabel(storage == "LOW" ? "Storage low" : (mode == .photo ? "Room for about \(storage.replacingOccurrences(of: "≈ ", with: "")) photos" : "Recording time left, about \(storage.replacingOccurrences(of: "≈ ", with: ""))"))
             }
             if !busy {
@@ -517,6 +522,14 @@ struct CaptureScreen: View {
     }
     #endif
 
+    /// A length as VoiceOver should say it: "1 minute, 5 seconds", not "zero one zero five".
+    static func spoken(_ seconds: TimeInterval) -> String {
+        let formatter = DateComponentsFormatter()
+        formatter.allowedUnits = [.hour, .minute, .second]
+        formatter.unitsStyle = .full
+        return formatter.string(from: max(0, seconds.rounded(.down))) ?? clock(seconds)
+    }
+
     static func clock(_ seconds: TimeInterval) -> String {
         let s = Int(seconds)
         return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%02d:%02d", s / 60, s % 60)
@@ -544,9 +557,9 @@ struct HUDTag: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            if let symbol { Image(systemName: symbol).font(.system(size: 10, weight: .semibold)) }
+            if let symbol { Image(systemName: symbol).font(.system(size: 10, weight: .semibold)).accessibilityHidden(true) }
             Text(text).font(.system(size: 11, weight: .semibold, design: .monospaced))
-            if let trailing { Image(systemName: trailing).font(.system(size: 8, weight: .bold)).opacity(0.7) }
+            if let trailing { Image(systemName: trailing).font(.system(size: 8, weight: .bold)).opacity(0.7).accessibilityHidden(true) }
         }
         .lineLimit(1)
         .padding(.horizontal, 7)
@@ -617,8 +630,10 @@ private struct RecordingClock: View {
             .padding(.horizontal, 8)
             .frame(height: HUDTag.height)
             .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Recording")
+            .accessibilityValue(CaptureScreen.spoken(context.date.timeIntervalSince(since)))
         }
-        .accessibilityLabel("Recording")
     }
 }
 
@@ -807,6 +822,8 @@ private struct AudioPanel: View {
                 TimelineView(.periodic(from: start, by: 1)) { context in
                     Theme.dotText(CaptureScreen.clock(context.date.timeIntervalSince(start)), size: 56)
                         .foregroundStyle(Theme.primary)
+                        .accessibilityLabel("Recorded")
+                        .accessibilityValue(CaptureScreen.spoken(context.date.timeIntervalSince(start)))
                 }
             } else {
                 Theme.dotText("00:00", size: 56)
@@ -833,6 +850,7 @@ private struct AudioPanel: View {
                 .padding(.horizontal, 40)
             if !markers.isEmpty {
                 Text(markers.enumerated().map { "M\($0.offset + 1) \(CaptureScreen.clock($0.element))" }.joined(separator: "   "))
+                    .accessibilityLabel(markers.enumerated().map { "Marker \($0.offset + 1) at \(CaptureScreen.spoken($0.element))" }.joined(separator: ", "))
                     .font(.caption.monospaced())
                     .foregroundStyle(Theme.attention)
                     .lineLimit(2)
@@ -868,6 +886,11 @@ private struct DiscreetCover: View {
             }
             .contentShape(Rectangle())
             .onTapGesture(count: 2, perform: onReveal)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Screen dark, still recording")
+            .accessibilityHint("Activate to show the controls")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction(.default, onReveal)
             .accessibilityElement()
             .accessibilityLabel("Discreet mode. Recording continues. Double-tap to show controls.")
             .accessibilityAddTraits(.isButton)

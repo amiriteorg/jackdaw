@@ -260,7 +260,7 @@ final class JackdawUITests: XCTestCase {
         XCTAssertTrue(audio.waitForExistence(timeout: 10))
         audio.tap()
         // The seeded recording has markers at 3.2 s and 9.5 s.
-        let marker = app.buttons["Marker 2, 00:09"]
+        let marker = app.buttons["Marker 2, at 9 seconds"]
         XCTAssertTrue(marker.waitForExistence(timeout: 10), "marker chips missing")
         marker.tap()
         XCTAssertTrue(app.staticTexts["00:00:09.5"].waitForExistence(timeout: 5), "did not jump to the marker")
