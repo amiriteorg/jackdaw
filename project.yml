@@ -102,3 +102,25 @@ targets:
         CFBundleDisplayName: Jackdaw Controls
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
+
+  JackdawUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: Jackdaw
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.amirite.jackdaw.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Jackdaw
+
+schemes:
+  Jackdaw:
+    build:
+      targets:
+        Jackdaw: all
+    test:
+      targets:
+        - JackdawUITests

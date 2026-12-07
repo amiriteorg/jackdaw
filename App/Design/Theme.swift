@@ -25,7 +25,8 @@ enum Theme {
         value.split(separator: ":", omittingEmptySubsequences: false).enumerated().reduce(Text("")) { text, part in
             let digits = Text(String(part.element)).font(dots(size))
             guard part.offset > 0 else { return text + digits }
-            return text + Text(":").font(.system(size: size * 0.8, weight: .light, design: .monospaced)) + digits
+            let colon = Text(":").font(.system(size: size * 0.8, weight: .light)).kerning(-size * 0.06)
+            return text + colon + digits
         }
     }
 

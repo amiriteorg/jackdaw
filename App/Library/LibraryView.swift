@@ -50,7 +50,8 @@ struct LibraryView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            List(selection: $selection) {
+            // Selection only while editing; otherwise rows navigate normally.
+            List(selection: editMode.isEditing ? $selection : nil) {
                 if model.pendingCount > 0 {
                     Section {
                         HStack(spacing: 10) {
@@ -108,12 +109,6 @@ struct LibraryView: View {
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: UUID.self) { id in EvidenceDetailView(id: id) }
             .environment(\.editMode, $editMode)
-            // Outside edit mode a tap selects the row; turn that into navigation.
-            .onChange(of: selection) { _, picked in
-                guard !editMode.isEditing, let id = picked.first else { return }
-                selection.removeAll()
-                path.append(id)
-            }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() } }
                 ToolbarItem(placement: .topBarTrailing) { VerifyMenu(target: $verifyURL) }

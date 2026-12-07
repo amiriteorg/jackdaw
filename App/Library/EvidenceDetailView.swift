@@ -358,12 +358,11 @@ private struct MediaPreview: View {
         case .video:
             VideoPlayer(player: player).frame(height: 260)
         case .audio:
-            ZStack(alignment: .bottom) {
-                Theme.surface
-                DotOrb(level: 0.15, active: false).padding(20)
-                VideoPlayer(player: player).frame(height: 54).opacity(0.95)
+            VStack(spacing: 0) {
+                DotOrb(level: 0.15, active: false).frame(height: 170).padding(.top, 12)
+                VideoPlayer(player: player).frame(height: 54)
             }
-            .frame(height: 230)
+            .background(Theme.surface)
         }
     }
 }

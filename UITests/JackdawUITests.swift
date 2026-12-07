@@ -1,0 +1,174 @@
+import XCTest
+
+/// End-to-end flows in the Simulator. Each test starts from a clean app
+/// (`-JackdawUITestReset`, debug builds only) and saves screenshots for review.
+/// The Simulator has no camera, so camera capture is covered on devices only;
+/// the recorder, signing, library, detail, protection and recovery run here.
+final class JackdawUITests: XCTestCase {
+    var app: XCUIApplication!
+
+    override func setUp() {
+        continueAfterFailure = false
+        app = XCUIApplication()
+        app.launchArguments = ["-JackdawUITestReset"]
+        addUIInterruptionMonitor(withDescription: "Permissions") { alert in
+            for label in ["Allow", "OK", "Allow While Using App"] where alert.buttons[label].exists {
+                alert.buttons[label].tap()
+                return true
+            }
+            return false
+        }
+        app.launch()
+    }
+
+    // MARK: Helpers
+
+    func snap(_ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    var libraryButton: XCUIElement { app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Library'")).firstMatch }
+
+    func recordAudio(seconds: Double, mark: Bool = false) {
+        app.buttons["AUDIO"].tap()
+        app.buttons["Record"].tap()
+        app.tap()  // lets the interruption monitor answer the microphone prompt
+        XCTAssertTrue(app.buttons["Stop"].waitForExistence(timeout: 10), "recording did not start")
+        Thread.sleep(forTimeInterval: seconds / 2)
+        if mark { app.buttons["Mark"].tap() }
+        Thread.sleep(forTimeInterval: seconds / 2)
+        snap("recording")
+        app.buttons["Stop"].tap()
+    }
+
+    func openLibrary() {
+        XCTAssertTrue(libraryButton.waitForExistence(timeout: 5))
+        libraryButton.tap()
+        XCTAssertTrue(app.navigationBars["Library"].waitForExistence(timeout: 5))
+    }
+
+    func waitForSignedItem(timeout: TimeInterval = 20) -> XCUIElement {
+        // A capture row: its label carries the short hash and the size ("90C7924C · 740 KB").
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS ' KB' OR label CONTAINS ' MB'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: timeout), "no signed item appeared")
+        return row
+    }
+
+    // MARK: Tests
+
+    func testCaptureScreenOpensOnTheShutter() {
+        XCTAssertTrue(app.buttons["Take photo"].waitForExistence(timeout: 5))
+        for mode in ["PHOTO", "VIDEO", "AUDIO"] { XCTAssertTrue(app.buttons[mode].exists, mode) }
+        app.buttons["AUDIO"].tap()
+        XCTAssertTrue(app.buttons["Record"].waitForExistence(timeout: 3))
+        snap("capture-audio-idle")
+        app.buttons["Settings"].tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        snap("settings")
+    }
+
+    func testRecordingIsSignedAndVerifiedWithItsMarker() {
+        recordAudio(seconds: 3, mark: true)
+        openLibrary()
+        let cell = waitForSignedItem()
+        snap("library")
+        cell.tap()
+        XCTAssertTrue(app.staticTexts["INTACT"].waitForExistence(timeout: 10), "item did not verify as intact")
+        XCTAssertTrue(app.staticTexts["Marker 1"].exists, "marker missing from the item")
+        snap("detail")
+        app.swipeUp()
+        snap("detail-lower")
+    }
+
+    func testRecordingInterruptedByAKillIsRecovered() {
+        app.buttons["AUDIO"].tap()
+        app.buttons["Record"].tap()
+        app.tap()
+        XCTAssertTrue(app.buttons["Stop"].waitForExistence(timeout: 10))
+        Thread.sleep(forTimeInterval: 3)
+        app.terminate()                   // the app dies mid-recording
+
+        app.launchArguments = []          // relaunch without resetting
+        app.launch()
+        openLibrary()
+        let cell = waitForSignedItem()
+        cell.tap()
+        XCTAssertTrue(app.staticTexts["INTACT"].waitForExistence(timeout: 10), "recovered recording did not verify")
+        snap("recovered-detail")
+        let note = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'recovered after the app stopped'")).firstMatch
+        for _ in 0..<6 where !note.exists { app.swipeUp() }
+        XCTAssertTrue(note.exists, "history does not say the recording was recovered")
+        snap("recovered-history")
+    }
+
+    func testSecondPINOpensAnEmptyLibrary() {
+        recordAudio(seconds: 2)
+        openLibrary()
+        _ = waitForSignedItem()
+        app.buttons["Done"].tap()
+
+        app.buttons["Settings"].tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        let setPIN = app.buttons["Set app PIN"]
+        scrollTo(setPIN)
+        setPIN.tap()
+        enterNewPIN("4821")
+        let second = app.buttons["Set second PIN"]
+        scrollTo(second)
+        second.tap()
+        enterNewPIN("0000")
+        snap("settings-protection")
+        app.buttons["Done"].tap()
+
+        // Leave and come back: the app locks.
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+        Thread.sleep(forTimeInterval: 1.5)  // let the scene settle before presenting a sheet
+        libraryButton.tap()
+        XCTAssertTrue(app.staticTexts["Enter PIN"].waitForExistence(timeout: 5))
+        snap("pin-pad")
+        app.typeText("0000")
+        app.buttons["Unlock"].tap()
+        XCTAssertTrue(app.navigationBars["Library"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Nothing here yet"].waitForExistence(timeout: 5), "second PIN did not clear the library")
+        snap("after-second-pin")
+    }
+
+    func testHoldToClearEmptiesTheLibrary() {
+        recordAudio(seconds: 2)
+        openLibrary()
+        _ = waitForSignedItem()
+        app.buttons["Done"].tap()
+        app.buttons["Settings"].tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        let hold = app.buttons["Hold to clear everything"]
+        scrollTo(hold)
+        hold.press(forDuration: 2.6)
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 10))
+        app.alerts.firstMatch.buttons.firstMatch.tap()
+        app.buttons["Done"].tap()
+        openLibrary()
+        XCTAssertTrue(app.staticTexts["Nothing here yet"].waitForExistence(timeout: 5))
+    }
+
+    /// Lists load rows lazily: scroll until the element exists and is on screen.
+    func scrollTo(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        for _ in 0..<8 where !(element.exists && element.isHittable) {
+            app.swipeUp()
+        }
+        XCTAssertTrue(element.waitForExistence(timeout: 3), "could not scroll to \(element)", file: file, line: line)
+    }
+
+    func enterNewPIN(_ pin: String) {
+        let first = app.secureTextFields["New PIN (4–12 digits)"]
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        first.tap(); first.typeText(pin)
+        let second = app.secureTextFields["Repeat PIN"]
+        second.tap(); second.typeText(pin)
+        app.buttons["Save"].tap()
+    }
+}
