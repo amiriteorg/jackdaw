@@ -203,13 +203,26 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
             return .failure("No camera on this device. The dictaphone still works.")
         }
 
+        // Configure inside one begin/commit pair, and start running only after the commit:
+        // startRunning() between beginConfiguration() and commitConfiguration() throws.
         session.beginConfiguration()
-        defer { session.commitConfiguration() }
+        let failure = applyConfiguration(session: session, camera: camera, forVideo: forVideo, preferProRes: preferProRes)
+        session.commitConfiguration()
+        if let failure { return .failure(failure) }
 
+        resetFocus(camera)
+        configuredForVideo = forVideo
+        if !session.isRunning { session.startRunning() }
+        return .success(info(devices: devices, current: camera))
+    }
+
+    /// Changes inputs and outputs. Call between beginConfiguration and commitConfiguration.
+    /// Returns an error message, or nil on success.
+    private func applyConfiguration(session: AVCaptureSession, camera: AVCaptureDevice, forVideo: Bool, preferProRes: Bool) -> String? {
         if videoInput?.device.uniqueID != camera.uniqueID {
             if let old = videoInput { session.removeInput(old); videoInput = nil }
             guard let input = try? AVCaptureDeviceInput(device: camera), session.canAddInput(input) else {
-                return .failure("The camera could not be opened.")
+                return "The camera could not be opened."
             }
             session.addInput(input)
             videoInput = input
@@ -241,10 +254,7 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
             photoOutput.maxPhotoQualityPrioritization = .quality
             if photoOutput.isAutoDeferredPhotoDeliverySupported { photoOutput.isAutoDeferredPhotoDeliveryEnabled = false }
         }
-        resetFocus(camera)
-        configuredForVideo = forVideo
-        if !session.isRunning { session.startRunning() }
-        return .success(info(devices: devices, current: camera))
+        return nil
     }
 
     private func info(devices: [AVCaptureDevice], current: AVCaptureDevice) -> Info {
