@@ -11,6 +11,7 @@ struct GalleryView: View {
     @State private var chrome = true
     @State private var showInfo = false
     @State private var covering: EvidenceItem?
+    @State private var trimming: EvidenceItem?
     @State private var confirmDelete = false
     @State private var shareURL: URL?
     @State private var exporting = false
@@ -63,6 +64,9 @@ struct GalleryView: View {
         .fullScreenCover(item: $covering) { item in
             CoverAreasView(item: item) { copy in current = copy.id }
         }
+        .sheet(item: $trimming) { item in
+            EditCopyView(item: item) { copy in current = copy.id }
+        }
         .sheet(item: $shareURL, onDismiss: model.cleanUpTemporaryFiles) { url in ShareSheet(items: [url]) }
         .confirmationDialog("Delete this item? The signed original is removed from this device.",
                             isPresented: $confirmDelete, titleVisibility: .visible) {
@@ -111,6 +115,9 @@ struct GalleryView: View {
             Filmstrip(items: items, current: $current)
             HStack {
                 Menu {
+                    Button { Task { await shareClean(item) } } label: {
+                        Label("Clean copy (no location or device)", systemImage: "eye.slash")
+                    }
                     Button { shareURL = model.mediaURL(for: item) } label: { Label("Original file", systemImage: "doc") }
                     Button { Task { await export(item) } } label: { Label("Signed bundle (zip)", systemImage: "archivebox") }
                 } label: {
@@ -118,9 +125,14 @@ struct GalleryView: View {
                 }
                 .disabled(exporting)
                 Spacer()
-                Button { covering = item } label: { BarIcon(symbol: "rectangle.dashed.badge.record", label: "Cover") }
-                    .disabled(item.kind != .photo)
-                    .opacity(item.kind == .photo ? 1 : 0.3)
+                if item.kind == .photo {
+                    Button { covering = item } label: { BarIcon(symbol: "rectangle.dashed.badge.record", label: "Cover") }
+                } else {
+                    let editable = item.mimeType == MediaFormat.wav.mimeType || item.mimeType == MediaFormat.quickTime.mimeType
+                    Button { trimming = item } label: { BarIcon(symbol: "scissors", label: "Trim") }
+                        .disabled(!editable)
+                        .opacity(editable ? 1 : 0.3)
+                }
                 Spacer()
                 FolderMenu(ids: [item.id]) { BarIcon(symbol: item.folder == nil ? "folder" : "folder.fill", label: "Folder") }
                 Spacer()
@@ -139,6 +151,19 @@ struct GalleryView: View {
     }
 
     // MARK: Actions
+
+    /// Makes a clean copy, moves the viewer to it, and opens the share sheet on it.
+    private func shareClean(_ item: EvidenceItem) async {
+        exporting = true
+        defer { exporting = false }
+        do {
+            let copy = try await model.makeCleanCopy(of: item)
+            current = copy.id
+            shareURL = model.mediaURL(for: copy)
+        } catch {
+            actionError = error.localizedDescription
+        }
+    }
 
     /// Re-hashes the file and checks its Content Credentials; the result is kept for the
     /// session. Checks run one at a time, and one for a page already swiped past is skipped.

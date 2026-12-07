@@ -246,27 +246,90 @@ final class AppModel {
     }
 
     /// Renders `item` with `regions` painted black and signs the result as a new item.
-    /// The rendered file sits in tmp under the export prefix, so if anything fails, launch
-    /// clean-up removes it; it never touches the recording folder, which recovery would sign.
     func makeCoveredCopy(of item: EvidenceItem, regions: [CGRect]) async throws -> EvidenceItem {
         if identity == nil { await loadIdentity() }
         guard let identity else { throw CocoaError(.featureUnsupported) }
         let source = mediaURL(for: item)
-        let rendered = FileManager.default.temporaryDirectory.appendingPathComponent("export-cover-\(UUID().uuidString).jpg")
-        try await Task.detached(priority: .userInitiated) {
+        let rendered = Self.copyURL(extension: "jpg")
+        let count = regions.count
+        return try await signCopy(of: item, at: rendered, format: .jpeg, kind: "Covered",
+                                  edit: "\(count) area\(count == 1 ? "" : "s") covered", regions: count) {
             try CoverRenderer.render(source: source, regions: regions, to: rendered)
-        }.value
+            return nil
+        }
+    }
+
+    /// A copy to share: the same picture or sound, without location, device or capture
+    /// details, signed as a copy that names the original only by fingerprint.
+    func makeCleanCopy(of item: EvidenceItem) async throws -> EvidenceItem {
+        let source = mediaURL(for: item)
+        switch item.kind {
+        case .photo:
+            let rendered = Self.copyURL(extension: "jpg")
+            return try await signCopy(of: item, at: rendered, format: .jpeg, kind: "Clean", edit: "Metadata removed",
+                                      method: ManifestFactory.DerivedMethod.clean) {
+                try CoverRenderer.render(source: source, regions: [], to: rendered)
+                return nil
+            }
+        case .audio, .video:
+            return try await makeEditedCopy(of: item, keep: nil, mute: [])
+        }
+    }
+
+    /// A recording cut to `keep` (nil: all of it) with `mute` stretches silenced (audio only),
+    /// and no metadata from the original.
+    func makeEditedCopy(of item: EvidenceItem, keep: Range<TimeInterval>?, mute: [Range<TimeInterval>]) async throws -> EvidenceItem {
+        let source = mediaURL(for: item)
+        var parts: [String] = []
+        var details: [String: String] = [:]
+        if let keep {
+            parts.append("Trimmed to \(CaptureScreen.clock(keep.lowerBound))–\(CaptureScreen.clock(keep.upperBound))")
+            details["kept_seconds"] = String(format: "%.2f-%.2f", keep.lowerBound, keep.upperBound)
+        }
+        if !mute.isEmpty {
+            parts.append(mute.map { "muted \(CaptureScreen.clock($0.lowerBound))–\(CaptureScreen.clock($0.upperBound))" }.joined(separator: ", "))
+            details["muted_seconds"] = mute.map { String(format: "%.2f-%.2f", $0.lowerBound, $0.upperBound) }.joined(separator: ",")
+        }
+        let edit = parts.isEmpty ? "Metadata removed" : parts.joined(separator: "; ")
+        let kind = parts.isEmpty ? "Clean" : "Edited"
+        if item.kind == .video {
+            let rendered = Self.copyURL(extension: "mov")
+            return try await signCopy(of: item, at: rendered, format: .quickTime, kind: kind, edit: edit,
+                                      method: ManifestFactory.DerivedMethod.video, details: details) {
+                try await VideoEditor.copyMovie(from: source, to: rendered, keep: keep)
+            }
+        }
+        let rendered = Self.copyURL(extension: "wav")
+        return try await signCopy(of: item, at: rendered, format: .wav, kind: kind, edit: edit,
+                                  method: ManifestFactory.DerivedMethod.audio, details: details) {
+            try AudioEditor.copyWAV(from: source, to: rendered, keep: keep, mute: mute)
+        }
+    }
+
+    /// The rendered file sits in tmp under the export prefix, so if anything fails, launch
+    /// clean-up removes it; it never touches the recording folder, which recovery would sign.
+    private static func copyURL(extension ext: String) -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("export-copy-\(UUID().uuidString).\(ext)")
+    }
+
+    /// Renders a copy off the main thread (`render` returns its length when it changes),
+    /// signs it as derived from `item`, and notes it in the original's history.
+    private func signCopy(of item: EvidenceItem, at rendered: URL, format: MediaFormat, kind: String, edit: String,
+                          regions: Int = 0, method: String = ManifestFactory.DerivedMethod.cover, details: [String: String] = [:],
+                          render: @escaping @Sendable () async throws -> TimeInterval?) async throws -> EvidenceItem {
+        if identity == nil { await loadIdentity() }
+        guard let identity else { throw CocoaError(.featureUnsupported) }
         let ingestor = EvidenceIngestor(
             store: store, signer: ProvenanceSigner(identity: identity, timestampAuthority: settings.timestampAuthority)
         )
-        let count = regions.count
         do {
+            let duration = try await Task.detached(priority: .userInitiated) { try await render() }.value
             let copy = try await ingestor.ingestDerived(
-                unsignedFile: rendered, format: .jpeg, source: item,
-                edit: "\(count) area\(count == 1 ? "" : "s") covered", regions: count, appVersion: appVersion
+                unsignedFile: rendered, format: format, source: item, edit: edit, regions: regions, appVersion: appVersion,
+                duration: duration, method: method, details: details
             )
             try? await update(item.id) {
-                $0.appendCustody(CustodyEvent(.derived, detail: "Covered copy made, SHA-256 \(copy.sha256.prefix(16).uppercased())"))
+                $0.appendCustody(CustodyEvent(.derived, detail: "\(kind) copy made, SHA-256 \(copy.sha256.prefix(16).uppercased())"))
             }
             await reload()
             return copy

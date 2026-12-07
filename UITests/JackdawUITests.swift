@@ -309,6 +309,48 @@ final class JackdawUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Sequence unbroken"].waitForExistence(timeout: 5))
     }
 
+    func testTrimmedRecordingIsSignedAsACopy() {
+        seededLibrary()
+        app.buttons["Show as grid"].tap()
+        let audio = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'audio'")).firstMatch
+        XCTAssertTrue(audio.waitForExistence(timeout: 10))
+        audio.tap()
+        XCTAssertTrue(intactBadge.waitForExistence(timeout: 10))
+        app.buttons["Trim"].tap()
+        let save = app.buttons["Save copy"]
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        XCTAssertFalse(save.isEnabled, "nothing trimmed yet")
+        app.sliders.element(boundBy: 0).adjust(toNormalizedSliderPosition: 0.3)
+        app.sliders.element(boundBy: 1).adjust(toNormalizedSliderPosition: 0.7)
+        snap("trim")
+        XCTAssertTrue(save.isEnabled)
+        save.tap()
+        XCTAssertTrue(app.staticTexts["COPY"].waitForExistence(timeout: 20), "gallery did not move to the copy")
+        XCTAssertTrue(intactBadge.waitForExistence(timeout: 10), "trimmed copy did not verify")
+        // The seeded recording is 14 s; the copy is about 40 % of it.
+        let length = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'of 00:0'")).firstMatch
+        XCTAssertTrue(length.waitForExistence(timeout: 5), "copy is not shorter than the original")
+        snap("trimmed-copy")
+    }
+
+    func testCleanCopyIsMadeForSharing() {
+        seededLibrary()
+        app.buttons["Show as grid"].tap()
+        let photo = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'photo'")).firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 10))
+        photo.tap()
+        XCTAssertTrue(intactBadge.waitForExistence(timeout: 10))
+        app.buttons["Share"].tap()
+        app.buttons["Clean copy (no location or device)"].tap()
+        // The share sheet opens on the copy.
+        let sheetTitle = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'copy-'")).firstMatch
+        XCTAssertTrue(sheetTitle.waitForExistence(timeout: 20), "share sheet did not open on the copy")
+        snap("clean-share")
+        app.swipeDown(velocity: .fast)
+        XCTAssertTrue(app.staticTexts["COPY"].waitForExistence(timeout: 10), "gallery did not move to the copy")
+        XCTAssertTrue(intactBadge.waitForExistence(timeout: 10), "clean copy did not verify")
+    }
+
     func testRecordingInterruptedByAKillIsRecovered() {
         app.buttons["AUDIO"].tap()
         app.buttons["Record"].tap()
