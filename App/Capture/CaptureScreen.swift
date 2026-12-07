@@ -26,6 +26,8 @@ struct CaptureScreen: View {
     @State private var savedBrightness: CGFloat?
     @State private var toast: String?
     @State private var liveActivity = RecordingActivityController()
+    /// The camera is configured but no frames have come for a while.
+    @State private var stalled = false
 
     enum Gate: String, Identifiable { case library, settings; var id: String { rawValue } }
 
@@ -43,7 +45,13 @@ struct CaptureScreen: View {
         ZStack {
             Theme.ground.ignoresSafeArea()
             viewfinder
+            if model.settings.showGrid, mode != .audio, camera.state == .ready, !discreet {
+                HorizonLevel().ignoresSafeArea()
+            }
             if let focus, mode != .audio { FocusIndicator(mark: focus, bias: camera.exposureBias) }
+            if stalled, mode != .audio, camera.state == .ready, !busy {
+                CameraStalled(reason: camera.interruption) { Task { await camera.recover() } }
+            }
             if flash { Color.white.opacity(0.55).ignoresSafeArea().allowsHitTesting(false) }
             VStack(spacing: 0) {
                 hud
@@ -95,6 +103,16 @@ struct CaptureScreen: View {
             Button("OK", role: .cancel) {}
         } message: { Text(error ?? "") }
         .task(id: mode) { focus = nil; await configureForMode() }
+        // A black viewfinder with no word is the worst outcome: after a moment without
+        // frames, say so and offer a restart.
+        .task(id: camera.isStreaming) {
+            stalled = false
+            guard !camera.isStreaming else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            if !Task.isCancelled { stalled = !camera.isStreaming }
+        }
+        // Coming back from the library: make sure the camera is running.
+        .onChange(of: showLibrary) { _, open in if !open { Task { await configureForMode() } } }
         #if DEBUG
         .task { await runSelfTestIfRequested() }
         #endif
@@ -102,6 +120,7 @@ struct CaptureScreen: View {
         .onChange(of: model.settings.videoFormat) { _, _ in Task { await configureForMode() } }
         .onChange(of: model.settings.appleLog) { _, _ in Task { await configureForMode() } }
         .onChange(of: busy) { _, recording in
+            router.isRecording = recording
             if recording {
                 if model.settings.liveActivity, mode != .photo {
                     liveActivity.start(mode: mode == .video ? "Video" : "Audio", at: recordingStart ?? Date())
@@ -117,11 +136,11 @@ struct CaptureScreen: View {
         .onReceive(NotificationCenter.default.publisher(for: .jackdawMarkRecording)) { _ in
             if busy { dropMarker() }
         }
-        .onChange(of: router.startRequested) { _, requested in
-            if requested, router.mode == .audio, !recorder.isRecording {
-                router.startRequested = false
-                startAudio()
-            }
+        .onChange(of: router.startRequested, initial: true) { _, requested in
+            guard requested else { return }
+            // Always consume the request, or the next one wouldn't register as a change.
+            router.startRequested = false
+            if router.mode == .audio, !busy { startAudio() }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background {
@@ -202,16 +221,62 @@ struct CaptureScreen: View {
 
     private var rawActive: Bool { model.settings.photoFormat == .raw && camera.rawSupported }
 
+    /// The state of the capture, each tag a control: format, location, focus lock and
+    /// exposure change in a tap or two without leaving the viewfinder (or entering the PIN).
     @ViewBuilder private var specTags: some View {
+        @Bindable var settings = model.settings
         switch mode {
-        case .photo: HUDTag(rawActive ? "RAW" : "JPEG")
+        case .photo:
+            Menu {
+                Picker("Photo format", selection: $settings.photoFormat) {
+                    ForEach(AppSettings.PhotoFormat.allCases) { format in
+                        Text(format.label).tag(format)
+                    }
+                }
+                .disabled(!camera.rawSupported)
+                if !camera.rawSupported { Text("This camera has no RAW; photos are JPEG.") }
+                Divider()
+                Toggle("Grid and level", isOn: $settings.showGrid)
+            } label: {
+                QuickTag(HUDTag(rawActive ? "RAW" : "JPEG", trailing: "chevron.down"))
+            }
+            .accessibilityLabel("Photo format, \(rawActive ? "RAW" : "JPEG")")
         case .video:
-            HUDTag(camera.videoCodecLabel.isEmpty ? "VIDEO" : camera.videoCodecLabel.uppercased())
-            if camera.logActive { HUDTag("LOG") }
+            Menu {
+                Picker("Video format", selection: $settings.videoFormat) {
+                    ForEach(VideoFormat.allCases) { Text($0.label).tag($0) }
+                }
+                if settings.videoFormat == .proRes { Toggle("Apple Log", isOn: $settings.appleLog) }
+                Divider()
+                Toggle("Grid and level", isOn: $settings.showGrid)
+            } label: {
+                HStack(spacing: 6) {
+                    QuickTag(HUDTag(camera.videoCodecLabel.isEmpty ? "VIDEO" : camera.videoCodecLabel.uppercased(), trailing: "chevron.down"))
+                    if camera.logActive { HUDTag("LOG") }
+                }
+            }
+            .accessibilityLabel("Video format, \(camera.videoCodecLabel.isEmpty ? "video" : camera.videoCodecLabel)")
         case .audio: HUDTag("WAV 24/48")
         }
-        if camera.isLocked && mode != .audio { HUDTag("AE/AF LOCK", tone: .accent) }
-        HUDTag(model.settings.recordLocation ? "GPS" : "NO GPS", tone: model.settings.recordLocation ? .plain : .dim)
+        if mode != .audio, camera.isLocked || camera.exposureBias != 0 {
+            Button {
+                camera.releaseFocus()
+                focus = nil
+                UISelectionFeedbackGenerator().selectionChanged()
+            } label: {
+                QuickTag(HUDTag(camera.isLocked ? "AE/AF LOCK" : String(format: "EV %+.1f", camera.exposureBias),
+                                tone: .accent, trailing: "xmark"))
+            }
+            .accessibilityLabel(camera.isLocked ? "Focus and exposure locked" : "Exposure compensation")
+            .accessibilityHint("Releases it")
+        }
+        Menu {
+            Toggle("Record location", isOn: $settings.recordLocation)
+            Text("Signed into each file. Can't be removed later.")
+        } label: {
+            QuickTag(HUDTag(settings.recordLocation ? "GPS" : "NO GPS", tone: settings.recordLocation ? .plain : .dim, trailing: "chevron.down"))
+        }
+        .accessibilityLabel(settings.recordLocation ? "Location on" : "Location off")
         if model.identity == nil, model.identityError != nil {
             HUDTag("NOT SIGNING", tone: .warning)
         }
@@ -318,7 +383,7 @@ struct CaptureScreen: View {
         }
     }
 
-    private func takePhoto() {
+    private func takePhoto(retried: Bool = false) {
         let capturedAt = Date()
         let fix = model.settings.recordLocation ? location.current : nil
         let raw = model.settings.photoFormat == .raw
@@ -328,6 +393,11 @@ struct CaptureScreen: View {
         Task { try? await Task.sleep(for: .milliseconds(70)); flash = false }
 
         camera.capturePhoto(raw: raw, to: url) { result in
+            if case .failure(let failure) = result, case CameraError.notStreaming = failure, !retried {
+                // Rebuild the pipeline and try the same shot once more before giving up.
+                Task { await camera.recover(); takePhoto(retried: true) }
+                return
+            }
             switch result {
             case .success(let (format, settings)):
                 model.submit(file: url, kind: .photo, format: format,
@@ -341,13 +411,17 @@ struct CaptureScreen: View {
         }
     }
 
-    private func startVideo() {
+    private func startVideo(retried: Bool = false) {
         let capturedAt = Date()
         let fix = model.settings.recordLocation ? location.current : nil
         let url = model.newScratchURL(extension: "mov")
         markers = []
         UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
         camera.startRecording(to: url) { result in
+            if case .failure(let failure) = result, case CameraError.notStreaming = failure, !retried {
+                Task { await camera.recover(); startVideo(retried: true) }
+                return
+            }
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             let marks = markers
             switch result {
@@ -435,17 +509,21 @@ struct HUDTag: View {
     let text: String
     var symbol: String?
     var tone: Tone = .plain
+    /// A trailing glyph, such as the chevron on a tag that opens a menu.
+    var trailing: String?
 
-    init(_ text: String, symbol: String? = nil, tone: Tone = .plain) {
+    init(_ text: String, symbol: String? = nil, tone: Tone = .plain, trailing: String? = nil) {
         self.text = text
         self.symbol = symbol
         self.tone = tone
+        self.trailing = trailing
     }
 
     var body: some View {
         HStack(spacing: 4) {
             if let symbol { Image(systemName: symbol).font(.system(size: 10, weight: .semibold)) }
             Text(text).font(.system(size: 11, weight: .semibold, design: .monospaced))
+            if let trailing { Image(systemName: trailing).font(.system(size: 8, weight: .bold)).opacity(0.7) }
         }
         .lineLimit(1)
         .padding(.horizontal, 7)
@@ -469,6 +547,39 @@ struct HUDTag: View {
         case .attention: Theme.attention
         case .warning: Theme.live
         }
+    }
+}
+
+/// Shown over a viewfinder that has stopped delivering frames.
+private struct CameraStalled: View {
+    let reason: String?
+    let restart: () -> Void
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "video.slash").font(.system(size: 26, weight: .light))
+            Text("Camera stopped").font(.headline)
+            Text(reason.map { "The camera is \($0)." } ?? "iOS stopped the camera. Recordings and photos already taken are safe.")
+                .font(.footnote).foregroundStyle(Theme.secondary).multilineTextAlignment(.center)
+            Button("Restart camera", action: restart)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.black)
+                .padding(.horizontal, 20).frame(height: 44)
+                .background(Theme.primary, in: Capsule())
+        }
+        .foregroundStyle(Theme.primary)
+        .padding(24)
+        .frame(maxWidth: 300)
+        .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+}
+
+/// A HUD tag that is also a control: the full 44 pt row height is its touch area.
+private struct QuickTag: View {
+    let tag: HUDTag
+    init(_ tag: HUDTag) { self.tag = tag }
+    var body: some View {
+        tag.frame(minHeight: 44).contentShape(Rectangle()).accessibilityElement(children: .ignore)
     }
 }
 
@@ -688,11 +799,13 @@ private struct AudioPanel: View {
             }
             .frame(height: 3)
             .padding(.horizontal, 70)
-            Text(recorder.isRecording
+            Text(recorder.isInterrupted
+                 ? "Paused by a call. Recording resumes when it ends."
+                 : recorder.isRecording
                  ? (recorder.inputName.isEmpty ? "Recording" : recorder.inputName)
                  : "WAV · 24-bit · no processing · runs when locked")
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(recorder.isInterrupted ? AnyShapeStyle(Theme.attention) : AnyShapeStyle(.secondary))
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 40)
             if !markers.isEmpty {

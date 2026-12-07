@@ -29,6 +29,9 @@ final class CaptureRouter {
     var startRequested = false
     /// A file another app sent with "Open in…", waiting to be verified.
     var verifyURL: URL?
+    /// Set by the capture screen while it records. Intents don't switch modes meanwhile:
+    /// switching reconfigures or stops the camera and would cut the recording.
+    var isRecording = false
 }
 
 struct OpenCaptureIntent: AppIntent {
@@ -40,7 +43,7 @@ struct OpenCaptureIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        CaptureRouter.shared.mode = mode
+        if !CaptureRouter.shared.isRecording { CaptureRouter.shared.mode = mode }
         return .result()
     }
 }
@@ -52,6 +55,7 @@ struct StartDictaphoneIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
+        guard !CaptureRouter.shared.isRecording else { return .result() }
         CaptureRouter.shared.mode = .audio
         CaptureRouter.shared.startRequested = true
         return .result()

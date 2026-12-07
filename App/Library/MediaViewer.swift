@@ -17,6 +17,7 @@ final class PlayerModel {
     private(set) var frameRate: Double = 30
     var rate: Float = 1 { didSet { if isPlaying { player.rate = rate } } }
     private var observer: Any?
+    private var previousAudio: (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)?
 
     init(url: URL) {
         player = AVPlayer(url: url)
@@ -39,6 +40,14 @@ final class PlayerModel {
 
     func toggle() {
         if player.rate != 0 { player.pause() } else {
+            // The dictaphone leaves the audio session set to record only, where playback is
+            // silent. Playing switches it; the camera and dictaphone set their own again.
+            let session = AVAudioSession.sharedInstance()
+            if session.category != .playback {
+                if previousAudio == nil { previousAudio = (session.category, session.mode, session.categoryOptions) }
+                try? session.setCategory(.playback, mode: .default)
+                try? session.setActive(true)
+            }
             if duration > 0, time >= duration - 0.05 { seek(to: 0) }
             player.playImmediately(atRate: rate)
         }
@@ -59,7 +68,15 @@ final class PlayerModel {
         player.currentItem?.step(byCount: frames)
     }
 
-    func stop() { player.pause() }
+    /// Pauses, and hands back the audio session as it was before playing (the camera's
+    /// running capture session relies on its own setting).
+    func stop() {
+        player.pause()
+        if let previous = previousAudio {
+            try? AVAudioSession.sharedInstance().setCategory(previous.0, mode: previous.1, options: previous.2)
+            previousAudio = nil
+        }
+    }
 
     /// "HH:MM:SS.ff" with frames for video, tenths for audio.
     func timecode(_ seconds: Double, video: Bool) -> String {
@@ -165,6 +182,9 @@ struct Transport: View {
             HStack(spacing: 22) {
                 if video {
                     button("backward.frame.fill", "Previous frame") { model.step(-1) }
+                } else {
+                    // Balances the speed menu on the right, so play sits in the middle.
+                    Color.clear.frame(width: 44, height: 44).accessibilityHidden(true)
                 }
                 button("gobackward.10", "Back 10 seconds") { model.skip(-10) }
                 Button { model.toggle() } label: {
@@ -225,62 +245,19 @@ struct VideoSurface: UIViewRepresentable {
 
 // MARK: - Photo
 
-/// Full-screen photo with pinch to zoom, double-tap to fill, pan when zoomed.
+/// Full-screen photo with pinch to zoom, double-tap to zoom, pan when zoomed.
 struct ZoomablePhoto: View {
     let url: URL
     @Environment(\.dismiss) private var dismiss
-    @State private var image: UIImage?
-    @State private var scale: CGFloat = 1
-    @State private var lastScale: CGFloat = 1
-    @State private var offset: CGSize = .zero
-    @State private var lastOffset: CGSize = .zero
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
-            Color.black.ignoresSafeArea()
-            if let image {
-                Image(uiImage: image).resizable().scaledToFit()
-                    .scaleEffect(scale)
-                    .offset(offset)
-                    .gesture(MagnifyGesture()
-                        .onChanged { scale = max(1, min(8, lastScale * $0.magnification)) }
-                        .onEnded { _ in lastScale = scale; if scale == 1 { offset = .zero; lastOffset = .zero } })
-                    .simultaneousGesture(DragGesture()
-                        .onChanged { value in
-                            guard scale > 1 else { return }
-                            offset = CGSize(width: lastOffset.width + value.translation.width, height: lastOffset.height + value.translation.height)
-                        }
-                        .onEnded { _ in lastOffset = offset })
-                    .onTapGesture(count: 2) {
-                        withAnimation(.easeOut(duration: 0.2)) {
-                            if scale > 1 { scale = 1; offset = .zero } else { scale = 2.5 }
-                            lastScale = scale; lastOffset = offset
-                        }
-                    }
-                    .accessibilityLabel("Photo")
-            } else {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        ZoomableImage(url: url)
+            .ignoresSafeArea()
+            .overlay(alignment: .topTrailing) {
+                CircleButton(symbol: "xmark", label: "Close") { dismiss() }.padding(16)
             }
-            Button { dismiss() } label: {
-                Image(systemName: "xmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
-                    .frame(width: 44, height: 44).background(.black.opacity(0.6), in: Circle())
-            }
-            .padding(16)
-            .accessibilityLabel("Close")
-        }
-        .statusBarHidden()
-        .task {
-            let url = url
-            let cg = await Task.detached { () -> CGImage? in
-                guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
-                return CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                    kCGImageSourceCreateThumbnailFromImageAlways: true,
-                    kCGImageSourceCreateThumbnailWithTransform: true,
-                    kCGImageSourceThumbnailMaxPixelSize: 4096
-                ] as CFDictionary)
-            }.value
-            if let cg { image = UIImage(cgImage: cg) }
-        }
+            .statusBarHidden()
+            .preferredColorScheme(.dark)
     }
 }
 

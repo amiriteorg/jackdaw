@@ -22,6 +22,8 @@ struct EvidenceDetailView: View {
     @State private var shareOriginal: URL?
     @State private var covering = false
     @State private var savedCopy: UUID?
+    @State private var confirmMaps = false
+    @Environment(\.openURL) private var openURL
     @FocusState private var editingNotes: Bool
 
     private var item: EvidenceItem? { model.items.first { $0.id == id } }
@@ -109,7 +111,9 @@ struct EvidenceDetailView: View {
                     Text(item.createdAt, format: .dateTime.weekday(.wide).day().month(.wide).year())
                         .font(.subheadline).foregroundStyle(Theme.secondary)
                 }
-                Spacer()
+                // Ahead of the spacer, or the date wraps to share the row with it equally.
+                .layoutPriority(1)
+                Spacer(minLength: 8)
                 StateBadge(state: integrityState, verifying: verifying)
             }
             Text(integritySummary(item)).font(.footnote).foregroundStyle(Theme.secondary)
@@ -126,9 +130,32 @@ struct EvidenceDetailView: View {
                 .foregroundStyle(Theme.secondary)
                 .textSelection(.enabled)
             FactTable(rows: facts(item), monoValues: true)
-            Button { Task { await verify(item, log: true) } } label: { Text(verifying ? "Checking…" : "Verify again") }
-                .buttonStyle(PillButtonStyle(prominent: false))
-                .disabled(verifying)
+            HStack(spacing: 8) {
+                Button { Task { await verify(item, log: true) } } label: { Text(verifying ? "Checking…" : "Verify again") }
+                    .buttonStyle(PillButtonStyle(prominent: false))
+                    .disabled(verifying)
+                if item.derivedFrom == nil, let location = item.location {
+                    let coordinates = String(format: "%.6f, %.6f", location.latitude, location.longitude)
+                    Menu {
+                        Button { UIPasteboard.general.string = coordinates } label: { Label("Copy coordinates", systemImage: "doc.on.doc") }
+                        Button { confirmMaps = true } label: { Label("Open in Maps…", systemImage: "map") }
+                    } label: {
+                        Label("Place", systemImage: "mappin.and.ellipse")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Theme.primary)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(Theme.raised, in: Capsule())
+                            .overlay(Capsule().stroke(Theme.hairline))
+                    }
+                    .confirmationDialog("Open this place in Maps?", isPresented: $confirmMaps, titleVisibility: .visible) {
+                        Button("Open in Maps") {
+                            if let url = URL(string: "maps://?ll=\(location.latitude),\(location.longitude)&q=Capture") { openURL(url) }
+                        }
+                    } message: {
+                        Text("Maps loads the area from Apple's servers, so Apple sees these coordinates. Nothing else about the item is sent.")
+                    }
+                }
+            }
         }
     }
 
@@ -348,6 +375,17 @@ struct EvidenceDetailView: View {
         }
     }
 
+    /// A 64-digit hash in a history line, as upper-case groups of eight: it wraps between
+    /// groups, never inside one with an inserted hyphen that reads as part of the hash.
+    static func groupingHashes(_ text: String) -> String {
+        text.replacing(/\b[0-9a-fA-F]{64}\b/) { match in
+            let hex = match.output.uppercased()
+            return stride(from: 0, to: 64, by: 8).map { i in
+                String(hex[hex.index(hex.startIndex, offsetBy: i)..<hex.index(hex.startIndex, offsetBy: i + 8)])
+            }.joined(separator: " ")
+        }
+    }
+
     private func custody(_ item: EvidenceItem) -> some View {
         Card {
             Eyebrow("History")
@@ -365,7 +403,7 @@ struct EvidenceDetailView: View {
                                 Text(event.at, format: .dateTime.hour().minute().second()).font(Theme.mono(.caption2)).foregroundStyle(Theme.secondary)
                             }
                             if !event.detail.isEmpty {
-                                Text(event.detail).font(.caption2).foregroundStyle(Theme.secondary).textSelection(.enabled)
+                                Text(Self.groupingHashes(event.detail)).font(.caption2).foregroundStyle(Theme.secondary).textSelection(.enabled)
                             }
                         }
                         .padding(.bottom, 12)

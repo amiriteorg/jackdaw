@@ -15,6 +15,7 @@ struct LibraryView: View {
     @State private var filter: Filter = .all
     @State private var query = ""
     @State private var folder: String?
+    @State private var starredOnly = false
     @State private var gallery: GalleryStart?
     @AppStorage("libraryGrid") private var showGrid = false
 
@@ -33,7 +34,8 @@ struct LibraryView: View {
 
     private var visible: [EvidenceItem] {
         model.items.filter { item in
-            (filter.kind == nil || item.kind == filter.kind) && (folder == nil || item.folder == folder) && matches(item)
+            (filter.kind == nil || item.kind == filter.kind) && (folder == nil || item.folder == folder)
+                && (!starredOnly || item.isStarred) && matches(item)
         }
     }
 
@@ -56,7 +58,7 @@ struct LibraryView: View {
     var body: some View {
         NavigationStack(path: $path) {
             Group {
-                if showGrid && !editMode.isEditing { grid } else { list }
+                if showGrid { grid } else { list }
             }
             .background(Theme.ground)
             .searchable(text: $query, prompt: "Notes, transcripts, hashes")
@@ -66,8 +68,10 @@ struct LibraryView: View {
                         ForEach(Filter.allCases) { Text($0.rawValue).tag($0) }
                     }
                     .pickerStyle(.segmented)
-                    if !model.folders.isEmpty { FolderChips(folders: model.folders, selection: $folder) }
-                    if !model.items.isEmpty { SequenceStatus(audit: SequenceAudit(items: model.items)) }
+                    if !model.folders.isEmpty || model.items.contains(where: \.isStarred) || starredOnly {
+                        FolderChips(folders: model.folders, selection: $folder, starredOnly: $starredOnly)
+                    }
+                    if !model.items.isEmpty { SequenceStatus(audit: SequenceAudit(items: model.items), totalBytes: model.items.reduce(0) { $0 + $1.byteCount }) }
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 8)
@@ -84,7 +88,7 @@ struct LibraryView: View {
                     ContentUnavailableView.search(text: query)
                 }
             }
-            .navigationTitle("Library")
+            .navigationTitle(editMode.isEditing ? (selection.isEmpty ? "Select items" : "\(selection.count) selected") : "Library")
             // Inline: on iOS 26 the large title sat hidden behind the filter bar inset.
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: UUID.self) { id in EvidenceDetailView(id: id) }
@@ -95,7 +99,6 @@ struct LibraryView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showGrid.toggle() } label: { Image(systemName: showGrid ? "list.bullet" : "square.grid.3x3") }
                         .accessibilityLabel(showGrid ? "Show as list" : "Show as grid")
-                        .disabled(editMode.isEditing)
                 }
                 // An explicit toggle, not EditButton: a toolbar EditButton reads the navigation
                 // stack's edit mode, not this list's, and on iOS 26 it toggled nothing visible.
@@ -115,6 +118,11 @@ struct LibraryView: View {
                             .accessibilityLabel("Delete selected")
                         FolderMenu(ids: selection) { Image(systemName: "folder") }
                             .accessibilityLabel("File selected in a folder")
+                        Button { Task { await model.star(selection, !allStarred(selection)) } } label: {
+                            Image(systemName: allStarred(selection) ? "star.slash" : "star")
+                        }
+                        .disabled(selection.isEmpty)
+                        .accessibilityLabel(allStarred(selection) ? "Unstar selected" : "Star selected")
                         Spacer()
                         Button(selection.count == visible.count ? "Select none" : "Select all") {
                             selection = selection.count == visible.count ? [] : Set(visible.map(\.id))
@@ -143,17 +151,22 @@ struct LibraryView: View {
             .sheet(item: $exportURL, onDismiss: model.cleanUpTemporaryFiles) { url in ShareSheet(items: [url]) }
             .sheet(item: $verifyURL, onDismiss: model.cleanUpTemporaryFiles) { url in VerifyFileView(url: url) }
             .fullScreenCover(item: $gallery) { start in
-                let kind = filter.kind, folder = folder, query = query
+                let kind = filter.kind, folder = folder, query = query, starredOnly = starredOnly
                 GalleryView(include: { item in
-                    (kind == nil || item.kind == kind) && (folder == nil || item.folder == folder) && Self.matches(item, query)
+                    (kind == nil || item.kind == kind) && (folder == nil || item.folder == folder)
+                        && (!starredOnly || item.isStarred) && Self.matches(item, query)
                 }, current: start.id)
             }
             .onChange(of: model.folders) { _, folders in if let f = folder, !folders.contains(f) { folder = nil } }
+            // Actions apply to what is selected and showing: drop picks hidden by a filter.
+            .onChange(of: visible.map(\.id)) { _, ids in selection.formIntersection(ids) }
             .alert("Export failed", isPresented: Binding(get: { exportError != nil }, set: { if !$0 { exportError = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: { Text(exportError ?? "") }
             .refreshable { await model.processInbox(); await model.reload() }
         }
+        // Export copies whose share sheet never showed (the library closed first) go now.
+        .onDisappear { model.cleanUpTemporaryFiles() }
     }
 
     // Selection only while editing; otherwise rows navigate normally.
@@ -177,6 +190,12 @@ struct LibraryView: View {
                         ForEach(group.items) { item in
                             NavigationLink(value: item.id) { EvidenceRow(item: item) }
                                 .listRowBackground(Theme.surface)
+                                .swipeActions(edge: .leading) {
+                                    Button { Task { await model.star([item.id], !item.isStarred) } } label: {
+                                        Label(item.isStarred ? "Unstar" : "Star", systemImage: item.isStarred ? "star.slash" : "star.fill")
+                                    }
+                                    .tint(Theme.attention)
+                                }
                                 .swipeActions(edge: .trailing) {
                                     Button(role: .destructive) { confirmDelete = [item.id] } label: { Label("Delete", systemImage: "trash") }
                                     Button { Task { await export([item]) } } label: { Label("Export", systemImage: "square.and.arrow.up") }
@@ -209,12 +228,26 @@ struct LibraryView: View {
                             .padding(.horizontal, 16)
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 3)], spacing: 3) {
                             ForEach(group.items) { item in
-                                Button { gallery = GalleryStart(id: item.id) } label: { GridCell(item: item) }
-                                    .buttonStyle(.plain)
-                                    .contextMenu {
-                                        Button { Task { await export([item]) } } label: { Label("Export", systemImage: "square.and.arrow.up") }
-                                        Button(role: .destructive) { confirmDelete = [item.id] } label: { Label("Delete", systemImage: "trash") }
+                                let chosen = selection.contains(item.id)
+                                Button {
+                                    if editMode.isEditing {
+                                        if chosen { selection.remove(item.id) } else { selection.insert(item.id) }
+                                    } else {
+                                        gallery = GalleryStart(id: item.id)
                                     }
+                                } label: {
+                                    GridCell(item: item, selecting: editMode.isEditing, selected: chosen)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityAddTraits(chosen ? .isSelected : [])
+                                .contextMenu {
+                                    Button { path.append(item.id) } label: { Label("Details", systemImage: "info.circle") }
+                                    Button { Task { await model.star([item.id], !item.isStarred) } } label: {
+                                        Label(item.isStarred ? "Unstar" : "Star", systemImage: item.isStarred ? "star.slash" : "star")
+                                    }
+                                    Button { Task { await export([item]) } } label: { Label("Export", systemImage: "square.and.arrow.up") }
+                                    Button(role: .destructive) { confirmDelete = [item.id] } label: { Label("Delete", systemImage: "trash") }
+                                }
                             }
                         }
                     }
@@ -222,6 +255,11 @@ struct LibraryView: View {
             }
             .padding(.vertical, 8)
         }
+    }
+
+    private func allStarred(_ ids: Set<UUID>) -> Bool {
+        let chosen = model.items.filter { ids.contains($0.id) }
+        return !chosen.isEmpty && chosen.allSatisfy(\.isStarred)
     }
 
     private var deletePrompt: String {
@@ -263,6 +301,7 @@ private struct DayHeader: View {
 
 struct EvidenceRow: View {
     let item: EvidenceItem
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         HStack(spacing: 12) {
@@ -279,18 +318,27 @@ struct EvidenceRow: View {
                 }
             }
             VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Theme.dotText(Theme.clockTime(item.createdAt), size: 17)
-                        .foregroundStyle(Theme.primary)
+                // At accessibility sizes the format drops under the time instead of
+                // squeezing it.
+                let tags = Group {
                     Text(formatLabel).font(.caption2.weight(.semibold).monospaced()).foregroundStyle(Theme.secondary)
                     if item.derivedFrom != nil {
                         Text("COPY").font(.caption2.weight(.semibold).monospaced()).foregroundStyle(Theme.attention)
                     }
                 }
+                if typeSize.isAccessibilitySize {
+                    Theme.dotText(Theme.clockTime(item.createdAt), size: 17).foregroundStyle(Theme.primary)
+                    HStack(spacing: 6) { tags }
+                } else {
+                    HStack(spacing: 6) {
+                        Theme.dotText(Theme.clockTime(item.createdAt), size: 17).foregroundStyle(Theme.primary)
+                        tags
+                    }
+                }
                 Text(subtitle)
                     .font(.caption.monospaced())
                     .foregroundStyle(Theme.secondary)
-                    .lineLimit(1)
+                    .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
                 if !item.notes.isEmpty {
                     Text(item.notes).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -325,6 +373,7 @@ struct StatusGlyphs: View {
 
     var body: some View {
         HStack(spacing: 5) {
+            if item.isStarred { glyph("star.fill", Theme.attention, "Starred") }
             if let marks = item.markers, !marks.isEmpty {
                 Label("\(marks.count)", systemImage: "flag.fill").labelStyle(.titleAndIcon)
                     .font(.caption2.monospacedDigit()).foregroundStyle(Theme.attention)
@@ -353,30 +402,75 @@ struct ShareSheet: UIViewControllerRepresentable {
 /// A square thumbnail with the capture time, length and format, for the grid.
 private struct GridCell: View {
     let item: EvidenceItem
+    var selecting = false
+    var selected = false
 
     var body: some View {
-        Thumbnail(item: item)
-            .aspectRatio(1, contentMode: .fill)
+        // A square that takes its width from the grid column; the thumbnail fills it and is
+        // cropped to it (an aspect-ratio modifier on the image alone lets it spill over).
+        Color.clear
+            .aspectRatio(1, contentMode: .fit)
+            .overlay { Thumbnail(item: item) }
             .clipped()
+            .contentShape(Rectangle())
             .overlay(alignment: .bottomLeading) {
                 HStack(spacing: 4) {
                     Text(Theme.clockTime(item.createdAt).prefix(5))
+                    if item.kind == .video { Image(systemName: "play.fill").font(.system(size: 7, weight: .bold)) }
                     if let duration = item.duration { Text(CaptureScreen.clock(duration)) }
                 }
                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                .padding(.horizontal, 4).padding(.vertical, 2)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 4).frame(height: 18)
                 .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 3))
                 .padding(4)
             }
             .overlay(alignment: .topTrailing) {
-                if item.derivedFrom != nil || item.mimeType == MediaFormat.dng.mimeType {
-                    Text(item.derivedFrom != nil ? "COPY" : "RAW").font(.system(size: 9, weight: .bold, design: .monospaced))
-                        .padding(.horizontal, 4).padding(.vertical, 2)
+                if let badge {
+                    Text(badge).font(.system(size: 9, weight: .bold, design: .monospaced))
+                        .foregroundStyle(item.derivedFrom != nil ? Theme.attention : .white)
+                        .padding(.horizontal, 4).frame(height: 16)
                         .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 3)).padding(4)
                 }
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("\(item.kind.rawValue), \(Theme.clockTime(item.createdAt))")
+            .overlay(alignment: .bottomTrailing) {
+                if item.isStarred {
+                    Image(systemName: "star.fill").font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Theme.attention)
+                        .shadow(color: .black.opacity(0.6), radius: 2)
+                        .padding(6)
+                }
+            }
+            .overlay {
+                if selecting && selected { Rectangle().fill(.black.opacity(0.35)) }
+            }
+            .overlay(alignment: .topLeading) {
+                if selecting {
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 20, weight: .semibold))
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(selected ? Color.black : .white, selected ? Theme.primary : .black.opacity(0.25))
+                        .shadow(color: .black.opacity(0.4), radius: 2)
+                        .padding(5)
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(accessibility)
+    }
+
+    private var badge: String? {
+        if item.derivedFrom != nil { return "COPY" }
+        if item.mimeType == MediaFormat.dng.mimeType { return "RAW" }
+        if !(item.markers ?? []).isEmpty { return "⚑\(item.markers?.count ?? 0)" }
+        return nil
+    }
+
+    private var accessibility: String {
+        var parts = ["\(item.kind.rawValue), \(Theme.clockTime(item.createdAt))"]
+        if item.isStarred { parts.append("starred") }
+        if let duration = item.duration { parts.append(CaptureScreen.clock(duration)) }
+        if let badge { parts.append(badge.replacingOccurrences(of: "⚑", with: "markers ")) }
+        return parts.joined(separator: ", ")
     }
 }
 
@@ -384,6 +478,8 @@ private struct GridCell: View {
 /// link where a recorded previous hash doesn't match.
 private struct SequenceStatus: View {
     let audit: SequenceAudit
+    /// Space the library's originals take on this device.
+    var totalBytes: Int64 = 0
 
     var body: some View {
         if let range = audit.range {
@@ -391,7 +487,8 @@ private struct SequenceStatus: View {
                 Circle().fill(color).frame(width: 7, height: 7)
                 Text(summary).font(Theme.mono(.caption)).foregroundStyle(Theme.secondary)
                 Spacer(minLength: 0)
-                Text(range.lowerBound == range.upperBound ? "#\(range.lowerBound)" : "#\(range.lowerBound)–\(range.upperBound)")
+                Text((range.lowerBound == range.upperBound ? "#\(range.lowerBound)" : "#\(range.lowerBound)–\(range.upperBound)")
+                     + " · " + ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file))
                     .font(Theme.mono(.caption)).foregroundStyle(Theme.tertiary)
             }
             .padding(.horizontal, 4)
@@ -421,11 +518,15 @@ struct GalleryStart: Identifiable { let id: UUID }
 private struct FolderChips: View {
     let folders: [String]
     @Binding var selection: String?
+    @Binding var starredOnly: Bool
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                chip("All folders", selected: selection == nil) { selection = nil }
+                chip("Starred", symbol: "star.fill", selected: starredOnly) { starredOnly.toggle() }
+                if !folders.isEmpty {
+                    chip("All folders", selected: selection == nil) { selection = nil }
+                }
                 ForEach(folders, id: \.self) { folder in
                     chip(folder, symbol: "folder", selected: selection == folder) { selection = selection == folder ? nil : folder }
                 }

@@ -13,7 +13,11 @@ leave the device only when you share or export them yourself.
 
 - **Signing key.** Created in the Secure Enclave and never exported.
 - **Location.** Off by default. When you turn it on, the position at capture time is written
-  into that capture's signed Content Credentials and nowhere else.
+  into that capture's signed Content Credentials and nowhere else. If you choose **Open in
+  Maps** on an item, Jackdaw asks first and then hands only its coordinates to Apple Maps,
+  which loads the area from Apple's servers under Apple's own privacy policy.
+- **Motion.** The viewfinder level reads the phone's tilt while the camera is open. It is not
+  stored or sent.
 - **Transcription.** Uses Apple's on-device speech recognition. Audio is not sent anywhere.
 - **Clearing.** Deleting an item removes it from the device. "Hold to clear everything" removes
   all items and the signing key.

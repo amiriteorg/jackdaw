@@ -14,6 +14,8 @@ final class AppModel {
     private(set) var identity: SigningIdentity?
     private(set) var identityError: String?
     private(set) var lastSigningError: String?
+    /// Counts wipes, so a signing pass that was running when one happened can tell.
+    private var wipes = 0
 
     let store: EvidenceStore
     let inbox: CaptureInbox
@@ -162,7 +164,16 @@ final class AppModel {
             store: store,
             signer: ProvenanceSigner(identity: identity, timestampAuthority: settings.timestampAuthority)
         )
+        let wipesBefore = wipes
         let signed = await inbox.process(with: ingestor)
+        if wipes != wipesBefore {
+            // A wipe landed while this pass was signing: whatever it wrote (an item signed
+            // with the destroyed key, the sequence counter) goes too.
+            let directories = [store.root, inbox.root]
+            _ = await Task.detached { PanicWipe.wipe(directories: directories) {} }.value
+            await reload()
+            return
+        }
         let pending = await inbox.pending()
         lastSigningError = pending.compactMap(\.lastError).last
         if !signed.isEmpty { await reload() } else { pendingCount = pending.count }
@@ -209,6 +220,18 @@ final class AppModel {
                 guard item.folder != folder else { return }
                 item.folder = folder
                 item.appendCustody(CustodyEvent(.annotated, detail: folder.map { "Filed under \"\($0)\"" } ?? "Removed from folder"))
+            }
+        }
+    }
+
+    /// Stars or unstars items: the user's mark for key material, kept in the record and the
+    /// export index, not in any signed file.
+    func star(_ ids: Set<UUID>, _ on: Bool) async {
+        for id in ids {
+            try? await update(id) { item in
+                guard item.isStarred != on else { return }
+                item.starred = on
+                item.appendCustody(CustodyEvent(.annotated, detail: on ? "Starred" : "Unstarred"))
             }
         }
     }
@@ -274,6 +297,7 @@ final class AppModel {
     /// stays, so after a duress wipe the app looks exactly as before, only empty.
     @discardableResult
     func panicWipe() async -> PanicWipe.Report {
+        wipes += 1
         let tmp = FileManager.default.temporaryDirectory
         let directories = [store.root, inbox.root, identityStore.directory, scratch, tmp]
         let identityStore = identityStore

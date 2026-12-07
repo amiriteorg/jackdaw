@@ -33,6 +33,9 @@ public struct EvidenceItem: Codable, Identifiable, Hashable, Sendable {
     public var derivedFrom: DerivedSource?
     /// A folder name the user filed the item under; nil when unfiled. Not signed.
     public var folder: String?
+    /// Marked by the user as a key item; nil (records from before) reads as not starred.
+    /// Not signed.
+    public var starred: Bool?
     /// Append-only record of what happened to this item. Use `appendCustody` to add.
     public private(set) var custody: [CustodyEvent]
 
@@ -54,6 +57,7 @@ public struct EvidenceItem: Codable, Identifiable, Hashable, Sendable {
         transcript: Transcript? = nil,
         derivedFrom: DerivedSource? = nil,
         folder: String? = nil,
+        starred: Bool? = nil,
         custody: [CustodyEvent] = []
     ) {
         self.id = id
@@ -73,8 +77,11 @@ public struct EvidenceItem: Codable, Identifiable, Hashable, Sendable {
         self.transcript = transcript
         self.derivedFrom = derivedFrom
         self.folder = folder
+        self.starred = starred
         self.custody = custody
     }
+
+    public var isStarred: Bool { starred == true }
 
     public mutating func appendCustody(_ event: CustodyEvent) {
         custody.append(event)
