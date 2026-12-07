@@ -330,6 +330,29 @@ final class JackdawUITests: XCTestCase {
         snap("recovered-history")
     }
 
+    func testDictaphoneStartedAtLaunchIsNotTakenForAnInterruptedOne() {
+        // Siri's "Start recording" on a cold launch: the recording starts while launch
+        // recovery looks for recordings the last run left behind, in the same folder.
+        app.terminate()
+        app.launchArguments = ["-JackdawUITestReset", "-JackdawStartDictaphone"]
+        app.launch()
+        app.tap()
+        XCTAssertTrue(app.buttons["Stop"].waitForExistence(timeout: 10), "recording did not start at launch")
+        Thread.sleep(forTimeInterval: 4)
+        app.buttons["Stop"].tap()
+        XCTAssertFalse(app.alerts.firstMatch.waitForExistence(timeout: 3), "stopping showed an error")
+        openLibrary()
+        let cell = waitForSignedItem()
+        let rows = app.buttons.matching(NSPredicate(format: "label CONTAINS ' KB' OR label CONTAINS ' MB'"))
+        XCTAssertEqual(rows.count, 1, "the one recording became more than one item")
+        cell.tap()
+        XCTAssertTrue(intactBadge.waitForExistence(timeout: 10))
+        for _ in 0..<6 { app.swipeUp() }
+        snap("launch-dictaphone-detail")
+        let note = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'recovered after the app stopped'")).firstMatch
+        XCTAssertFalse(note.exists, "a recording made now was filed as recovered from a past run")
+    }
+
     func testSecondPINOpensAnEmptyLibrary() {
         recordAudio(seconds: 2)
         openLibrary()

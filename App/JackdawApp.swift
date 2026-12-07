@@ -9,6 +9,13 @@ struct JackdawApp: App {
     init() {
         AppModel.resetForUITestsIfRequested()
         _model = State(initialValue: AppModel())
+        #if DEBUG
+        // Does what "Start recording with Jackdaw" does on a cold launch, for UI tests.
+        if ProcessInfo.processInfo.arguments.contains("-JackdawStartDictaphone") {
+            CaptureRouter.shared.mode = .audio
+            CaptureRouter.shared.startRequested = true
+        }
+        #endif
     }
 
     var body: some Scene {

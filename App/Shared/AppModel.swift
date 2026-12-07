@@ -21,6 +21,10 @@ final class AppModel {
     let inbox: CaptureInbox
     let identityStore: IdentityStore
     let scratch: URL
+    /// Recordings left in `scratch` by the last run, listed before anything can start a new
+    /// one. Recovery takes only these: a recording started from an intent while the app is
+    /// still launching lives in the same folder and must be left alone.
+    private var interruptedAtLaunch: [URL] = []
 
     init() {
         let fm = FileManager.default
@@ -30,6 +34,7 @@ final class AppModel {
         // not running, and a recording cut short by a crash must survive until the next launch.
         scratch = support.appendingPathComponent("Recording", isDirectory: true)
         try? fm.createDirectory(at: scratch, withIntermediateDirectories: true)
+        interruptedAtLaunch = (try? fm.contentsOfDirectory(at: scratch, includingPropertiesForKeys: nil)) ?? []
         // Captures stay on this device: no iCloud backup of originals or keys.
         var supportURL = support
         try? fm.createDirectory(at: support, withIntermediateDirectories: true)
@@ -85,7 +90,8 @@ final class AppModel {
     /// it for signing, marked as recovered, rather than lose it.
     func recoverInterruptedCaptures() async {
         let fm = FileManager.default
-        let files = (try? fm.contentsOfDirectory(at: scratch, includingPropertiesForKeys: [.creationDateKey, .fileSizeKey])) ?? []
+        let files = interruptedAtLaunch
+        interruptedAtLaunch = []
         for file in files {
             let size = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
             guard size > 0 else { try? fm.removeItem(at: file); continue }
