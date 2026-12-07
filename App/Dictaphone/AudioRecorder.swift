@@ -14,6 +14,8 @@ final class AudioRecorder: NSObject {
     /// Average power of the last meter reading, 0…1.
     private(set) var level: Float = 0
     private(set) var inputName = ""
+    /// A call or another app has the microphone; recording resumes when it ends.
+    private(set) var isInterrupted = false
 
     private var recorder: AVAudioRecorder?
     private var meterTask: Task<Void, Never>?
@@ -114,9 +116,11 @@ final class AudioRecorder: NSObject {
                 guard let self, let recorder = self.recorder else { return }
                 switch type {
                 case .began:
+                    self.isInterrupted = true
                     self.interruptions += 1
                     self.settingsDescription["interruptions"] = "\(self.interruptions) (recording paused, e.g. by a call; the file has no audio for those spans)"
                 case .ended:
+                    self.isInterrupted = false
                     try? AVAudioSession.sharedInstance().setActive(true)
                     if !recorder.isRecording { _ = recorder.record() }
                 default: break
@@ -147,6 +151,7 @@ final class AudioRecorder: NSObject {
         interruptionObserver = nil
         recorder = nil
         isRecording = false
+        isInterrupted = false
         startedAt = nil
         level = 0
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)

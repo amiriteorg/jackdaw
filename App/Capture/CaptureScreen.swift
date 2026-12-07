@@ -751,11 +751,13 @@ private struct AudioPanel: View {
             }
             .frame(height: 3)
             .padding(.horizontal, 70)
-            Text(recorder.isRecording
+            Text(recorder.isInterrupted
+                 ? "Paused by a call. Recording resumes when it ends."
+                 : recorder.isRecording
                  ? (recorder.inputName.isEmpty ? "Recording" : recorder.inputName)
                  : "WAV · 24-bit · no processing · runs when locked")
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(recorder.isInterrupted ? AnyShapeStyle(Theme.attention) : AnyShapeStyle(.secondary))
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 40)
             if !markers.isEmpty {
