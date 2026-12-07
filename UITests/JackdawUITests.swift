@@ -135,6 +135,73 @@ final class JackdawUITests: XCTestCase {
         snap("folders")
     }
 
+    func testGridSelectModeSelectsInPlace() {
+        app.terminate()
+        app.launchArguments = ["-JackdawUITestReset", "-JackdawSeed"]
+        app.launch()
+        openLibrary()
+        _ = waitForSignedItem()
+        app.buttons["Show as grid"].tap()
+        let photos = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'photo'"))
+        XCTAssertTrue(photos.firstMatch.waitForExistence(timeout: 10))
+        // Every cell is a square inside its column (thumbnails used to spill over their neighbours).
+        let column = app.windows.firstMatch.frame.width / 3
+        for index in 0..<photos.count {
+            let frame = photos.element(boundBy: index).frame
+            XCTAssertLessThanOrEqual(frame.width, column + 1, "cell \(index) is wider than its column: \(frame)")
+            XCTAssertEqual(frame.width, frame.height, accuracy: 1, "cell \(index) is not square: \(frame)")
+        }
+        app.buttons["Select"].tap()
+        // Selecting keeps the grid (it used to switch to the list) and counts the picks.
+        XCTAssertTrue(app.buttons["Show as list"].exists, "select mode left the grid")
+        photos.element(boundBy: 0).tap()
+        photos.element(boundBy: 1).tap()
+        XCTAssertTrue(app.navigationBars["2 selected"].waitForExistence(timeout: 5))
+        XCTAssertTrue(photos.element(boundBy: 0).isSelected)
+        snap("grid-select")
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(app.navigationBars["Library"].waitForExistence(timeout: 5))
+        // Out of select mode a tap opens the viewer again.
+        photos.element(boundBy: 0).tap()
+        XCTAssertTrue(app.buttons["Details"].waitForExistence(timeout: 5))
+        app.buttons["Close"].tap()
+        app.buttons["Show as list"].tap()
+    }
+
+    func testGalleryJumpsToAMarker() {
+        app.terminate()
+        app.launchArguments = ["-JackdawUITestReset", "-JackdawSeed"]
+        app.launch()
+        openLibrary()
+        _ = waitForSignedItem()
+        app.buttons["Show as grid"].tap()
+        let audio = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'audio'")).firstMatch
+        XCTAssertTrue(audio.waitForExistence(timeout: 10))
+        audio.tap()
+        // The seeded recording has markers at 3.2 s and 9.5 s.
+        let marker = app.buttons["Marker 2, 00:09"]
+        XCTAssertTrue(marker.waitForExistence(timeout: 10), "marker chips missing")
+        marker.tap()
+        XCTAssertTrue(app.staticTexts["00:00:09.5"].waitForExistence(timeout: 5), "did not jump to the marker")
+        snap("gallery-marker")
+        app.buttons["Close"].tap()
+        app.buttons["Show as list"].tap()
+    }
+
+    func testCaptureTagsChangeSettingsWithoutLeavingTheViewfinder() {
+        let format = app.buttons["Photo format, JPEG"]
+        XCTAssertTrue(format.waitForExistence(timeout: 5), "format tag is not a control")
+        format.tap()
+        XCTAssertTrue(app.buttons["Framing grid"].waitForExistence(timeout: 5))
+        app.buttons["Framing grid"].tap()
+        // The change lands in Settings too.
+        app.buttons["Settings"].tap()
+        let grid = app.switches["Framing grid"]
+        XCTAssertTrue(grid.waitForExistence(timeout: 5))
+        XCTAssertEqual(grid.value as? String, "1")
+        snap("settings-after-quick-toggle")
+    }
+
     func testCoveredCopyIsSignedWithoutTouchingTheOriginal() {
         app.terminate()
         app.launchArguments = ["-JackdawUITestReset", "-JackdawSeed"]

@@ -31,10 +31,87 @@ enum DebugSeed {
                                                markers: [3.2, 9.5])
             model.submit(file: wav, kind: .audio, format: .wav, context: context)
         }
+        if ProcessInfo.processInfo.arguments.contains("-JackdawSeedMore") { await more(model) }
     }
 
-    private static func image(text: String, top: UIColor, bottom: UIColor) -> UIImage {
-        let size = CGSize(width: 2400, height: 1800)
+    /// `-JackdawSeedMore` as well: a library like a working one, with portrait and landscape
+    /// photos, short videos and recordings spread over several days.
+    @MainActor
+    private static func more(_ model: AppModel) async {
+        let now = Date()
+        for i in 0..<36 {
+            let when = now.addingTimeInterval(-Double(i) * 5 * 3600 - 9 * 3600)
+            let hue = CGFloat(i % 12) / 12
+            let top = UIColor(hue: hue, saturation: 0.35, brightness: 0.25, alpha: 1)
+            let bottom = UIColor(hue: hue, saturation: 0.45, brightness: 0.75, alpha: 1)
+            switch i % 6 {
+            case 4:
+                let url = model.newScratchURL(extension: "mov")
+                guard (try? await movie(at: url, seconds: 4, portrait: i % 12 == 4, hue: hue)) != nil else { continue }
+                let context = model.captureContext(at: when, location: nil, duration: 4,
+                                                   settings: ["camera": "Back Wide", "pipeline": "Generated sample (debug)", "codec": "H.264"])
+                model.submit(file: url, kind: .video, format: .quickTime, context: context)
+            case 5:
+                let url = model.newScratchURL(extension: "wav")
+                guard (try? tone(at: url, seconds: Double(8 + i))) != nil else { continue }
+                let context = model.captureContext(at: when, location: nil, duration: Double(8 + i),
+                                                   settings: ["encoding": "Linear PCM", "sample_rate_hz": "48000", "bit_depth": "24"])
+                model.submit(file: url, kind: .audio, format: .wav, context: context)
+            default:
+                let url = model.newScratchURL(extension: "jpg")
+                let portrait = i % 3 == 1
+                guard let data = image(text: String(format: "%03d", i), top: top, bottom: bottom, portrait: portrait)
+                    .jpegData(compressionQuality: 0.85) else { continue }
+                try? data.write(to: url)
+                let context = model.captureContext(at: when, location: nil, settings: ["camera": "Back Wide", "pipeline": "Generated sample (debug)"])
+                model.submit(file: url, kind: .photo, format: .jpeg, context: context)
+            }
+        }
+    }
+
+    /// A short H.264 movie: a coloured field with a moving bar, so playback and frame steps show.
+    private static func movie(at url: URL, seconds: Int, portrait: Bool, hue: CGFloat) async throws {
+        let size = portrait ? CGSize(width: 720, height: 1280) : CGSize(width: 1280, height: 720)
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: size.width, AVVideoHeightKey: size.height
+        ])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: size.width, kCVPixelBufferHeightKey as String: size.height
+        ])
+        writer.add(input)
+        writer.startWriting()
+        writer.startSession(atSourceTime: .zero)
+        let fps = 30
+        for frame in 0..<(seconds * fps) {
+            while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(5)) }
+            guard let pool = adaptor.pixelBufferPool else { break }
+            var buffer: CVPixelBuffer?
+            CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer)
+            guard let buffer else { break }
+            CVPixelBufferLockBaseAddress(buffer, [])
+            if let ctx = CGContext(data: CVPixelBufferGetBaseAddress(buffer), width: Int(size.width), height: Int(size.height),
+                                   bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
+                                   space: CGColorSpaceCreateDeviceRGB(),
+                                   bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) {
+                ctx.setFillColor(UIColor(hue: hue, saturation: 0.4, brightness: 0.35, alpha: 1).cgColor)
+                ctx.fill(CGRect(origin: .zero, size: size))
+                ctx.setFillColor(UIColor.white.cgColor)
+                let x = CGFloat(frame % fps) / CGFloat(fps) * (size.width - 80)
+                ctx.fill(CGRect(x: x, y: size.height / 2 - 40, width: 80, height: 80))
+                ctx.fill(CGRect(x: 20, y: 20, width: CGFloat(frame / fps + 1) * 40, height: 16))
+            }
+            CVPixelBufferUnlockBaseAddress(buffer, [])
+            adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: CMTimeScale(fps)))
+        }
+        input.markAsFinished()
+        await writer.finishWriting()
+        if writer.status != .completed { throw writer.error ?? CocoaError(.fileWriteUnknown) }
+    }
+
+    private static func image(text: String, top: UIColor, bottom: UIColor, portrait: Bool = false) -> UIImage {
+        let size = portrait ? CGSize(width: 1800, height: 2400) : CGSize(width: 2400, height: 1800)
         return UIGraphicsImageRenderer(size: size, format: { let f = UIGraphicsImageRendererFormat(); f.scale = 1; return f }()).image { ctx in
             let cg = ctx.cgContext
             let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [top.cgColor, bottom.cgColor] as CFArray, locations: [0, 1])!
