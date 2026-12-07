@@ -49,14 +49,21 @@ public actor CaptureInbox {
     }
 
     /// Signs everything waiting, oldest first. Entries that fail stay queued with the
-    /// error recorded. Returns the items signed in this pass.
-    public func process(with ingestor: EvidenceIngestor) async -> [EvidenceItem] {
+    /// error recorded. Returns the items signed in this pass. `afterEach` runs after every
+    /// item is signed, for progress.
+    public func process(with ingestor: EvidenceIngestor,
+                        afterEach: (@Sendable (EvidenceItem) async -> Void)? = nil) async -> [EvidenceItem] {
         guard !processing else { return [] }
         processing = true
         defer { processing = false }
 
         var signed: [EvidenceItem] = []
-        for var entry in pending() {
+        var attempted = Set<UUID>()
+        // Re-read the queue after each item: a capture added while this pass signs (the
+        // actor is free while signing awaits) is taken in this pass, since a second call
+        // returns at once. A failed entry is tried once per pass.
+        while var entry = pending().first(where: { !attempted.contains($0.id) }) {
+            attempted.insert(entry.id)
             let media = mediaURL(entry)
             guard FileManager.default.fileExists(atPath: media.path) else {
                 try? FileManager.default.removeItem(at: entryURL(entry.id))
@@ -66,6 +73,7 @@ public actor CaptureInbox {
                 let item = try await ingestor.ingest(unsignedFile: media, kind: entry.kind, format: entry.format, context: entry.context)
                 try? FileManager.default.removeItem(at: entryURL(entry.id))
                 signed.append(item)
+                await afterEach?(item)
             } catch {
                 entry.attempts += 1
                 entry.lastError = error.localizedDescription
