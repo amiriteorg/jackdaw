@@ -28,6 +28,10 @@ targets:
         product: JackdawCore
       - target: JackdawLockedCapture
       - target: JackdawControls
+    postBuildScripts:
+      - name: Fix C2PAC MinimumOSVersion
+        path: scripts/fix-c2pac-plist.sh
+        basedOnDependencyAnalysis: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.amirite.jackdaw
