@@ -4,8 +4,6 @@ Not built yet. Ordered by how much each would matter in the field, highest first
 
 ## Next
 
-- **Sequence chain.** Each capture's manifest carries the previous capture's hash, so a
-  session proves its own order and that nothing was removed from the middle of it.
 - **Redacted copies.** Blur faces, plates or a voice in a derived copy that is signed with
   a `c2pa.edited` action and the original as its ingredient. The original stays on the
   device; the copy can be shared without exposing anyone in it.
@@ -31,9 +29,9 @@ Not built yet. Ordered by how much each would matter in the field, highest first
 
 - **Second timestamp.** Anchor each capture with a second, independent authority (or
   OpenTimestamps), so a single authority's compromise doesn't remove the time bound.
-- **Plain alternate icons.** Let the user pick an unremarkable icon and name for the home
-  screen.
-- **Auto-clear.** Clear the library after N wrong PINs, or after a chosen time without use.
+- **Auto-clear after time.** Clear the library after a chosen time without use.
+- **Uncompressed audio in video.** The movie file output only writes AAC; an AVAssetWriter
+  pipeline would allow PCM.
 
 ## Elsewhere
 

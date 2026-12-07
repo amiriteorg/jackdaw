@@ -29,6 +29,10 @@ grid; storage left shown as recording time. While recording: markers (signed int
 manifest, and seekable later), a discreet mode that blacks out the screen, and a level
 meter. The Dynamic Island and Lock Screen show the recording with Mark and Stop.
 
+**Sequence.** Every capture signed on a device carries a sequence number and the hash of
+the capture signed before it, inside its signed manifest. The library shows whether the
+sequence is unbroken, where captures were removed, and any link that doesn't match.
+
 **Nothing lost.** A recording cut off by a crash or a dead battery is repaired at the next
 launch (WAV header sizes rewritten; samples untouched) and signed, marked as recovered.
 
