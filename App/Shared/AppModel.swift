@@ -24,7 +24,9 @@ final class AppModel {
         let fm = FileManager.default
         let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Jackdaw", isDirectory: true)
-        scratch = fm.temporaryDirectory.appendingPathComponent("captures", isDirectory: true)
+        // Recordings in progress live here, not in tmp: iOS may empty tmp while the app is
+        // not running, and a recording cut short by a crash must survive until the next launch.
+        scratch = support.appendingPathComponent("Recording", isDirectory: true)
         try? fm.createDirectory(at: scratch, withIntermediateDirectories: true)
         // Captures stay on this device: no iCloud backup of originals or keys.
         var supportURL = support
@@ -48,14 +50,61 @@ final class AppModel {
         }
     }
 
+    /// UI tests start from a clean slate: no captures, no queue, no PIN, default settings.
+    /// Runs before the model (and its settings and PIN lock) is created. Debug builds only.
+    static func resetForUITestsIfRequested() {
+        #if DEBUG
+        guard ProcessInfo.processInfo.arguments.contains("-JackdawUITestReset") else { return }
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Jackdaw", isDirectory: true)
+        try? FileManager.default.removeItem(at: support)
+        if let bundle = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: bundle) }
+        SecItemDelete([kSecClass as String: kSecClassGenericPassword] as CFDictionary)
+        #endif
+    }
+
     var appVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
     }
 
     func start() async {
         await loadIdentity()
+        await recoverInterruptedCaptures()
         await reload()
         await processInbox()
+    }
+
+    /// Anything still in the recording folder at launch was cut off when the app last
+    /// stopped (crash, memory pressure, dead battery). Repair what can be repaired and queue
+    /// it for signing, marked as recovered, rather than lose it.
+    func recoverInterruptedCaptures() async {
+        let fm = FileManager.default
+        let files = (try? fm.contentsOfDirectory(at: scratch, includingPropertiesForKeys: [.creationDateKey, .fileSizeKey])) ?? []
+        for file in files {
+            let size = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            guard size > 0 else { try? fm.removeItem(at: file); continue }
+            let created = (try? file.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date()
+            var settings = ["origin": "recovered after the app stopped during recording"]
+            var duration: TimeInterval?
+            let kind: EvidenceItem.Kind
+            let format: MediaFormat
+            switch file.pathExtension.lowercased() {
+            case "wav":
+                kind = .audio; format = .wav
+                if let seconds = try? RecordingRecovery.repairWAV(at: file) {
+                    duration = seconds
+                    settings["recovery"] = "WAV header sizes rewritten to match the samples on disk; samples untouched"
+                }
+            case "mov":
+                kind = .video; format = .quickTime
+                settings["recovery"] = "file kept as written (fragmented movie)"
+            case "dng": kind = .photo; format = .dng
+            case "jpg": kind = .photo; format = .jpeg
+            default: continue
+            }
+            let context = captureContext(at: created, location: nil, duration: duration, settings: settings)
+            _ = try? await inbox.enqueue(file: file, kind: kind, format: format, context: context)
+        }
     }
 
     func loadIdentity() async {

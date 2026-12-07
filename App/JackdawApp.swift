@@ -2,8 +2,13 @@ import SwiftUI
 
 @main
 struct JackdawApp: App {
-    @State private var model = AppModel()
+    @State private var model: AppModel
     @State private var router = CaptureRouter.shared
+
+    init() {
+        AppModel.resetForUITestsIfRequested()
+        _model = State(initialValue: AppModel())
+    }
 
     var body: some Scene {
         WindowGroup {
