@@ -139,3 +139,7 @@ or drop the file on <https://contentcredentials.org/verify>.
 ## Status
 
 Early. See [docs/roadmap.md](docs/roadmap.md).
+
+## License
+
+MIT. See [LICENSE](LICENSE).

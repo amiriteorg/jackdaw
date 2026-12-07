@@ -45,7 +45,7 @@ PRIVATE BY DESIGN
 • Optional PIN, a second PIN that clears the library as it opens, and hold to clear everything
 • Optional plain home-screen icon
 
-Source code: github.com/amiriteorg/jackdaw
+Open source (MIT): github.com/amiriteorg/jackdaw
 
 ## Keywords
 
