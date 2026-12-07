@@ -21,7 +21,9 @@ enum DebugSeed {
             guard let data = image(text: scene.0, top: scene.1, bottom: scene.2).jpegData(compressionQuality: 0.9) else { continue }
             try? data.write(to: url)
             let when = base.addingTimeInterval(Double(i) * 1700)
-            let context = model.captureContext(at: when, location: nil, settings: ["camera": "Back Wide", "pipeline": "Generated sample (debug)"])
+            // The first sample carries a location (a public square), for the location tools.
+            let place = i == 0 ? CaptureLocation(latitude: 52.516275, longitude: 13.377704, horizontalAccuracy: 8, altitude: nil, timestamp: when) : nil
+            let context = model.captureContext(at: when, location: place, settings: ["camera": "Back Wide", "pipeline": "Generated sample (debug)"])
             model.submit(file: url, kind: .photo, format: .jpeg, context: context)
         }
         let wav = model.newScratchURL(extension: "wav")
