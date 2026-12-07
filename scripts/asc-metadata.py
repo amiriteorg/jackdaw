@@ -135,14 +135,19 @@ def main():
     # Review notes (contact details are left for the owner to fill in).
     notes = unwrap(s["Review notes"]).replace("\n- ", "\n• ")
     existing = call("GET", f"/v1/appStoreVersions/{vid}/appStoreReviewDetail").get("data")
-    if existing:
+    if existing and existing["attributes"].get("notes") == notes:
+        print("review notes: unchanged")
+    elif existing:
+        # Apple requires the contact name, email and phone on every update of this record.
+        # Those are the owner's to enter in App Store Connect; until they are, this fails here.
         call("PATCH", f"/v1/appStoreReviewDetails/{existing['id']}", {"data": {"type": "appStoreReviewDetails", "id": existing["id"],
              "attributes": {"notes": notes, "demoAccountRequired": False}}})
     else:
         call("POST", "/v1/appStoreReviewDetails", {"data": {"type": "appStoreReviewDetails",
              "attributes": {"notes": notes, "demoAccountRequired": False},
              "relationships": {"appStoreVersion": {"data": {"type": "appStoreVersions", "id": vid}}}}})
-    print("review notes")
+    if not (existing and existing["attributes"].get("notes") == notes):
+        print("review notes")
 
     if build:
         found = call("GET", f"/v1/builds?filter[app]={APP_ID}&filter[version]={build}")["data"]
