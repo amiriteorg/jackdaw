@@ -78,4 +78,57 @@ public struct EvidenceIngestor: Sendable {
             throw error
         }
     }
+
+    /// Signs a copy made from `source` (already rendered to `unsignedFile`, with nothing of the
+    /// source's metadata in it) and stores it as a new item. A copy takes no sequence number and
+    /// no location; its manifest names the source by hash only.
+    public func ingestDerived(unsignedFile: URL, format: MediaFormat, source: EvidenceItem, edit: String,
+                              regions: Int, appVersion: String, now: Date = Date()) async throws -> EvidenceItem {
+        let id = UUID()
+        let stamp = now.formatted(
+            Date.VerbatimFormatStyle(
+                format: "\(year: .defaultDigits)\(month: .twoDigits)\(day: .twoDigits)-\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased))\(minute: .twoDigits)\(second: .twoDigits)",
+                timeZone: .gmt, calendar: Calendar(identifier: .gregorian)
+            )
+        )
+        let fileName = "copy-\(stamp)Z.\(format.fileExtension)"
+        let title = "Copy \(stamp)"
+        let derived = DerivedSource(sourceID: source.id, sourceSHA256: source.sha256, edit: edit)
+        let dir = store.directory(for: id)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: EvidenceStore.protection)
+        let destination = dir.appendingPathComponent(fileName)
+        do {
+            let manifest = try ManifestFactory.derivedManifestJSON(
+                format: format, title: title, appVersion: appVersion, createdAt: now, source: derived, regions: regions
+            )
+            let outcome = try signer.sign(source: unsignedFile, destination: destination, mimeType: format.mimeType, manifestJSON: manifest)
+            let signedAt = Date()
+            let sha = try Hashing.sha256Hex(ofFileAt: destination)
+            let size = (try FileManager.default.attributesOfItem(atPath: destination.path)[.size] as? NSNumber)?.int64Value ?? 0
+            let report = try? ProvenanceVerifier.verify(fileAt: destination, mimeType: format.mimeType)
+            var custody = [
+                CustodyEvent(.derived, at: now, detail: "\(edit), from \(source.sha256.prefix(16).uppercased())"),
+                CustodyEvent(.signed, at: signedAt, detail: "C2PA manifest embedded; SHA-256 \(sha)")
+            ]
+            if let tsaError = outcome.timestampError {
+                custody.append(CustodyEvent(.timestampUnavailable, at: signedAt, detail: tsaError))
+            }
+            let item = EvidenceItem(
+                id: id, kind: source.kind, createdAt: now, fileName: fileName, mimeType: format.mimeType,
+                sha256: sha, byteCount: size, duration: source.duration,
+                signature: SignatureRecord(
+                    signedAt: signedAt, timestamped: outcome.timestamped,
+                    timestampAuthority: outcome.timestamped ? signer.timestampAuthority?.absoluteString : nil,
+                    signerFingerprint: signer.identity.fingerprint, manifestLabel: report?.activeManifestLabel
+                ),
+                title: title, derivedFrom: derived, folder: source.folder, custody: custody
+            )
+            try await store.save(item)
+            try? FileManager.default.removeItem(at: unsignedFile)
+            return try await store.item(id: id) ?? item
+        } catch {
+            try? FileManager.default.removeItem(at: dir)
+            throw error
+        }
+    }
 }

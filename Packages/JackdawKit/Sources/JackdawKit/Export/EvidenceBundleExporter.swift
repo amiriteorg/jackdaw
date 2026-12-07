@@ -70,6 +70,11 @@ public struct EvidenceBundleExporter: Sendable {
                 entry["sequence"] = String(link.number)
                 entry["previous_sha256"] = link.previousSHA256 ?? "none"
             }
+            if let derived = item.derivedFrom {
+                entry["derived_from_sha256"] = derived.sourceSHA256
+                entry["edit"] = derived.edit
+            }
+            if let filed = item.folder { entry["filed_under"] = filed }
             index.append(entry)
             _ = try? await store.update(id: item.id) {
                 $0.appendCustody(CustodyEvent(.exported, at: now, detail: "Export \(bundle.lastPathComponent)"))
