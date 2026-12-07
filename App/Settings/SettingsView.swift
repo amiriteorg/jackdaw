@@ -27,7 +27,7 @@ struct SettingsView: View {
                         ProVideoStorageRow()
                     }
                     Toggle("Volume buttons take the shot", isOn: $settings.volumeShutter)
-                    Toggle("Framing grid", isOn: $settings.showGrid)
+                    Toggle("Grid and level", isOn: $settings.showGrid)
                 } header: {
                     Text("Capture")
                 } footer: {

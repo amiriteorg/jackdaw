@@ -43,6 +43,9 @@ struct CaptureScreen: View {
         ZStack {
             Theme.ground.ignoresSafeArea()
             viewfinder
+            if model.settings.showGrid, mode != .audio, camera.state == .ready, !discreet {
+                HorizonLevel().ignoresSafeArea()
+            }
             if let focus, mode != .audio { FocusIndicator(mark: focus, bias: camera.exposureBias) }
             if flash { Color.white.opacity(0.55).ignoresSafeArea().allowsHitTesting(false) }
             VStack(spacing: 0) {
@@ -218,7 +221,7 @@ struct CaptureScreen: View {
                 .disabled(!camera.rawSupported)
                 if !camera.rawSupported { Text("This camera has no RAW; photos are JPEG.") }
                 Divider()
-                Toggle("Framing grid", isOn: $settings.showGrid)
+                Toggle("Grid and level", isOn: $settings.showGrid)
             } label: {
                 QuickTag(HUDTag(rawActive ? "RAW" : "JPEG", trailing: "chevron.down"))
             }
@@ -230,7 +233,7 @@ struct CaptureScreen: View {
                 }
                 if settings.videoFormat == .proRes { Toggle("Apple Log", isOn: $settings.appleLog) }
                 Divider()
-                Toggle("Framing grid", isOn: $settings.showGrid)
+                Toggle("Grid and level", isOn: $settings.showGrid)
             } label: {
                 HStack(spacing: 6) {
                     QuickTag(HUDTag(camera.videoCodecLabel.isEmpty ? "VIDEO" : camera.videoCodecLabel.uppercased(), trailing: "chevron.down"))
