@@ -10,7 +10,16 @@ struct JackdawCaptureIntent: CameraCaptureIntent {
     static let description = IntentDescription("Opens the Jackdaw camera, from the lock screen too. Captures are signed at the next unlock.")
 
     @MainActor
-    func perform() async throws -> some IntentResult { .result() }
+    func perform() async throws -> some IntentResult {
+        // In the app (unlocked), CaptureRouter hears this and leaves the dictaphone for the
+        // camera this control promises. In the extensions nobody listens.
+        NotificationCenter.default.post(name: .jackdawCameraCaptureIntent, object: nil)
+        return .result()
+    }
+}
+
+extension Notification.Name {
+    static let jackdawCameraCaptureIntent = Notification.Name("org.amirite.jackdaw.cameraCaptureIntent")
 }
 
 struct JackdawCaptureContext: Codable, Sendable {}

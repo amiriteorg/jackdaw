@@ -75,6 +75,7 @@ final class AppModel {
     }
 
     func start() async {
+        RecordingActivityController.endLeftovers()
         cleanUpTemporaryFiles()
         await loadIdentity()
         await recoverInterruptedCaptures()
