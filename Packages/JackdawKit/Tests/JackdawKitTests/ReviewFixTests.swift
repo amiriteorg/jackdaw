@@ -107,3 +107,23 @@ struct PhotoDateTests {
         #expect(!meta.claimedDateZoneKnown)
     }
 }
+
+@Suite("Sensor values that aren't numbers")
+struct NonFiniteSensorTests {
+    @Test("A NaN or infinite sensor reading is left out instead of crashing the signing")
+    func nonFinite() throws {
+        let environment = EnvironmentalContext(
+            barometricPressureHPa: .nan, headingTrueDegrees: 12.5, pitchDegrees: .infinity, rollDegrees: 0
+        )
+        let location = CaptureLocation(latitude: 55.7, longitude: 12.6, horizontalAccuracy: 5, altitude: .nan, speed: .nan, timestamp: Date())
+        let context = CaptureContext(capturedAt: Date(), location: location, deviceModel: "Test", systemVersion: "1",
+                                     appVersion: "0.1.0", environment: environment)
+        let json = try ManifestFactory.manifestJSON(kind: .photo, format: .jpeg, title: "t", context: context)
+        #expect(json.contains("heading_true_north_degrees"))
+        #expect(!json.contains("barometric_pressure_hpa"))
+        #expect(!json.contains("pitch_degrees"))
+        #expect(json.contains("sensor_sidecar_sha256"))
+        let sidecar = try SensorSidecar.canonicalData(capturedAt: Date(), location: location, environment: environment)
+        #expect(!String(decoding: sidecar, as: UTF8.self).contains("speed_mps"))
+    }
+}

@@ -143,7 +143,8 @@ public enum SensorSidecar {
             if !solar.isEmpty { root["solar_reference"] = solar }
         }
 
-        return root
+        // A sensor can report NaN; leave such a reading out rather than fail the capture.
+        return CanonicalJSON.droppingNonFiniteNumbers(root) as? [String: Any] ?? root
     }
 
     public static func canonicalData(

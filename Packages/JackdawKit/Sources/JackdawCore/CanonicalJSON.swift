@@ -30,6 +30,23 @@ public enum CanonicalJSON {
         return out
     }
 
+    /// `value` with every NaN or infinite number removed: object members holding one are left
+    /// out and array elements dropped. JSON has no such numbers, and `JSONSerialization` raises
+    /// an Objective-C exception on them rather than throwing.
+    public static func droppingNonFiniteNumbers(_ value: Any) -> Any? {
+        switch value {
+        case let number as NSNumber where !(value is String):
+            if CFGetTypeID(number) == CFBooleanGetTypeID() { return number }
+            return number.doubleValue.isFinite ? number : nil
+        case let array as [Any]:
+            return array.compactMap { droppingNonFiniteNumbers($0) }
+        case let dict as [String: Any]:
+            return dict.compactMapValues { droppingNonFiniteNumbers($0) }
+        default:
+            return value
+        }
+    }
+
     public static func sha256Hex(of value: Any) throws -> String {
         Hashing.sha256Hex(of: try encode(value))
     }
