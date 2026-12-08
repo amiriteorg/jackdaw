@@ -30,6 +30,23 @@ public enum CanonicalJSON {
         return out
     }
 
+    /// `value` with every NaN or infinite number removed: object members holding one are left
+    /// out and array elements dropped. JSON has no such numbers, and `JSONSerialization` raises
+    /// an Objective-C exception on them rather than throwing.
+    public static func droppingNonFiniteNumbers(_ value: Any) -> Any? {
+        switch value {
+        case let number as NSNumber where !(value is String):
+            if CFGetTypeID(number) == CFBooleanGetTypeID() { return number }
+            return number.doubleValue.isFinite ? number : nil
+        case let array as [Any]:
+            return array.compactMap { droppingNonFiniteNumbers($0) }
+        case let dict as [String: Any]:
+            return dict.compactMapValues { droppingNonFiniteNumbers($0) }
+        default:
+            return value
+        }
+    }
+
     public static func sha256Hex(of value: Any) throws -> String {
         Hashing.sha256Hex(of: try encode(value))
     }
@@ -38,29 +55,21 @@ public enum CanonicalJSON {
         switch value {
         case is NSNull:
             out.append("null")
-        case let bool as Bool:
-            out.append(bool ? "true" : "false")
-        case let int as Int:
-            out.append(String(int))
-        case let int as Int64:
-            out.append(String(int))
-        case let int as UInt64:
-            out.append(String(int))
-        case let double as Double:
-            try writeDouble(double, to: &out)
-        case let float as Float:
-            try writeDouble(Double(float), to: &out)
-        case let number as NSNumber:
+        // Numbers before booleans: a number parsed from JSON is an NSNumber, and `as Bool`
+        // would take 0 and 1 for false and true. Only the CFBoolean singletons are booleans.
+        case let number as NSNumber where !(value is String):
             if CFGetTypeID(number) == CFBooleanGetTypeID() {
                 out.append(number.boolValue ? "true" : "false")
             } else {
-                let d = number.doubleValue
-                if d.isFinite, floor(d) == d, abs(d) < 9_007_199_254_740_992 {
-                    out.append(String(Int64(d)))
-                } else {
-                    try writeDouble(d, to: &out)
-                }
+                // JSON numbers are IEEE 754 doubles (RFC 8785 §3.2.2.3), integers included.
+                try writeDouble(number.doubleValue, to: &out)
             }
+        case let bool as Bool:
+            out.append(bool ? "true" : "false")
+        case let int as Int:
+            try writeDouble(Double(int), to: &out)
+        case let double as Double:
+            try writeDouble(double, to: &out)
         case let string as String:
             writeString(string, to: &out)
         case let array as [Any]:
@@ -97,23 +106,40 @@ public enum CanonicalJSON {
         }
     }
 
-    private static func writeDouble(_ value: Double, to out: inout String) throws {
+    /// ECMAScript Number::toString, which RFC 8785 §3.2.2.3 adopts: the shortest digits that
+    /// read back as the same double, laid out plainly for exponents up to 21 and down to -6.
+    static func writeDouble(_ value: Double, to out: inout String) throws {
         guard value.isFinite else { throw EncodingError.nonFiniteNumber }
         if value == 0 {
-            out.append("0")
+            out.append("0") // -0 too
             return
         }
-        // RFC 8785 follows ECMAScript Number::toString: exact integers in [-1e15, 1e15]
-        // have no decimal point.
-        if value.truncatingRemainder(dividingBy: 1) == 0, abs(value) < 1e15 {
-            out.append(String(Int64(value)))
-            return
-        }
-        let raw = String(value)
-        if raw.hasSuffix(".0") {
-            out.append(String(raw.dropLast(2)))
+        if value < 0 { out.append("-") }
+        // Swift's description is the shortest round-trip form ("1e-07", "123.456", "1.0").
+        let description = "\(value.magnitude)"
+        let pieces = description.split(separator: "e", maxSplits: 1)
+        let mantissa = pieces[0]
+        let exponent = pieces.count > 1 ? Int(pieces[1])! : 0
+        let halves = mantissa.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false)
+        let whole = halves[0], fraction = halves.count > 1 ? halves[1] : ""
+        var digits = Array(whole + fraction)
+        // The value is 0.<digits> × 10^n.
+        var n = whole.count + exponent
+        while digits.count > 1, digits.first == "0" { digits.removeFirst(); n -= 1 }
+        while digits.count > 1, digits.last == "0" { digits.removeLast() }
+        let k = digits.count
+        let text = String(digits)
+        if k <= n, n <= 21 {
+            out.append(text + String(repeating: "0", count: n - k))
+        } else if 0 < n, n <= 21 {
+            out.append(String(digits[..<n]) + "." + String(digits[n...]))
+        } else if -6 < n, n <= 0 {
+            out.append("0." + String(repeating: "0", count: -n) + text)
         } else {
-            out.append(raw.lowercased())
+            let e = n - 1
+            let sign = e < 0 ? "-" : "+"
+            let lead = k == 1 ? text : String(digits[0]) + "." + String(digits[1...])
+            out.append(lead + "e" + sign + String(e.magnitude))
         }
     }
 

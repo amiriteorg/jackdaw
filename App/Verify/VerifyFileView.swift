@@ -71,7 +71,7 @@ struct VerifyFileView: View {
                 ForensicInspectorView(
                     url: url,
                     kind: inferredKind,
-                    expectedAudioChunkHashes: result?.report?.signedAudioChunkHashes.isEmpty == false ? result?.report?.signedAudioChunkHashes : nil
+                    expectedAudioChunkHashes: result?.report.flatMap { $0.isIntact && !$0.signedAudioChunkHashes.isEmpty ? $0.signedAudioChunkHashes : nil }
                 )
             }
             .task { result = await Self.check(url) }

@@ -1,6 +1,6 @@
 # Jackdaw privacy policy
 
-Effective 7 December 2026.
+Effective 8 December 2026.
 
 Jackdaw has no accounts, no analytics, no advertising and no servers of its own. We do not
 collect, receive or store any data about you or anything you capture.
@@ -12,15 +12,16 @@ kept only in Jackdaw's own storage on your iPhone. They are excluded from iCloud
 leave the device only when you share or export them yourself.
 
 - **Signing key.** Created in the Secure Enclave and never exported.
-- **Location.** Off by default. When you turn it on, the position at capture time is written
-  into that capture's signed Content Credentials and nowhere else. If you choose **Open in
+- **Location.** Off by default. When you turn it on, the position at capture time (and, when
+  you are moving, your speed and direction of travel) is written into that capture's signed
+  Content Credentials and nowhere else. If you choose **Open in
   Maps** on an item, Jackdaw asks first and then hands only its coordinates to Apple Maps,
   which loads the area from Apple's servers under Apple's own privacy policy.
 - **Motion and environmental sensors.** The viewfinder level reads the phone's tilt while the
   camera is open and does not store it. If you turn on **Environmental sensors** in
-  Settings › Privacy (off by default), barometric pressure, relative elevation, compass
-  heading and device tilt at shutter release are signed into each capture's Content Credentials
-  and stay on your device unless you export the capture.
+  Settings › Privacy (off by default), air pressure, compass heading and the phone's tilt at
+  shutter release are signed into each capture's Content Credentials and stay on your device
+  unless you export the capture. The sensors run only while the capture screen is open.
 - **Transcription.** Uses Apple's on-device speech recognition. Audio is not sent anywhere.
 - **Clearing.** Deleting an item removes it from the device. "Hold to clear everything" removes
   all items and the signing key.

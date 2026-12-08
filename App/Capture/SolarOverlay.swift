@@ -5,8 +5,9 @@ import SwiftUI
 /// sensors and the framing grid are enabled.
 struct SolarOverlay: View {
     let sensors: SensorProvider
-    let location: CaptureLocation?
-    let heading: HeadingReading?
+    let location: LocationProvider
+    /// Whether location recording is on; the sun's position needs a fix.
+    let showSun: Bool
 
     var body: some View {
         let chips = items
@@ -19,7 +20,7 @@ struct SolarOverlay: View {
                         Text(value)
                             .foregroundStyle(Theme.primary)
                     }
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .font(.caption2.weight(.semibold).monospaced())
                     .padding(.horizontal, 7)
                     .padding(.vertical, 4)
                     .background(.black.opacity(0.6), in: Capsule())
@@ -36,13 +37,13 @@ struct SolarOverlay: View {
 
     private var items: [(String, String)] {
         var out: [(String, String)] = []
-        if let deg = heading?.bestHeading {
+        if let deg = location.latestHeading?.bestHeading {
             out.append(("HDG", String(format: "%.0f° %@", deg, SunCalc.cardinalLabel(for: deg))))
         }
         if let hpa = sensors.barometricPressureHPa {
             out.append(("BARO", String(format: "%.1f hPa", hpa)))
         }
-        if let loc = location {
+        if showSun, let loc = location.current {
             let sun = SunCalc.position(at: Date(), latitude: loc.latitude, longitude: loc.longitude)
             out.append(("SUN", String(format: "%.0f° / %.0f°", sun.azimuthDegrees, sun.altitudeDegrees)))
         }

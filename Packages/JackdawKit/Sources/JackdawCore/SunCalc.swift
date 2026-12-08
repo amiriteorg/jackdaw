@@ -29,34 +29,45 @@ public enum SunCalc {
             return 1.0 / tan(altitudeDegrees * .pi / 180.0)
         }
 
-        public var isDaylight: Bool { altitudeDegrees > 0 }
+        /// Whether any of the sun shows: its upper edge clears the horizon, refraction included
+        /// (the standard sunrise and sunset altitude of -0.833°).
+        public var isDaylight: Bool { altitudeDegrees > -0.833 }
 
         public static func normalizeDegrees(_ degrees: Double) -> Double {
             let mod = degrees.truncatingRemainder(dividingBy: 360.0)
-            return mod < 0 ? mod + 360.0 : (mod == 0 ? 0 : mod)
+            let positive = mod < 0 ? mod + 360.0 : mod
+            // A tiny negative angle rounds up to exactly 360 when shifted.
+            return positive >= 360 || positive == 0 ? 0 : positive
         }
     }
 
     public enum ShadowVerification: Equatable, Sendable {
-        /// Within `toleranceDegrees` (default ±1.5°) of expected solar geometry.
+        /// Within `toleranceDegrees` (default ±5°, about as well as a shadow can be measured by
+        /// hand) of the expected shadow bearing.
         case match(deltaDegrees: Double, expectedBearing: Double)
-        /// Outside strict tolerance but within 10° (e.g., slight terrain slope or perspective).
+        /// Within three times the tolerance: a slope, a leaning object or a rough measurement
+        /// can account for it.
         case close(deltaDegrees: Double, expectedBearing: Double)
-        /// More than 10° off the expected shadow bearing for the claimed time and place.
+        /// Further off than that for the claimed time and place.
         case mismatch(deltaDegrees: Double, expectedBearing: Double)
         /// Sun is below the horizon at the claimed time and place.
         case sunBelowHorizon(altitudeDegrees: Double)
+        /// The sun is nearly overhead: shadows are short and their direction swings quickly, so
+        /// a bearing can't be checked (and the solar azimuth is least accurate there).
+        case indeterminate(altitudeDegrees: Double)
 
         public var summary: String {
             switch self {
             case .match(let delta, _):
-                String(format: "Matches solar geometry (Δ %.1f°)", abs(delta))
+                String(format: "Consistent with the sun's position (%.0f° off)", abs(delta))
             case .close(let delta, _):
-                String(format: "Close to solar geometry (Δ %.1f°)", abs(delta))
+                String(format: "Roughly consistent with the sun's position (%.0f° off)", abs(delta))
             case .mismatch(let delta, _):
-                String(format: "Does not match solar geometry (Δ %.1f°)", abs(delta))
+                String(format: "Not consistent with the sun's position (%.0f° off)", abs(delta))
             case .sunBelowHorizon(let alt):
-                String(format: "Sun below horizon (%.1f°)", alt)
+                String(format: "Sun below the horizon (%.1f°)", alt)
+            case .indeterminate(let alt):
+                String(format: "Sun nearly overhead (%.0f° up): shadow direction can't be checked", alt)
             }
         }
     }
@@ -112,18 +123,21 @@ public enum SunCalc {
         at date: Date,
         latitude: Double,
         longitude: Double,
-        toleranceDegrees: Double = 1.5
+        toleranceDegrees: Double = 5
     ) -> ShadowVerification {
         let sun = position(at: date, latitude: latitude, longitude: longitude)
         guard sun.isDaylight else {
             return .sunBelowHorizon(altitudeDegrees: sun.altitudeDegrees)
+        }
+        guard sun.altitudeDegrees < 75 else {
+            return .indeterminate(altitudeDegrees: sun.altitudeDegrees)
         }
         let expected = sun.shadowBearingDegrees
         let delta = angularDifference(measuredBearing, expected)
         let absDelta = abs(delta)
         if absDelta <= toleranceDegrees {
             return .match(deltaDegrees: delta, expectedBearing: expected)
-        } else if absDelta <= 10.0 {
+        } else if absDelta <= toleranceDegrees * 3 {
             return .close(deltaDegrees: delta, expectedBearing: expected)
         } else {
             return .mismatch(deltaDegrees: delta, expectedBearing: expected)

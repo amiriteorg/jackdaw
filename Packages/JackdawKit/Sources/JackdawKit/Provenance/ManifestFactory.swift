@@ -135,7 +135,8 @@ public enum ManifestFactory {
             "format": format.mimeType,
             "assertions": assertions
         ]
-        let data = try JSONSerialization.data(withJSONObject: manifest, options: [.sortedKeys])
+        let finite = CanonicalJSON.droppingNonFiniteNumbers(manifest) ?? manifest
+        let data = try JSONSerialization.data(withJSONObject: finite, options: [.sortedKeys])
         return String(decoding: data, as: UTF8.self)
     }
 
@@ -192,7 +193,8 @@ public enum ManifestFactory {
                 ]
             ]
         ]
-        let data = try JSONSerialization.data(withJSONObject: manifest, options: [.sortedKeys])
+        let finite = CanonicalJSON.droppingNonFiniteNumbers(manifest) ?? manifest
+        let data = try JSONSerialization.data(withJSONObject: finite, options: [.sortedKeys])
         return String(decoding: data, as: UTF8.self)
     }
 }

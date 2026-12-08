@@ -26,13 +26,13 @@ enum DebugSeed {
             let env: EnvironmentalContext? = place.map { loc in
                 let sun = SunCalc.position(at: when, latitude: loc.latitude, longitude: loc.longitude)
                 return EnvironmentalContext(
-                    monotonicUptimeSeconds: 42_100.5,
                     barometricPressureHPa: 1013.25,
-                    relativeAltitudeMeters: 1.2,
                     headingTrueDegrees: 142.0,
-                    pitchDegrees: -3.5,
+                    pitchDegrees: 86.5,
                     rollDegrees: 0.4,
-                    yawDegrees: 142.0,
+                    yawDegrees: -52.0,
+                    attitudeQuaternion: [0.70, 0.71, 0.02, -0.03],
+                    attitudeReferenceFrame: "xTrueNorthZVertical",
                     solarAltitudeDegrees: sun.altitudeDegrees,
                     solarAzimuthDegrees: sun.azimuthDegrees
                 )
