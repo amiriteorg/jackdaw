@@ -48,6 +48,9 @@ public enum ForensicAnalyzer {
     public struct ForensicMetadata: Hashable, Sendable {
         public let sections: [MetadataSection]
         public let claimedDate: Date?
+        /// False when the file gives a wall-clock time with no UTC offset: `claimedDate` then
+        /// reads that time as UTC, and the real moment is unknown by up to a day.
+        public var claimedDateZoneKnown: Bool = true
         public let claimedLatitude: Double?
         public let claimedLongitude: Double?
         public let software: String?
@@ -98,8 +101,9 @@ public enum ForensicAnalyzer {
         }
         if !general.isEmpty { sections.append(MetadataSection(title: "Image", rows: general)) }
 
-        // TIFF
-        var tiffDate: Date?
+        // TIFF. Its modify date takes its UTC offset from the EXIF OffsetTime tag.
+        let exifDictionary = props[kCGImagePropertyExifDictionary as String] as? [String: Any]
+        var tiffDate: (wallClock: Date, instant: Date?)?
         if let tiff = props[kCGImagePropertyTIFFDictionary as String] as? [String: Any] {
             var rows: [MetadataRow] = []
             for (k, label) in [
@@ -113,15 +117,17 @@ public enum ForensicAnalyzer {
                 if let val = stringify(tiff[k]) {
                     rows.append(MetadataRow(key: label, value: val))
                     if k == (kCGImagePropertyTIFFSoftware as String) { software = val }
-                    if k == (kCGImagePropertyTIFFDateTime as String) { tiffDate = parseEXIFDate(val) }
+                    if k == (kCGImagePropertyTIFFDateTime as String) {
+                        tiffDate = parseEXIFDates(val, offset: exifDictionary?[kCGImagePropertyExifOffsetTime as String] as? String)
+                    }
                 }
             }
             if !rows.isEmpty { sections.append(MetadataSection(title: "TIFF", rows: rows)) }
         }
 
         // EXIF
-        var exifOriginalDate: Date?
-        if let exif = props[kCGImagePropertyExifDictionary as String] as? [String: Any] {
+        var exifOriginalDate: (wallClock: Date, instant: Date?)?
+        if let exif = exifDictionary {
             var rows: [MetadataRow] = []
             for (k, label) in [
                 (kCGImagePropertyExifDateTimeOriginal as String, "Date original"),
@@ -144,19 +150,26 @@ public enum ForensicAnalyzer {
                     rows.append(MetadataRow(key: label, value: val))
                     if k == (kCGImagePropertyExifDateTimeOriginal as String) {
                         let offset = exif[kCGImagePropertyExifOffsetTimeOriginal as String] as? String
-                        exifOriginalDate = parseEXIFDate(val, offset: offset)
+                        exifOriginalDate = parseEXIFDates(val, offset: offset)
                     }
                 }
             }
             if !rows.isEmpty { sections.append(MetadataSection(title: "EXIF", rows: rows)) }
         }
 
-        claimedDate = exifOriginalDate ?? tiffDate
+        let claimed = exifOriginalDate ?? tiffDate
+        claimedDate = claimed.map { $0.instant ?? $0.wallClock }
+        let claimedDateZoneKnown = claimed?.instant != nil
 
-        // Timestamp consistency & editing software warnings
-        if let orig = exifOriginalDate, let mod = tiffDate, abs(mod.timeIntervalSince(orig)) > 60 {
-            let delta = Int(abs(mod.timeIntervalSince(orig)))
+        // Timestamp consistency & editing software warnings. Compare instants when both dates
+        // carry an offset, otherwise the wall-clock times as written.
+        if let orig = exifOriginalDate, let mod = tiffDate {
+            let gap = if let a = orig.instant, let b = mod.instant { abs(b.timeIntervalSince(a)) }
+                      else { abs(mod.wallClock.timeIntervalSince(orig.wallClock)) }
+            if gap > 60 {
+            let delta = Int(gap)
             warnings.append("TIFF ModifyDate differs from EXIF DateTimeOriginal by \(delta)s (file may have been re-saved or edited).")
+            }
         }
         if let sw = software {
             let lowered = sw.lowercased()
@@ -219,7 +232,7 @@ public enum ForensicAnalyzer {
             if !rows.isEmpty { sections.append(MetadataSection(title: "MakerNotes (Apple)", rows: rows)) }
         }
 
-        return ForensicMetadata(
+        var metadata = ForensicMetadata(
             sections: sections,
             claimedDate: claimedDate,
             claimedLatitude: claimedLat,
@@ -227,6 +240,8 @@ public enum ForensicAnalyzer {
             software: software,
             warnings: warnings
         )
+        metadata.claimedDateZoneKnown = claimedDateZoneKnown
+        return metadata
     }
 
     private static func extractVideoMetadata(from url: URL) async -> ForensicMetadata {
@@ -581,6 +596,17 @@ public enum ForensicAnalyzer {
             return String(format: "%.4g", d)
         }
         return "\(value)"
+    }
+
+    /// An EXIF date as written (read as UTC) and, when its offset is known, the real instant.
+    static func parseEXIFDates(_ string: String, offset: String?) -> (wallClock: Date, instant: Date?)? {
+        guard let wallClock = parseEXIFDate(string) else { return nil }
+        guard let offset, !offset.isEmpty else { return (wallClock, nil) }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy:MM:dd HH:mm:ssXXXXX"
+        let written = string.trimmingCharacters(in: .whitespacesAndNewlines) + offset.trimmingCharacters(in: .whitespaces)
+        return (wallClock, formatter.date(from: written))
     }
 
     static func parseEXIFDate(_ string: String, offset: String? = nil) -> Date? {

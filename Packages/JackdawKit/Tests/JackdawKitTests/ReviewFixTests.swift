@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 import Testing
 @testable import JackdawKit
 
@@ -53,5 +54,56 @@ struct CanonicalJSONNumberTests {
         #expect(try CanonicalJSON.encodeString(parsed) == #"{"a":0,"b":1,"c":true,"d":1,"e":false,"f":[0,1]}"#)
         let swift: [String: Any] = ["n": 0, "m": 1.0, "t": true]
         #expect(try CanonicalJSON.encodeString(swift) == #"{"m":1,"n":0,"t":true}"#)
+    }
+}
+
+@Suite("Photo dates and time zones")
+struct PhotoDateTests {
+    func jpeg(tiffDate: String, original: String, offsetOriginal: String?, offset: String?) throws -> URL {
+        let url = try Fixtures.tempDirectory().appendingPathComponent("p.jpg")
+        try Fixtures.image(type: .jpeg, at: url)
+        let source = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
+        let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        var exif: [CFString: Any] = [kCGImagePropertyExifDateTimeOriginal: original]
+        if let offsetOriginal { exif[kCGImagePropertyExifOffsetTimeOriginal] = offsetOriginal }
+        if let offset { exif[kCGImagePropertyExifOffsetTime] = offset }
+        let props: [CFString: Any] = [
+            kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFMake: "Apple", kCGImagePropertyTIFFDateTime: tiffDate], // ImageIO drops a TIFF dictionary holding only a date
+            kCGImagePropertyExifDictionary: exif,
+        ]
+        let out = url.deletingLastPathComponent().appendingPathComponent("dated.jpg")
+        let destination = try #require(CGImageDestinationCreateWithURL(out as CFURL, "public.jpeg" as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, image, props as CFDictionary)
+        #expect(CGImageDestinationFinalize(destination))
+        return out
+    }
+
+    @Test("An untouched photo taken outside UTC raises no edit warning")
+    func outsideUTC() throws {
+        let both = try jpeg(tiffDate: "2026:01:10 14:00:00", original: "2026:01:10 14:00:00", offsetOriginal: "+01:00", offset: "+01:00")
+        let meta = try #require(ForensicAnalyzer.extractImageMetadata(from: both))
+        #expect(meta.warnings.isEmpty, "\(meta.warnings)")
+        #expect(meta.claimedDate == Date(timeIntervalSince1970: 1_768_050_000), "13:00 UTC")
+        #expect(meta.claimedDateZoneKnown)
+
+        let originalOnly = try jpeg(tiffDate: "2026:01:10 14:00:00", original: "2026:01:10 14:00:00", offsetOriginal: "+01:00", offset: nil)
+        #expect(try #require(ForensicAnalyzer.extractImageMetadata(from: originalOnly)).warnings.isEmpty)
+    }
+
+    @Test("A re-save two hours later is still flagged")
+    func resaved() throws {
+        let url = try jpeg(tiffDate: "2026:01:10 16:00:00", original: "2026:01:10 14:00:00", offsetOriginal: "+01:00", offset: "+01:00")
+        let meta = try #require(ForensicAnalyzer.extractImageMetadata(from: url))
+        #expect(meta.warnings.count == 1)
+        #expect(meta.warnings.first?.contains("7200") == true)
+    }
+
+    @Test("Without an offset the claimed time is marked as zone unknown")
+    func noZone() throws {
+        let url = try jpeg(tiffDate: "2026:01:10 14:00:00", original: "2026:01:10 14:00:00", offsetOriginal: nil, offset: nil)
+        let meta = try #require(ForensicAnalyzer.extractImageMetadata(from: url))
+        #expect(meta.warnings.isEmpty)
+        #expect(meta.claimedDate != nil)
+        #expect(!meta.claimedDateZoneKnown)
     }
 }
