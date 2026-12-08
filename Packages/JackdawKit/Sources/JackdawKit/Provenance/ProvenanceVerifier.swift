@@ -101,10 +101,22 @@ public enum ProvenanceVerifier {
         return nil
     }
 
+    /// Checks a file offline. A file can point to a manifest on a server, and the SDK would
+    /// fetch it (and check certificates online) by default, telling that server who opened
+    /// the file and when. Here remote manifests and OCSP are off, and any request the SDK
+    /// still makes is refused, so the timestamp stays the app's only network request.
     public static func verify(fileAt url: URL, mimeType: String) throws -> VerificationReport {
+        try verify(fileAt: url, mimeType: mimeType, httpResolver: { _ in throw URLError(.notConnectedToInternet) })
+    }
+
+    static let offlineSettings = #"{"version":1,"verify":{"remote_manifest_fetch":false,"ocsp_fetch":false}}"#
+
+    static func verify(fileAt url: URL, mimeType: String,
+                       httpResolver: @escaping @Sendable (HTTPRequest) throws -> HTTPResponse) throws -> VerificationReport {
         let json: String
         do {
-            let reader = try Reader(format: mimeType, stream: try Stream(readFrom: url))
+            let context = try C2PAContext(settings: C2PASettings(json: offlineSettings), httpResolver: httpResolver)
+            let reader = try Reader(context: context, format: mimeType, stream: try Stream(readFrom: url))
             json = try reader.json()
         } catch let error as C2PAError {
             if case .api(let message) = error, message.contains("JumbfNotFound") || message.contains("ManifestNotFound") {
