@@ -73,9 +73,12 @@ struct EvidenceDetailView: View {
                 ForensicInspectorView(
                     url: model.mediaURL(for: item),
                     kind: item.kind,
-                    initialDate: item.createdAt,
+                    // A copy's own date is when it was made, not when the scene was captured.
+                    initialDate: item.derivedFrom == nil ? item.createdAt : nil,
                     initialLocation: item.derivedFrom == nil ? item.location : nil,
-                    expectedAudioChunkHashes: report?.signedAudioChunkHashes.isEmpty == false ? report?.signedAudioChunkHashes : item.audioChunkHashes
+                    // Only hashes read from a manifest whose signature checks out: the local
+                    // record is not signed, and a broken manifest vouches for nothing.
+                    expectedAudioChunkHashes: report.flatMap { $0.isIntact && !$0.signedAudioChunkHashes.isEmpty ? $0.signedAudioChunkHashes : nil }
                 )
             }
             .toolbar {
@@ -247,7 +250,7 @@ struct EvidenceDetailView: View {
             HStack {
                 Eyebrow("Sensors & solar")
                 Spacer()
-                Eyebrow(report?.hasSensorAssertion == true ? "signed" : "recorded")
+                Eyebrow(report?.hasSensorAssertion == true && report?.isIntact == true ? "signed" : "recorded")
             }
             FactTable(rows: rows, monoValues: true)
         }
@@ -259,7 +262,7 @@ struct EvidenceDetailView: View {
             HStack {
                 Eyebrow("Capture")
                 Spacer()
-                Eyebrow("signed")
+                Eyebrow(report.isIntact ? "signed" : "not verified")
             }
             FactTable(rows: Self.captureRows(report.signedCaptureSettings, device: report.signedDeviceModel), monoValues: true)
         }

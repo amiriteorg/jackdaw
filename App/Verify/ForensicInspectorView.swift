@@ -1,15 +1,18 @@
+import ImageIO
 import JackdawKit
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// Local forensic media inspector: deep EXIF/TIFF/IPTC/GPS metadata with anomaly checks,
-/// Error Level Analysis (ELA), 2D high-frequency noise residual mapping, interactive
-/// SunCalc shadow-azimuth protractor, video keyframe extraction, and WAV chunk checks.
+/// Error Level Analysis (ELA), 2D high-frequency noise residual mapping, a solar shadow
+/// check, evenly spaced video frames, and WAV chunk checks.
 struct ForensicInspectorView: View {
     let url: URL
     let kind: EvidenceItem.Kind
     var initialDate: Date?
     var initialLocation: CaptureLocation?
+    /// Chunk hashes read from a manifest whose signature checks out; nil when there are none.
     var expectedAudioChunkHashes: [String]?
 
     @Environment(\.dismiss) private var dismiss
@@ -20,14 +23,22 @@ struct ForensicInspectorView: View {
     // Visual forensics (photos)
     @State private var visualMode: VisualMode = .ela
     @State private var elaQuality: Double = 0.90
+    @State private var isJPEG: Bool?
     @State private var elaMap: ForensicAnalyzer.ForensicImageMap?
+    /// The re-save quality `elaMap` was made at.
+    @State private var elaMapQuality: Double?
+    @State private var elaImage: UIImage?
+    @State private var elaError: String?
+    @State private var computingELA = false
     @State private var noiseMap: ForensicAnalyzer.ForensicImageMap?
+    @State private var noiseImage: UIImage?
+    @State private var noiseError: String?
     @State private var originalPreview: UIImage?
-    @State private var computingVisual = false
-    @State private var visualError: String?
+    @State private var previewFailed = false
 
-    // Video keyframes
+    // Video frames
     @State private var keyframes: [ForensicAnalyzer.VideoKeyframe] = []
+    @State private var keyframeImages: [Int: UIImage] = [:]
     @State private var loadingKeyframes = false
     @State private var shareKeyframeURL: URL?
 
@@ -36,11 +47,14 @@ struct ForensicInspectorView: View {
     @State private var computedAudioChunks: [String] = []
     @State private var loadingAudio = false
 
-    // Solar shadow verifier
+    // Solar shadow check
     @State private var solarDate = Date()
+    @State private var solarZone = TimeZone.current
+    @State private var zoneUnknown = false
     @State private var latitudeText = ""
     @State private var longitudeText = ""
-    @State private var measuredShadowBearing: Double = 180.0
+    /// nil until the user sets it: no verdict before a measurement.
+    @State private var measuredShadowBearing: Double?
     @State private var solarSeeded = false
 
     enum Tab: String, CaseIterable, Identifiable {
@@ -55,6 +69,13 @@ struct ForensicInspectorView: View {
         case ela = "ELA"
         case noise = "Noise"
         var id: String { rawValue }
+    }
+
+    /// What the ELA task depends on; a change cancels the run in flight.
+    private struct ELARequest: Equatable {
+        var tab: Tab
+        var quality: Double
+        var isJPEG: Bool?
     }
 
     private var availableTabs: [Tab] {
@@ -93,17 +114,21 @@ struct ForensicInspectorView: View {
                     Button("Done") { dismiss() }
                 }
             }
-            .sheet(item: $shareKeyframeURL) { shareURL in
+            .sheet(item: $shareKeyframeURL, onDismiss: removeSharedKeyframe) { shareURL in
                 ShareSheet(items: [shareURL])
             }
             .task {
                 await loadMetadata()
                 seedSolarDefaults()
             }
+            // Structured tasks: SwiftUI cancels them when the tab changes or the sheet closes,
+            // and a cancelled run never writes its result.
             .task(id: tab) {
                 if tab == .analysis { await loadAnalysis() }
-                if tab == .solar, kind == .photo, originalPreview == nil {
-                    originalPreview = await loadPhotoPreview()
+            }
+            .task(id: ELARequest(tab: tab, quality: elaQuality, isJPEG: isJPEG)) {
+                if tab == .analysis, kind == .photo, isJPEG == true, elaMapQuality != elaQuality {
+                    await computeELA(quality: elaQuality)
                 }
             }
         }
@@ -127,6 +152,7 @@ struct ForensicInspectorView: View {
                         Eyebrow("Anomalies")
                         Spacer()
                         Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.attention)
+                            .accessibilityHidden(true)
                     }
                     ForEach(metadata.warnings, id: \.self) { warning in
                         Text(warning)
@@ -167,104 +193,106 @@ struct ForensicInspectorView: View {
         }
     }
 
+    private var visualModes: [VisualMode] {
+        isJPEG == false ? [.original, .noise] : VisualMode.allCases
+    }
+
     @ViewBuilder private var photoAnalysis: some View {
         Card {
             HStack {
                 Eyebrow("Pixel forensics")
                 Spacer()
-                if computingVisual { ProgressView().controlSize(.small) }
+                if computingELA && visualMode == .ela { ProgressView().controlSize(.small) }
             }
             Picker("Map", selection: $visualMode) {
-                ForEach(VisualMode.allCases) { Text($0.rawValue).tag($0) }
+                ForEach(visualModes) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
 
             if visualMode == .ela {
-                HStack {
+                VStack(alignment: .leading, spacing: 6) {
                     Text("Re-save quality")
                         .font(.caption)
                         .foregroundStyle(Theme.secondary)
-                    Spacer()
-                    Picker("ELA quality", selection: $elaQuality) {
+                    Picker("Re-save quality", selection: $elaQuality) {
                         Text("75%").tag(0.75)
                         Text("90%").tag(0.90)
                         Text("95%").tag(0.95)
                     }
                     .pickerStyle(.segmented)
-                    .frame(width: 180)
-                }
-                .onChange(of: elaQuality) { _, _ in
-                    Task { await computeELA() }
                 }
             }
 
-            if let image = displayedForensicImage {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .accessibilityLabel("\(visualMode.rawValue) forensic preview")
-            } else if let visualError {
-                Text(visualError).font(.footnote).foregroundStyle(Theme.live)
-            } else {
-                HStack {
-                    ProgressView()
-                    Text("Computing \(visualMode.rawValue) map…").font(.footnote).foregroundStyle(Theme.secondary)
-                }
-                .frame(maxWidth: .infinity, minHeight: 160)
-            }
+            visualContent
 
             if visualMode == .ela, let elaMap {
                 FactTable(rows: [
-                    ("Resolution", "\(elaMap.width) × \(elaMap.height)"),
+                    ("Analysed at", "\(elaMap.analysedWidth) × \(elaMap.analysedHeight)"),
                     ("Mean ELA intensity", String(format: "%.1f / 255", elaMap.meanIntensity)),
                     ("Peak raw delta", "\(elaMap.peakRawDifference)")
                 ], monoValues: true)
             } else if visualMode == .noise, let noiseMap {
                 FactTable(rows: [
-                    ("Resolution", "\(noiseMap.width) × \(noiseMap.height)"),
+                    ("Analysed at", "\(noiseMap.analysedWidth) × \(noiseMap.analysedHeight)"),
                     ("Mean residual", String(format: "%.1f / 255", noiseMap.meanIntensity)),
                     ("Peak high-pass", "\(noiseMap.peakRawDifference)")
                 ], monoValues: true)
             }
 
-            Text("Forensic aid only: ELA and high-frequency noise maps expose local compression or smoothing differences, not a definitive proof of editing or AI generation. Re-compressed social media images often show uniform artifacts.")
+            Text("Forensic aid only: ELA and high-frequency noise maps expose local compression or smoothing differences, not proof of editing or AI generation. Re-compressed social media images often show uniform artifacts. Each map pixel shows the strongest response in the area it covers.")
                 .font(.caption)
                 .foregroundStyle(Theme.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private var displayedForensicImage: UIImage? {
-        switch visualMode {
-        case .original: originalPreview
-        case .ela: elaMap.flatMap { UIImage(data: $0.pngData) }
-        case .noise: noiseMap.flatMap { UIImage(data: $0.pngData) }
+    @ViewBuilder private var visualContent: some View {
+        let (image, error): (UIImage?, String?) = switch visualMode {
+        case .original: (originalPreview, previewFailed ? "This file couldn't be read as an image." : nil)
+        case .ela: (elaImage, elaError)
+        case .noise: (noiseImage, noiseError)
+        }
+        if let image {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFit()
+                .frame(maxWidth: .infinity)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .accessibilityLabel("\(visualMode.rawValue) map of the photo")
+        } else if let error {
+            Text(error).font(.footnote).foregroundStyle(Theme.live)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            HStack {
+                ProgressView()
+                Text("Computing \(visualMode.rawValue) map…").font(.footnote).foregroundStyle(Theme.secondary)
+            }
+            .frame(maxWidth: .infinity, minHeight: 160)
         }
     }
 
     @ViewBuilder private var videoAnalysis: some View {
         Card {
             HStack {
-                Eyebrow("Keyframes")
+                Eyebrow("Frames")
                 Spacer()
                 if loadingKeyframes { ProgressView().controlSize(.small) }
                 else if !keyframes.isEmpty { Eyebrow("\(keyframes.count) frames") }
             }
             if keyframes.isEmpty && !loadingKeyframes {
-                Text("Could not extract keyframes from this video.")
+                Text("Could not extract frames from this video.")
                     .font(.footnote)
                     .foregroundStyle(Theme.secondary)
             } else {
                 ForEach(keyframes) { frame in
                     HStack(spacing: 12) {
-                        if let ui = UIImage(data: frame.jpegData) {
+                        if let ui = keyframeImages[frame.id] {
                             Image(uiImage: ui)
                                 .resizable()
                                 .scaledToFill()
                                 .frame(width: 84, height: 56)
                                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .accessibilityHidden(true)
                         }
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Frame \(frame.id + 1) · \(CaptureScreen.clock(frame.timestampSeconds))")
@@ -273,6 +301,7 @@ struct ForensicInspectorView: View {
                             Text(frame.sha256.prefix(24).uppercased() + "…")
                                 .font(Theme.mono(.caption2))
                                 .foregroundStyle(Theme.secondary)
+                                .accessibilityLabel("SHA-256 begins \(frame.sha256.prefix(8).uppercased())")
                             Text("\(frame.width) × \(frame.height)")
                                 .font(.caption2)
                                 .foregroundStyle(Theme.tertiary)
@@ -282,10 +311,10 @@ struct ForensicInspectorView: View {
                             shareKeyframe(frame)
                         } label: {
                             Image(systemName: "square.and.arrow.up")
-                                .frame(width: 36, height: 36)
+                                .frame(width: 44, height: 44)
                                 .background(Theme.raised, in: Circle())
                         }
-                        .accessibilityLabel("Share keyframe \(frame.id + 1)")
+                        .accessibilityLabel("Share frame \(frame.id + 1)")
                     }
                     .padding(.vertical, 4)
                     if frame.id < keyframes.count - 1 {
@@ -293,120 +322,131 @@ struct ForensicInspectorView: View {
                     }
                 }
             }
-            Text("Use individual keyframes and their SHA-256 digests to cross-check recycled clips or run reverse-image searches.")
+            Text("Evenly spaced frames, for reverse-image searches and for citing a moment. Each SHA-256 identifies this exported JPEG only; another export of the same moment gives a different hash.")
                 .font(.caption)
                 .foregroundStyle(Theme.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
+
+    /// Spans listed before the rest are summed up; a long recording has hundreds.
+    private static let listedSpans = 60
 
     @ViewBuilder private var audioAnalysis: some View {
         Card {
             HStack {
-                Eyebrow("Acoustic integrity (5s PCM chunks)")
+                Eyebrow("Acoustic integrity (5 s PCM spans)")
                 Spacer()
                 if loadingAudio { ProgressView().controlSize(.small) }
             }
             if let verification = audioVerification {
                 switch verification {
                 case .intact(let chunks):
-                    Label("All \(chunks) PCM chunks match signed manifest hashes.", systemImage: "checkmark.seal.fill")
+                    Label("All \(chunks) spans match the hashes signed in this file's Content Credentials.", systemImage: "checkmark.seal.fill")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(Theme.intact)
                 case .tampered(let mismatched, let total):
-                    Label("Mismatch in chunk(s) \(mismatched.map { "#\($0 + 1)" }.joined(separator: ", ")) of \(total).", systemImage: "xmark.seal.fill")
+                    Label("Changed span\(mismatched.count == 1 ? "" : "s"): \(mismatched.map { "#\($0 + 1)" }.joined(separator: ", ")) of \(total).", systemImage: "xmark.seal.fill")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(Theme.live)
                 case .chunkCountChanged(let expected, let actual):
-                    Label("Chunk count changed: expected \(expected), found \(actual).", systemImage: "exclamationmark.triangle.fill")
+                    Label("Length changed: \(expected) spans signed, \(actual) found.", systemImage: "exclamationmark.triangle.fill")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(Theme.live)
                 }
             } else if !computedAudioChunks.isEmpty {
-                Text("Computed \(computedAudioChunks.count) raw PCM chunk hash\(computedAudioChunks.count == 1 ? "" : "es") (no signed chunk list in this file to compare against).")
+                Text("Computed \(computedAudioChunks.count) raw PCM span hash\(computedAudioChunks.count == 1 ? "" : "es"). There are no verified signed hashes to compare them with.")
                     .font(.footnote)
                     .foregroundStyle(Theme.secondary)
             } else if !loadingAudio {
-                Text("PCM chunk hashing applies to uncompressed WAV recordings.")
+                Text("PCM span hashing applies to uncompressed WAV recordings.")
                     .font(.footnote)
                     .foregroundStyle(Theme.secondary)
             }
 
             if !computedAudioChunks.isEmpty {
                 FactTable(
-                    rows: computedAudioChunks.enumerated().map { index, hash in
-                        let start = Int(Double(index) * AcousticIntegrity.defaultChunkSeconds)
-                        let end = start + Int(AcousticIntegrity.defaultChunkSeconds)
-                        return ("\(start)s–\(end)s", String(hash.prefix(20)).uppercased())
+                    rows: computedAudioChunks.prefix(Self.listedSpans).enumerated().map { index, hash in
+                        let start = Double(index) * AcousticIntegrity.defaultChunkSeconds
+                        let label = index == computedAudioChunks.count - 1
+                            ? "From \(CaptureScreen.clock(start))"
+                            : "\(CaptureScreen.clock(start))–\(CaptureScreen.clock(start + AcousticIntegrity.defaultChunkSeconds))"
+                        return (label, String(hash.prefix(20)).uppercased())
                     },
                     monoValues: true
                 )
+                if computedAudioChunks.count > Self.listedSpans {
+                    Text("And \(computedAudioChunks.count - Self.listedSpans) more spans.")
+                        .font(.caption)
+                        .foregroundStyle(Theme.secondary)
+                }
             }
         }
     }
 
-    // MARK: - Solar Shadow Verifier Tab
+    // MARK: - Solar Shadow Tab
+
+    private func coordinate(_ text: String, limit: Double) -> Double? {
+        guard let value = Double(text.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")),
+              value.isFinite, abs(value) <= limit else { return nil }
+        return value
+    }
 
     @ViewBuilder private var solarTab: some View {
-        let lat = Double(latitudeText.replacingOccurrences(of: ",", with: "."))
-        let lon = Double(longitudeText.replacingOccurrences(of: ",", with: "."))
-        let sun = (lat != nil && lon != nil) ? SunCalc.position(at: solarDate, latitude: lat!, longitude: lon!) : nil
-        let verdict = (lat != nil && lon != nil)
-            ? SunCalc.verifyShadow(measuredBearing: measuredShadowBearing, at: solarDate, latitude: lat!, longitude: lon!)
-            : nil
+        let lat = coordinate(latitudeText, limit: 90)
+        let lon = coordinate(longitudeText, limit: 180)
+        let place = lat.flatMap { lat in lon.map { (lat, $0) } }
+        let sun = place.map { SunCalc.position(at: solarDate, latitude: $0.0, longitude: $0.1) }
 
         Card {
             Eyebrow("Claimed time & place")
-            DatePicker("Capture time (UTC/local)", selection: $solarDate)
+            DatePicker("Capture time (\(solarZone.abbreviation(for: solarDate) ?? solarZone.identifier))", selection: $solarDate)
                 .font(.subheadline)
+                .environment(\.timeZone, solarZone)
+            if zoneUnknown {
+                Text("The file gives a time without a time zone. It is shown as written; set it to the local time where the photo was taken.")
+                    .font(.caption)
+                    .foregroundStyle(Theme.attention)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Latitude").font(.caption).foregroundStyle(Theme.secondary)
-                    TextField("52.516275", text: $latitudeText)
-                        .keyboardType(.numbersAndPunctuation)
-                        .font(Theme.mono(.subheadline))
-                        .padding(8)
-                        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 8))
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Longitude").font(.caption).foregroundStyle(Theme.secondary)
-                    TextField("13.377704", text: $longitudeText)
-                        .keyboardType(.numbersAndPunctuation)
-                        .font(Theme.mono(.subheadline))
-                        .padding(8)
-                        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 8))
-                }
+                coordinateField("Latitude", placeholder: "52.516275", text: $latitudeText, valid: lat != nil)
+                coordinateField("Longitude", placeholder: "13.377704", text: $longitudeText, valid: lon != nil)
             }
         }
 
-        if let sun, let verdict {
+        if let sun, let place {
+            let verdict = measuredShadowBearing.map {
+                SunCalc.verifyShadow(measuredBearing: $0, at: solarDate, latitude: place.0, longitude: place.1)
+            }
             Card {
                 HStack {
                     Eyebrow("Solar geometry")
                     Spacer()
-                    verdictPill(verdict)
+                    if let verdict { verdictPill(verdict) }
                 }
                 FactTable(rows: [
                     ("Sun azimuth", String(format: "%.1f° (%@)", sun.azimuthDegrees, SunCalc.cardinalLabel(for: sun.azimuthDegrees))),
                     ("Sun altitude", String(format: "%.1f°", sun.altitudeDegrees)),
                     ("Expected shadow", String(format: "%.1f° (%@)", sun.shadowBearingDegrees, SunCalc.cardinalLabel(for: sun.shadowBearingDegrees))),
                     ("Shadow length", sun.shadowLengthRatio.map { String(format: "%.2f× object height", $0) } ?? "Sun below horizon"),
-                    ("Measured shadow", String(format: "%.1f° (%@)", measuredShadowBearing, SunCalc.cardinalLabel(for: measuredShadowBearing)))
+                    ("Measured shadow", measuredShadowBearing.map { String(format: "%.0f° (%@)", $0, SunCalc.cardinalLabel(for: $0)) } ?? "Not set")
                 ], monoValues: true)
-                Text(verdict.summary)
+                Text(verdict?.summary ?? "Set the shadow's bearing below to compare it with the sun.")
                     .font(.footnote.weight(.medium))
-                    .foregroundStyle(verdictColor(verdict))
+                    .foregroundStyle(verdict.map(verdictColor) ?? Theme.secondary)
             }
 
             Card {
-                Eyebrow("Shadow protractor")
-                ShadowProtractorCanvas(
-                    image: originalPreview,
+                Eyebrow("Shadow bearing")
+                ShadowCompass(
                     sunAzimuth: sun.azimuthDegrees,
                     expectedShadow: sun.shadowBearingDegrees,
                     measuredShadow: $measuredShadowBearing
                 )
                 .frame(height: 260)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
@@ -414,46 +454,72 @@ struct ForensicInspectorView: View {
                             .font(.caption)
                             .foregroundStyle(Theme.secondary)
                         Spacer()
-                        Text(String(format: "%.1f°", measuredShadowBearing))
+                        Text(measuredShadowBearing.map { String(format: "%.0f°", $0) } ?? "—")
                             .font(Theme.mono(.caption))
                             .foregroundStyle(Theme.attention)
                     }
-                    Slider(value: $measuredShadowBearing, in: 0...359.5, step: 0.5)
-                        .tint(Theme.attention)
-                        .accessibilityLabel("Measured shadow bearing")
+                    Slider(value: Binding(
+                        get: { measuredShadowBearing ?? sun.shadowBearingDegrees },
+                        set: { measuredShadowBearing = ($0).rounded() }
+                    ), in: 0...359, step: 1)
+                    .tint(Theme.attention)
+                    .accessibilityLabel("Measured shadow bearing")
+                    .accessibilityValue(measuredShadowBearing.map {
+                        "\(Int($0)) degrees, \(SunCalc.cardinalLabel(for: $0))"
+                    } ?? "Not set")
                 }
-                Text("Align the amber ray with the compass bearing of a visible ground shadow. Within ±1.5° is a strict match.")
+                Text("North is up on this dial; it is a compass, not the photo. Find the compass bearing a vertical object's shadow points along (at the scene, or from a map of it) and set it here. Within ±5° is consistent: a hand measurement can't be more exact.")
                     .font(.caption)
                     .foregroundStyle(Theme.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         } else {
             Card {
                 Eyebrow("Solar geometry")
-                Text("Enter decimal latitude and longitude above to compute expected solar altitude, azimuth, and shadow bearing.")
+                Text("Enter decimal latitude (−90 to 90) and longitude (−180 to 180) above to compute the sun's position and the expected shadow bearing.")
                     .font(.footnote)
                     .foregroundStyle(Theme.secondary)
             }
         }
     }
 
+    private func coordinateField(_ title: String, placeholder: String, text: Binding<String>, valid: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.caption).foregroundStyle(Theme.secondary)
+            TextField(placeholder, text: text)
+                .keyboardType(.numbersAndPunctuation)
+                .font(Theme.mono(.subheadline))
+                .padding(8)
+                .background(Theme.raised, in: RoundedRectangle(cornerRadius: 8))
+                .overlay {
+                    if !valid && !text.wrappedValue.isEmpty {
+                        RoundedRectangle(cornerRadius: 8).stroke(Theme.live, lineWidth: 1)
+                    }
+                }
+                .accessibilityLabel(title)
+                .accessibilityHint(!valid && !text.wrappedValue.isEmpty ? "Out of range" : "")
+        }
+    }
+
     private func verdictColor(_ verdict: SunCalc.ShadowVerification) -> Color {
         switch verdict {
         case .match: Theme.intact
-        case .close: Theme.attention
+        case .close, .indeterminate: Theme.attention
         case .mismatch, .sunBelowHorizon: Theme.live
         }
     }
 
     private func verdictPill(_ verdict: SunCalc.ShadowVerification) -> some View {
         let label: String = switch verdict {
-        case .match: "MATCH"
-        case .close: "CLOSE"
-        case .mismatch: "MISMATCH"
+        case .match: "CONSISTENT"
+        case .close: "ROUGHLY"
+        case .mismatch: "INCONSISTENT"
         case .sunBelowHorizon: "NIGHT"
+        case .indeterminate: "OVERHEAD"
         }
         let color = verdictColor(verdict)
         return Text(label)
-            .font(.system(size: 11, weight: .bold, design: .monospaced))
+            .font(.caption2.weight(.bold).monospaced())
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .foregroundStyle(color)
@@ -471,69 +537,119 @@ struct ForensicInspectorView: View {
     private func seedSolarDefaults() {
         guard !solarSeeded else { return }
         solarSeeded = true
-        if let date = initialDate ?? metadata?.claimedDate {
+        if let date = initialDate {
             solarDate = date
+        } else if let claimed = metadata?.claimedDate {
+            solarDate = claimed
+            if metadata?.claimedDateZoneKnown == false {
+                // The time was read as if UTC; show it in UTC so it reads as written.
+                solarZone = TimeZone(identifier: "UTC") ?? .current
+                zoneUnknown = true
+            }
         }
+        // Never overwrite coordinates the user typed while the metadata loaded.
+        guard latitudeText.isEmpty, longitudeText.isEmpty else { return }
         if let loc = initialLocation {
             latitudeText = String(format: "%.6f", loc.latitude)
             longitudeText = String(format: "%.6f", loc.longitude)
-            let sun = SunCalc.position(at: solarDate, latitude: loc.latitude, longitude: loc.longitude)
-            measuredShadowBearing = (sun.shadowBearingDegrees * 2).rounded() / 2
         } else if let lat = metadata?.claimedLatitude, let lon = metadata?.claimedLongitude {
             latitudeText = String(format: "%.6f", lat)
             longitudeText = String(format: "%.6f", lon)
-            let sun = SunCalc.position(at: solarDate, latitude: lat, longitude: lon)
-            measuredShadowBearing = (sun.shadowBearingDegrees * 2).rounded() / 2
         }
     }
 
     private func loadAnalysis() async {
         switch kind {
         case .photo:
-            if originalPreview == nil { originalPreview = await loadPhotoPreview() }
-            if elaMap == nil { await computeELA() }
-            if noiseMap == nil { await computeNoise() }
+            let fileURL = url
+            if isJPEG == nil {
+                let jpeg = await Task.detached(priority: .userInitiated) { () -> Bool in
+                    guard let source = CGImageSourceCreateWithURL(fileURL as CFURL, nil) else { return false }
+                    return (CGImageSourceGetType(source) as String?) == UTType.jpeg.identifier
+                }.value
+                guard !Task.isCancelled else { return }
+                isJPEG = jpeg
+                if !jpeg, visualMode == .ela { visualMode = .noise }
+            }
+            if originalPreview == nil, !previewFailed {
+                let preview = await loadPhotoPreview()
+                guard !Task.isCancelled else { return }
+                originalPreview = preview
+                previewFailed = preview == nil
+            }
+            if noiseMap == nil, noiseError == nil {
+                do {
+                    let map = try await Task.detached(priority: .userInitiated) {
+                        try ForensicAnalyzer.noiseResidualMap(fileAt: fileURL)
+                    }.value
+                    guard !Task.isCancelled else { return }
+                    noiseMap = map
+                    noiseImage = Self.upright(map)
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    noiseError = error.localizedDescription
+                }
+            }
         case .video:
             guard keyframes.isEmpty, !loadingKeyframes else { return }
             loadingKeyframes = true
-            keyframes = (try? await ForensicAnalyzer.extractKeyframes(from: url, maxCount: 8)) ?? []
-            loadingKeyframes = false
+            defer { loadingKeyframes = false }
+            let frames = (try? await ForensicAnalyzer.extractKeyframes(from: url, maxCount: 8)) ?? []
+            guard !Task.isCancelled else { return }
+            keyframes = frames
+            keyframeImages = Dictionary(uniqueKeysWithValues: frames.compactMap { frame in
+                UIImage(data: frame.jpegData).map { (frame.id, $0) }
+            })
         case .audio:
             guard computedAudioChunks.isEmpty, !loadingAudio else { return }
             loadingAudio = true
+            defer { loadingAudio = false }
             let fileURL = url
-            let expected = expectedAudioChunkHashes
-            let result = await Task.detached(priority: .userInitiated) { () -> ([String], AcousticIntegrity.Verification?) in
-                let hashes = (try? AcousticIntegrity.chunkHashes(ofWAVAt: fileURL)) ?? []
-                let verification = expected.flatMap { hashes.isEmpty ? nil : (try? AcousticIntegrity.verify(wavAt: fileURL, expectedHashes: $0)) }
-                return (hashes, verification)
+            let hashes = await Task.detached(priority: .userInitiated) {
+                (try? AcousticIntegrity.chunkHashes(ofWAVAt: fileURL)) ?? []
             }.value
-            computedAudioChunks = result.0
-            audioVerification = result.1
-            loadingAudio = false
+            guard !Task.isCancelled else { return }
+            computedAudioChunks = hashes
+            if let expected = expectedAudioChunkHashes, !hashes.isEmpty {
+                audioVerification = AcousticIntegrity.compare(hashes, to: expected)
+            }
         }
     }
 
-    private func computeELA() async {
-        computingVisual = true
-        visualError = nil
+    private func computeELA(quality: Double) async {
+        computingELA = true
+        defer { computingELA = false }
+        elaError = nil
         let fileURL = url
-        let q = elaQuality
         do {
-            elaMap = try await Task.detached(priority: .userInitiated) {
-                try ForensicAnalyzer.errorLevelAnalysis(fileAt: fileURL, quality: q)
+            let map = try await Task.detached(priority: .userInitiated) {
+                try ForensicAnalyzer.errorLevelAnalysis(fileAt: fileURL, quality: quality)
             }.value
+            // A newer quality or a closed sheet cancelled this run: its result is stale.
+            guard !Task.isCancelled else { return }
+            elaMap = map
+            elaMapQuality = quality
+            elaImage = Self.upright(map)
         } catch {
-            visualError = error.localizedDescription
+            guard !Task.isCancelled else { return }
+            elaError = error.localizedDescription
         }
-        computingVisual = false
     }
 
-    private func computeNoise() async {
-        let fileURL = url
-        noiseMap = try? await Task.detached(priority: .userInitiated) {
-            try ForensicAnalyzer.noiseResidualMap(fileAt: fileURL)
-        }.value
+    /// The map turned the way the photo is shown; the analysis runs on the stored pixels.
+    private static func upright(_ map: ForensicAnalyzer.ForensicImageMap) -> UIImage? {
+        guard let image = UIImage(data: map.pngData)?.cgImage else { return nil }
+        let orientation: UIImage.Orientation = switch map.orientation {
+        case 2: .upMirrored
+        case 3: .down
+        case 4: .downMirrored
+        case 5: .leftMirrored
+        case 6: .right
+        case 7: .rightMirrored
+        case 8: .left
+        default: .up
+        }
+        return UIImage(cgImage: image, scale: 1, orientation: orientation)
     }
 
     private func loadPhotoPreview() async -> UIImage? {
@@ -552,87 +668,83 @@ struct ForensicInspectorView: View {
     private func shareKeyframe(_ frame: ForensicAnalyzer.VideoKeyframe) {
         let temp = FileManager.default.temporaryDirectory
             .appendingPathComponent("export-keyframe-\(frame.id + 1)-\(frame.sha256.prefix(8)).jpg")
-        if (try? frame.jpegData.write(to: temp, options: .atomic)) != nil {
+        if (try? frame.jpegData.write(to: temp, options: [.atomic, .completeFileProtection])) != nil {
             shareKeyframeURL = temp
+        }
+    }
+
+    /// The frame was a copy for the share sheet only; don't leave it in temporary storage.
+    private func removeSharedKeyframe() {
+        let temp = FileManager.default.temporaryDirectory
+        if let files = try? FileManager.default.contentsOfDirectory(at: temp, includingPropertiesForKeys: nil) {
+            for file in files where file.lastPathComponent.hasPrefix("export-keyframe-") {
+                try? FileManager.default.removeItem(at: file)
+            }
         }
     }
 }
 
-/// Interactive compass & shadow-ray overlay on top of a photo (or dark compass dial).
-private struct ShadowProtractorCanvas: View {
-    let image: UIImage?
+/// A north-up compass: the sun's direction, the expected shadow, and the measured shadow,
+/// which can be dragged.
+private struct ShadowCompass: View {
     let sunAzimuth: Double
     let expectedShadow: Double
-    @Binding var measuredShadow: Double
+    @Binding var measuredShadow: Double?
 
     var body: some View {
         GeometryReader { geo in
             let center = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
             let radius = min(geo.size.width, geo.size.height) * 0.42
             ZStack {
-                if let image {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .clipped()
-                        .opacity(0.45)
-                } else {
-                    Color.black
-                }
+                Color.black
 
                 Canvas { ctx, size in
                     let c = CGPoint(x: size.width / 2, y: size.height / 2)
                     let r = min(size.width, size.height) * 0.42
 
-                    // Compass ring
                     let circle = Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
                     ctx.stroke(circle, with: .color(.white.opacity(0.35)), lineWidth: 1)
 
-                    // Helper to map compass bearing (0° = top/North, clockwise) to screen point
+                    // Compass bearing (0° = up/North, clockwise) to a point on screen.
                     func point(bearing: Double, length: CGFloat) -> CGPoint {
                         let rad = (bearing - 90.0) * .pi / 180.0
                         return CGPoint(x: c.x + cos(rad) * length, y: c.y + sin(rad) * length)
                     }
 
-                    // Sun vector (dashed white)
                     var sunPath = Path()
                     sunPath.move(to: c)
                     sunPath.addLine(to: point(bearing: sunAzimuth, length: r * 0.85))
                     ctx.stroke(sunPath, with: .color(.white.opacity(0.65)), style: StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
 
-                    // Expected shadow bearing (green)
                     var expectedPath = Path()
                     expectedPath.move(to: c)
                     expectedPath.addLine(to: point(bearing: expectedShadow, length: r))
                     ctx.stroke(expectedPath, with: .color(Theme.intact), lineWidth: 2)
 
-                    // Measured shadow bearing (amber, interactive)
-                    var measuredPath = Path()
-                    measuredPath.move(to: c)
-                    measuredPath.addLine(to: point(bearing: measuredShadow, length: r))
-                    ctx.stroke(measuredPath, with: .color(Theme.attention), lineWidth: 3)
-
-                    let tip = point(bearing: measuredShadow, length: r)
-                    let knob = Path(ellipseIn: CGRect(x: tip.x - 6, y: tip.y - 6, width: 12, height: 12))
-                    ctx.fill(knob, with: .color(Theme.attention))
+                    if let measuredShadow {
+                        var measuredPath = Path()
+                        measuredPath.move(to: c)
+                        measuredPath.addLine(to: point(bearing: measuredShadow, length: r))
+                        ctx.stroke(measuredPath, with: .color(Theme.attention), lineWidth: 3)
+                        let tip = point(bearing: measuredShadow, length: r)
+                        ctx.fill(Path(ellipseIn: CGRect(x: tip.x - 6, y: tip.y - 6, width: 12, height: 12)), with: .color(Theme.attention))
+                    }
                 }
                 .gesture(DragGesture(minimumDistance: 0).onChanged { value in
                     let dx = value.location.x - center.x
                     let dy = value.location.y - center.y
                     var deg = atan2(dy, dx) * 180.0 / .pi + 90.0
                     if deg < 0 { deg += 360 }
-                    measuredShadow = (deg * 2).rounded() / 2
+                    measuredShadow = deg.rounded().truncatingRemainder(dividingBy: 360)
                 })
 
-                // Cardinal markers
-                Text("N").font(.system(size: 10, weight: .bold, design: .monospaced)).foregroundStyle(.white)
+                Text("N").font(.caption2.weight(.bold).monospaced()).foregroundStyle(.white)
                     .position(x: center.x, y: center.y - radius - 10)
-                Text("S").font(.system(size: 10, weight: .bold, design: .monospaced)).foregroundStyle(Theme.secondary)
+                Text("S").font(.caption2.weight(.bold).monospaced()).foregroundStyle(Theme.secondary)
                     .position(x: center.x, y: center.y + radius + 10)
-                Text("E").font(.system(size: 10, weight: .bold, design: .monospaced)).foregroundStyle(Theme.secondary)
+                Text("E").font(.caption2.weight(.bold).monospaced()).foregroundStyle(Theme.secondary)
                     .position(x: center.x + radius + 10, y: center.y)
-                Text("W").font(.system(size: 10, weight: .bold, design: .monospaced)).foregroundStyle(Theme.secondary)
+                Text("W").font(.caption2.weight(.bold).monospaced()).foregroundStyle(Theme.secondary)
                     .position(x: center.x - radius - 10, y: center.y)
             }
         }

@@ -556,15 +556,22 @@ final class JackdawUITests: XCTestCase {
 
         app.buttons["Analysis"].tap()
         XCTAssertTrue(app.staticTexts["PIXEL FORENSICS"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.images["ELA forensic preview"].waitForExistence(timeout: 10), "ELA map did not render")
+        XCTAssertTrue(app.images["ELA map of the photo"].waitForExistence(timeout: 20), "ELA map did not render")
         snap("forensic-ela")
         app.buttons["Noise"].tap()
-        XCTAssertTrue(app.images["Noise forensic preview"].waitForExistence(timeout: 10), "Noise residual map did not render")
+        XCTAssertTrue(app.images["Noise map of the photo"].waitForExistence(timeout: 20), "Noise residual map did not render")
         snap("forensic-noise")
 
         app.buttons["Solar"].tap()
         XCTAssertTrue(app.staticTexts["SOLAR GEOMETRY"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["SHADOW PROTRACTOR"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["SHADOW BEARING"].waitForExistence(timeout: 5))
+        // Nothing is measured yet, so there is no verdict (1.2 opened on a green MATCH).
+        XCTAssertTrue(app.staticTexts["Set the shadow's bearing below to compare it with the sun."].exists)
+        XCTAssertFalse(app.staticTexts["CONSISTENT"].exists)
+        let bearing = app.sliders["Measured shadow bearing"]
+        scrollTo(bearing)
+        bearing.adjust(toNormalizedSliderPosition: 0.1)
+        XCTAssertFalse(app.staticTexts["Set the shadow's bearing below to compare it with the sun."].exists, "setting a bearing gives a verdict")
         snap("forensic-solar")
         app.buttons["Done"].tap()
     }

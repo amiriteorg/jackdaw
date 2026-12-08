@@ -98,7 +98,11 @@ public enum AcousticIntegrity {
     }
 
     public static func verify(wavAt url: URL, expectedHashes: [String], chunkSeconds: Double = defaultChunkSeconds) throws -> Verification {
-        let actual = try chunkHashes(ofWAVAt: url, chunkSeconds: chunkSeconds)
+        compare(try chunkHashes(ofWAVAt: url, chunkSeconds: chunkSeconds), to: expectedHashes)
+    }
+
+    /// Compares hashes already taken with the expected ones.
+    public static func compare(_ actual: [String], to expectedHashes: [String]) -> Verification {
         guard actual.count == expectedHashes.count else {
             return .chunkCountChanged(expected: expectedHashes.count, actual: actual.count)
         }
