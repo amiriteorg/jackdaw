@@ -258,16 +258,16 @@ final class AppModel {
         }
     }
 
-    /// Renders `item` with `regions` painted black and signs the result as a new item.
-    func makeCoveredCopy(of item: EvidenceItem, regions: [CGRect]) async throws -> EvidenceItem {
+    /// Renders `item` with `regions` covered in `style` and signs the result as a new item.
+    func makeCoveredCopy(of item: EvidenceItem, regions: [CGRect], style: CoverRenderer.Style = .black) async throws -> EvidenceItem {
         if identity == nil { await loadIdentity() }
         guard let identity else { throw CocoaError(.featureUnsupported) }
         let source = mediaURL(for: item)
         let rendered = Self.copyURL(extension: "jpg")
         let count = regions.count
         return try await signCopy(of: item, at: rendered, format: .jpeg, kind: "Covered",
-                                  edit: "\(count) area\(count == 1 ? "" : "s") covered", regions: count) {
-            try CoverRenderer.render(source: source, regions: regions, to: rendered)
+                                  edit: "\(count) area\(count == 1 ? "" : "s") \(style.pastTense)", regions: count) {
+            try CoverRenderer.render(source: source, regions: regions, style: style, to: rendered)
             return nil
         }
     }
