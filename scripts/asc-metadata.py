@@ -3,10 +3,12 @@
 
 Usage: scripts/asc-metadata.py [--build BUILD_NUMBER]
 
-Sets the en-US name, subtitle, privacy URL, description, keywords, promotional text, support
-URL, copyright, categories, age rating, content rights and review notes of the version being
-prepared, and with --build attaches that processed build. It never submits for review: App
-Privacy answers, review contact details and the submission itself stay with the account owner.
+Sets the en-US name, subtitle, privacy URL, description, keywords, promotional text, What's New,
+support URL, copyright, categories, age rating, content rights and review notes of the version
+being prepared, and with --build attaches that processed build. When no version is being
+prepared, it creates one numbered as MARKETING_VERSION in project.yml. It never submits for
+review: App Privacy answers, review contact details and the submission itself stay with the
+account owner.
 
 Auth: the same App Store Connect API key as scripts/testflight.sh (ASC_KEY_ID, ASC_ISSUER_ID,
 from ~/.appstoreconnect/quod.env unless set). The token is made by scripts/asc-jwt.swift and
@@ -89,8 +91,14 @@ def main():
     names = s["Name and subtitle"]
     urls = s["URLs"]
 
-    version = next(v for v in call("GET", f"/v1/apps/{APP_ID}/appStoreVersions?filter[platform]=IOS")["data"]
-                   if v["attributes"]["appStoreState"] in ("PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED"))
+    version = next((v for v in call("GET", f"/v1/apps/{APP_ID}/appStoreVersions?filter[platform]=IOS")["data"]
+                    if v["attributes"]["appStoreState"] in ("PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED")), None)
+    if version is None:
+        marketing = re.search(r'MARKETING_VERSION: *"?([0-9.]+)"?', open(os.path.join(ROOT, "project.yml")).read()).group(1)
+        version = call("POST", "/v1/appStoreVersions", {"data": {"type": "appStoreVersions",
+                       "attributes": {"platform": "IOS", "versionString": marketing},
+                       "relationships": {"app": {"data": {"type": "apps", "id": APP_ID}}}}})["data"]
+        print(f"version {marketing} created")
     vid = version["id"]
     info = next(i for i in call("GET", f"/v1/apps/{APP_ID}/appInfos")["data"]
                 if i["attributes"].get("appStoreState") != "READY_FOR_SALE")
@@ -125,12 +133,17 @@ def main():
     # Version: text, URLs, copyright.
     vloc = next(l for l in call("GET", f"/v1/appStoreVersions/{vid}/appStoreVersionLocalizations")["data"]
                 if l["attributes"]["locale"] == LOCALE)
-    call("PATCH", f"/v1/appStoreVersionLocalizations/{vloc['id']}", {"data": {"type": "appStoreVersionLocalizations", "id": vloc["id"], "attributes": {
-        "description": unwrap(s["Description"]), "keywords": s["Keywords"].strip(),
-        "promotionalText": unwrap(s["Promotional text"]), "supportUrl": field(urls, "Support")}}})
+    text = {"description": unwrap(s["Description"]), "keywords": s["Keywords"].strip(),
+            "promotionalText": unwrap(s["Promotional text"]), "supportUrl": field(urls, "Support")}
+    released = any(v["attributes"]["appStoreState"] == "READY_FOR_SALE"
+                   for v in call("GET", f"/v1/apps/{APP_ID}/appStoreVersions?filter[platform]=IOS")["data"])
+    if released:  # Apple refuses What's New on an app's first version.
+        text["whatsNew"] = unwrap(s["What's New"])
+    call("PATCH", f"/v1/appStoreVersionLocalizations/{vloc['id']}", {"data": {"type": "appStoreVersionLocalizations", "id": vloc["id"], "attributes": text}})
     call("PATCH", f"/v1/appStoreVersions/{vid}", {"data": {"type": "appStoreVersions", "id": vid, "attributes": {
         "copyright": "2026 amirite", "usesIdfa": False}}})
-    print(f"version {version['attributes']['versionString']}: description, keywords, promotional text, support URL, copyright")
+    whats_new = " What's New," if released else ""
+    print(f"version {version['attributes']['versionString']}: description, keywords, promotional text,{whats_new} support URL, copyright")
 
     # Review notes (contact details are left for the owner to fill in).
     notes = unwrap(s["Review notes"]).replace("\n- ", "\n• ")
