@@ -12,6 +12,8 @@ struct LibraryView: View {
     @State private var confirmDelete: Set<UUID>?
     @State private var path: [UUID] = []
     @State private var verifyURL: URL?
+    @State private var showConnections = false
+    @State private var showTools = false
     @State private var filter: Filter = .all
     @State private var query = ""
     @State private var folder: String?
@@ -97,6 +99,19 @@ struct LibraryView: View {
                 ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() } }
                 ToolbarItem(placement: .topBarTrailing) { VerifyMenu(target: $verifyURL) }
                 ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button { showConnections = true } label: {
+                            Label("Connections", systemImage: "point.3.connected.trianglepath.dotted")
+                        }
+                        Button { showTools = true } label: {
+                            Label("Pocket tools", systemImage: "wrench.and.screwdriver")
+                        }
+                    } label: {
+                        Image(systemName: "point.3.connected.trianglepath.dotted")
+                    }
+                    .accessibilityLabel("Case tools")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     Button { showGrid.toggle() } label: { Image(systemName: showGrid ? "list.bullet" : "square.grid.3x3") }
                         .accessibilityLabel(showGrid ? "Show as list" : "Show as grid")
                 }
@@ -150,6 +165,8 @@ struct LibraryView: View {
             }
             .sheet(item: $exportURL, onDismiss: model.cleanUpTemporaryFiles) { url in ShareSheet(items: [url]) }
             .sheet(item: $verifyURL, onDismiss: model.cleanUpTemporaryFiles) { url in VerifyFileView(url: url) }
+            .sheet(isPresented: $showConnections) { CaseView() }
+            .sheet(isPresented: $showTools) { PocketToolsView() }
             .fullScreenCover(item: $gallery) { start in
                 let kind = filter.kind, folder = folder, query = query, starredOnly = starredOnly
                 GalleryView(include: { item in

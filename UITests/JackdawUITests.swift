@@ -138,9 +138,9 @@ final class JackdawUITests: XCTestCase {
         snap("folders")
     }
 
-    func seededLibrary() {
+    func seededLibrary(_ extra: [String] = []) {
         app.terminate()
-        app.launchArguments = ["-JackdawUITestReset", "-JackdawSeed"]
+        app.launchArguments = ["-JackdawUITestReset", "-JackdawSeed"] + extra
         app.launch()
         openLibrary()
         // The seed is three photos then a recording; wait for the last one.
@@ -532,6 +532,81 @@ final class JackdawUITests: XCTestCase {
         app.launch()
         libraryButton.tap()
         XCTAssertTrue(wait.waitForExistence(timeout: 5), "the wait did not survive a relaunch")
+    }
+
+    /// Opens the seeded photo taken first (the oldest, at the bottom of the Photo filter).
+    func openOldestPhoto() {
+        app.buttons["Photo"].tap()
+        let rows = app.buttons.matching(NSPredicate(format: "label CONTAINS ' KB' OR label CONTAINS ' MB'"))
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5))
+        rows.element(boundBy: rows.count - 1).tap()
+        XCTAssertTrue(intactBadge.waitForExistence(timeout: 10))
+    }
+
+    func testCapturesThatNameTheSameNumberAreConnected() {
+        // Two photos' notes give one number in two forms; the recording's notes hold a link.
+        seededLibrary(["-JackdawSeedNotes"])
+        openOldestPhoto()
+        let mentioned = app.staticTexts["MENTIONED"]
+        scrollTo(mentioned)
+        let number = app.staticTexts["+442079460958"]
+        XCTAssertTrue(number.waitForExistence(timeout: 15), "the phone number was not found in the notes")
+        XCTAssertTrue(app.staticTexts["Also in 1 other capture"].exists)
+        XCTAssertTrue(app.staticTexts["tips@example.org"].exists)
+        let connected = app.staticTexts["Connected captures"]
+        scrollTo(connected)
+        snap("mentioned")
+
+        app.navigationBars.buttons.element(boundBy: 0).tap()  // back to the library
+        app.buttons["Case tools"].tap()
+        app.buttons["Connections"].tap()
+        XCTAssertTrue(app.navigationBars["Connections"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["+442079460958"].waitForExistence(timeout: 15), "shared number missing from Connections")
+        snap("connections-shared")
+        app.buttons["Graph"].tap()
+        XCTAssertTrue(app.otherElements.matching(NSPredicate(format: "label BEGINSWITH 'Graph of 2 captures'")).firstMatch.waitForExistence(timeout: 10))
+        snap("connections-graph")
+        app.navigationBars["Connections"].buttons["Done"].tap()
+    }
+
+    func testPocketToolsCleanALinkAndReadANumber() {
+        seededLibrary()
+        app.buttons["Case tools"].tap()
+        app.buttons["Pocket tools"].tap()
+        XCTAssertTrue(app.navigationBars["Pocket tools"].waitForExistence(timeout: 5))
+        let link = app.textFields["Link to clean"]
+        link.tap()
+        link.typeText("https://www.google.com/url?q=https%3A%2F%2Fexample.com%2Fa%3Futm_source%3Dx%26id%3D3&sa=D")
+        XCTAssertTrue(app.staticTexts["https://example.com/a?id=3"].waitForExistence(timeout: 5), "link was not cleaned")
+        let phone = app.textFields["Phone number to read"]
+        phone.tap()
+        phone.typeText("+1 416 555 0199")
+        XCTAssertTrue(app.staticTexts["+14165550199"].waitForExistence(timeout: 5), "number was not read")
+        snap("pocket-tools")
+        app.navigationBars["Pocket tools"].buttons["Done"].tap()
+    }
+
+    func testTextIsReadFromAPhoto() {
+        seededLibrary()
+        openOldestPhoto()  // the seeded plate "KX 4471 B"
+        let read = app.buttons["Read text on device"]
+        scrollTo(read)
+        read.tap()
+        let text = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '4471'")).firstMatch
+        XCTAssertTrue(text.waitForExistence(timeout: 120), "no text read from the photo")
+        snap("text-in-photo")
+    }
+
+    func testControlsStayUsableWithThePhoneOnItsSide() {
+        // The Simulator has no gravity sensor; the debug build takes the orientation instead.
+        app.terminate()
+        app.launchArguments = ["-JackdawOrientation", "landscapeLeft"]
+        app.launch()
+        XCTAssertTrue(libraryButton.waitForExistence(timeout: 5))
+        _ = app.staticTexts["never-appears"].waitForExistence(timeout: 1.5)  // let the icons turn
+        snap("capture-landscape")
+        libraryButton.tap()
+        XCTAssertTrue(app.navigationBars["Library"].waitForExistence(timeout: 5), "library didn't open on its side")
     }
 
     func testForensicInspectorAndSignedSensors() {

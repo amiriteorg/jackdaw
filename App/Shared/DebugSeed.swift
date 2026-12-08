@@ -47,8 +47,26 @@ enum DebugSeed {
                                                markers: [3.2, 9.5])
             model.submit(file: wav, kind: .audio, format: .wav, context: context)
         }
+        if ProcessInfo.processInfo.arguments.contains("-JackdawSeedNotes") { await notes(model) }
         if ProcessInfo.processInfo.arguments.contains("-JackdawSeedMore") { await more(model) }
         if ProcessInfo.processInfo.arguments.contains("-JackdawSeedRaw") { raw(model) }
+    }
+
+    /// `-JackdawSeedNotes` as well: notes on two photos and the recording that name the same
+    /// phone number in different forms, so the connections between captures can be checked.
+    @MainActor
+    private static func notes(_ model: AppModel) async {
+        for _ in 0..<240 where model.items.count < 4 { try? await Task.sleep(for: .milliseconds(250)) }
+        let ordered = model.items.sorted { $0.createdAt < $1.createdAt }
+        let texts = [
+            "Caller gave +44 20 7946 0958 and tips@example.org near the gate.",
+            "Same caller again, 0044 20 7946 0958.",
+            "",
+            "Read out https://example.net/leak?id=7&utm_source=chat on the call.",
+        ]
+        for (item, text) in zip(ordered, texts) where !text.isEmpty {
+            try? await model.update(item.id) { $0.notes = text }
+        }
     }
 
     /// `-JackdawSeedRaw` as well: eight 12 MP Bayer DNGs (24 MB each), like the camera's RAW

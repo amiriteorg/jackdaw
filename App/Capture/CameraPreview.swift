@@ -5,12 +5,15 @@ import SwiftUI
 /// into the sensor's coordinates:
 /// - tap: focus and meter there (continues tracking);
 /// - long press: focus and meter there and hold (AE/AF lock);
-/// - vertical drag: exposure compensation.
+/// - vertical drag: exposure compensation;
+/// - pinch: zoom.
 struct CameraPreview: UIViewRepresentable {
     let session: AVCaptureSession
     var showGrid = false
     var onFocus: ((_ devicePoint: CGPoint, _ viewPoint: CGPoint, _ lock: Bool) -> Void)?
     var onExposureDrag: ((_ delta: CGFloat) -> Void)?
+    /// Pinch scale since the pinch began; `ended` on the last call.
+    var onPinch: ((_ scale: CGFloat, _ ended: Bool) -> Void)?
 
     final class PreviewView: UIView {
         override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
@@ -63,10 +66,11 @@ struct CameraPreview: UIViewRepresentable {
         hold.minimumPressDuration = 0.5
         let pan = UIPanGestureRecognizer(target: coordinator, action: #selector(Coordinator.panned(_:)))
         pan.maximumNumberOfTouches = 1
-        [tap, hold, pan].forEach(view.addGestureRecognizer)
+        let pinch = UIPinchGestureRecognizer(target: coordinator, action: #selector(Coordinator.pinched(_:)))
+        [tap, hold, pan, pinch].forEach(view.addGestureRecognizer)
         view.isAccessibilityElement = true
         view.accessibilityLabel = "Viewfinder"
-        view.accessibilityHint = "Tap to focus. Touch and hold to lock focus and exposure. Drag up or down to adjust exposure."
+        view.accessibilityHint = "Tap to focus. Touch and hold to lock focus and exposure. Drag up or down to adjust exposure. Pinch to zoom."
         return view
     }
 
@@ -95,6 +99,14 @@ struct CameraPreview: UIViewRepresentable {
         @objc func held(_ gesture: UILongPressGestureRecognizer) {
             guard gesture.state == .began else { return }
             report(gesture.location(in: view), lock: true)
+        }
+
+        @objc func pinched(_ gesture: UIPinchGestureRecognizer) {
+            switch gesture.state {
+            case .began, .changed: parent?.onPinch?(gesture.scale, false)
+            case .ended, .cancelled, .failed: parent?.onPinch?(gesture.scale, true)
+            default: break
+            }
         }
 
         @objc func panned(_ gesture: UIPanGestureRecognizer) {

@@ -16,6 +16,9 @@ struct CaptureScreen: View {
     @State private var recorder = AudioRecorder()
     @State private var location = LocationProvider()
     @State private var sensors = SensorProvider()
+    @State private var orientation = DeviceOrientation()
+    /// The zoom when the current pinch began.
+    @State private var pinchStart: Double?
     @State private var showLibrary = false
     @State private var showSettings = false
     @State private var pinFor: Gate?
@@ -134,6 +137,12 @@ struct CaptureScreen: View {
             location.setHeadingEnabled(on)
         }
         .onChange(of: model.settings.videoFormat) { _, _ in Task { await configureForMode() } }
+        // Photos and video are turned to how the phone is held; a recording keeps the angle
+        // it started with.
+        .onChange(of: orientation.captureAngle, initial: true) { _, angle in camera.captureAngle = angle }
+        .onChange(of: scenePhase == .active && !showLibrary && !showSettings, initial: true) { _, front in
+            orientation.setActive(front)
+        }
         .onChange(of: model.settings.appleLog) { _, _ in Task { await configureForMode() } }
         .onChange(of: busy) { _, recording in
             router.isRecording = recording
@@ -199,6 +208,11 @@ struct CaptureScreen: View {
                     onExposureDrag: { delta in
                         guard focus != nil else { return }
                         camera.setExposureBias(camera.exposureBias + Float(delta / 120))
+                    },
+                    onPinch: { scale, ended in
+                        let start = pinchStart ?? camera.zoom
+                        pinchStart = ended ? nil : start
+                        Task { await camera.setZoom(start * scale, final: ended, forVideo: mode == .video, video: model.settings.videoFormat) }
                     }
                 )
                 .ignoresSafeArea(edges: .horizontal)
@@ -235,6 +249,7 @@ struct CaptureScreen: View {
             if !busy {
                 Button { open(.settings) } label: {
                     Image(systemName: "slider.horizontal.3")
+                        .upright(orientation)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.white)
                         .frame(width: HUDTag.height + 4, height: HUDTag.height + 4)
@@ -321,9 +336,9 @@ struct CaptureScreen: View {
     private var controls: some View {
         VStack(spacing: 14) {
             if !busy {
-                if mode != .audio, camera.lenses.count > 1 {
-                    LensPicker(lenses: camera.lenses, current: camera.currentLensID) { lens in
-                        Task { await camera.selectLens(lens, forVideo: mode == .video, video: model.settings.videoFormat) }
+                if mode != .audio, !camera.lenses.isEmpty {
+                    ZoomStops(lenses: camera.lenses, zoom: camera.zoom, orientation: orientation) { stop in
+                        Task { await camera.setZoom(stop, final: true, forVideo: mode == .video, video: model.settings.videoFormat) }
                     }
                 }
                 ModePicker(mode: Binding(get: { router.mode }, set: { router.mode = $0 }))
@@ -344,15 +359,16 @@ struct CaptureScreen: View {
 
     @ViewBuilder private var leftSlot: some View {
         if busy && mode != .photo {
-            RoundTool(symbol: "flag.fill", label: "Mark", caption: "MARK") { dropMarker() }
+            RoundTool(symbol: "flag.fill", label: "Mark", caption: "MARK") { dropMarker() }.upright(orientation)
         } else {
             LibraryButton(latest: model.appLock.needsPIN ? nil : model.items.first, pending: model.pendingCount) { open(.library) }
+                .upright(orientation)
         }
     }
 
     @ViewBuilder private var rightSlot: some View {
         if busy && mode != .photo {
-            RoundTool(symbol: "eye.slash.fill", label: "Discreet mode", caption: "DARK") { setDiscreet(true) }
+            RoundTool(symbol: "eye.slash.fill", label: "Discreet mode", caption: "DARK") { setDiscreet(true) }.upright(orientation)
         } else {
             Color.clear
         }
@@ -712,26 +728,42 @@ private struct FocusIndicator: View {
     }
 }
 
-private struct LensPicker: View {
+/// Zoom stops (each lens, plus 2× from the main lens), in the style of the Camera app: the
+/// stop in use shows the exact zoom. Pinching the viewfinder zooms between them.
+private struct ZoomStops: View {
     let lenses: [CameraController.Lens]
-    let current: String?
-    let select: (CameraController.Lens) -> Void
+    let zoom: Double
+    let orientation: DeviceOrientation
+    let select: (Double) -> Void
 
     var body: some View {
+        let stops = ZoomPlanner.stops(lenses.map(\.zoomLens))
+        // The stop in use: the largest at or below the zoom.
+        let active = stops.last { $0 <= zoom * 1.002 } ?? stops.first
         HStack(spacing: 10) {
-            ForEach(lenses) { lens in
-                let on = lens.id == current
-                Button { select(lens) } label: {
-                    Text(on ? "\(lens.label)×" : lens.label)
+            ForEach(stops, id: \.self) { stop in
+                let on = stop == active
+                Button { select(stop) } label: {
+                    Text(on ? ZoomPlanner.label(zoom) + "×" : ZoomPlanner.label(stop))
                         .font(.system(size: 12, weight: .semibold, design: .monospaced))
                         .foregroundStyle(on ? Color.black : Theme.primary)
-                        .frame(width: 38, height: 38)
+                        .frame(width: 40, height: 40)
                         .background(on ? Theme.primary : Color.black.opacity(0.55), in: Circle())
+                        .upright(orientation)
+                        .frame(width: 44, height: 44)
                 }
-                .accessibilityLabel("\(lens.name) lens")
+                .accessibilityLabel(Self.describe(stop, lenses: lenses))
+                .accessibilityValue(on ? "Zoom \(ZoomPlanner.label(zoom))×" : "")
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Zoom")
+    }
+
+    static func describe(_ stop: Double, lenses: [CameraController.Lens]) -> String {
+        if let lens = lenses.first(where: { abs($0.factor - stop) < 0.01 }) { return "\(ZoomPlanner.label(stop))×, \(lens.name) lens" }
+        return "\(ZoomPlanner.label(stop))×, crop of the main lens"
     }
 }
 

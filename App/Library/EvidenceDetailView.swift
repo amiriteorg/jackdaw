@@ -25,6 +25,8 @@ struct EvidenceDetailView: View {
     @State private var editing = false
     @State private var makingClean = false
     @State private var showInspector = false
+    @State private var readingText = false
+    @State private var readTextError: String?
     @State private var confirmMaps = false
     @Environment(\.openURL) private var openURL
     @FocusState private var editingNotes: Bool
@@ -45,7 +47,9 @@ struct EvidenceDetailView: View {
                     if !facts.isEmpty { fileCard() }
                     if let marks = item.markers, !marks.isEmpty { markers(marks) }
                     if item.kind == .audio { transcript(item) }
+                    if item.kind == .photo { photoText(item) }
                     notesCard(item)
+                    MentionsCard(item: item, index: model.caseIndex)
                     custody(item)
                     if let report, !report.rawJSON.isEmpty { raw(report) }
                     Button {
@@ -121,6 +125,8 @@ struct EvidenceDetailView: View {
                 facts = await MediaFacts.of(url: url, kind: item.kind)
                 await verify(item, log: false)
             }
+            // Names, numbers and links across the library, rebuilt when any capture's text changes.
+            .task(id: model.items) { await model.refreshCaseIndex() }
         } else {
             ContentUnavailableView("Item not found", systemImage: "questionmark")
         }
@@ -273,7 +279,7 @@ struct EvidenceDetailView: View {
 
     static func captureRows(_ settings: [String: String], device: String?) -> [(String, String)] {
         let order: [(String, String)] = [
-            ("camera", "Camera"), ("pipeline", "Pipeline"), ("codec", "Codec"), ("sampling", "Sampling"),
+            ("camera", "Camera"), ("digital_zoom", "Digital zoom"), ("orientation", "Held"), ("pipeline", "Pipeline"), ("codec", "Codec"), ("sampling", "Sampling"),
             ("resolution", "Resolution"), ("color", "Colour"), ("exposure_duration_s", "Shutter"), ("iso", "ISO"),
             ("exposure_bias_ev", "Exposure"), ("focus_exposure", "Focus"), ("stabilization", "Stabilization"),
             ("distortion_correction", "Distortion"), ("flash", "Flash"), ("encoding", "Encoding"),
@@ -377,6 +383,32 @@ struct EvidenceDetailView: View {
                     if index < marks.count - 1 { Rectangle().fill(Theme.hairline).frame(height: 1) }
                 }
             }
+        }
+    }
+
+    private func photoText(_ item: EvidenceItem) -> some View {
+        Card {
+            HStack {
+                Eyebrow("Text in photo")
+                Spacer()
+                if item.recognizedText != nil { Eyebrow("on device") }
+            }
+            if let recognized = item.recognizedText {
+                if recognized.text.isEmpty {
+                    Text("No text found in this photo.").font(.footnote).foregroundStyle(Theme.secondary)
+                } else {
+                    Text(recognized.text).font(.body).foregroundStyle(Theme.primary).textSelection(.enabled)
+                }
+            } else {
+                Text("Text recognition runs on this iPhone only; the photo never leaves it. The text is a machine aid and is not part of the signed photo.")
+                    .font(.footnote).foregroundStyle(Theme.secondary)
+                Button { Task { await readText(item) } } label: {
+                    if readingText { ProgressView() } else { Text("Read text on device") }
+                }
+                .buttonStyle(PillButtonStyle(prominent: false))
+                .disabled(readingText)
+            }
+            if let readTextError { Text(readTextError).font(.caption).foregroundStyle(Theme.live) }
         }
     }
 
@@ -588,6 +620,23 @@ struct EvidenceDetailView: View {
             }
         } catch {
             transcribeError = error.localizedDescription
+        }
+    }
+
+    private func readText(_ item: EvidenceItem) async {
+        readingText = true
+        readTextError = nil
+        defer { readingText = false }
+        let url = model.mediaURL(for: item)
+        let sha = item.sha256
+        do {
+            let text = try await Task.detached(priority: .userInitiated) { try TextRecognizer.recognize(imageAt: url) }.value
+            try await model.update(item.id) {
+                $0.recognizedText = RecognizedText(text: text, createdAt: Date(), sourceSHA256: sha)
+                $0.appendCustody(CustodyEvent(.textRecognized, detail: text.isEmpty ? "On-device, no text found" : "On-device"))
+            }
+        } catch {
+            readTextError = error.localizedDescription
         }
     }
 

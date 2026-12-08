@@ -19,6 +19,12 @@ final class CameraController {
         let id: String          // AVCaptureDevice.uniqueID
         let label: String       // ".5", "1", "3"
         let name: String        // "Ultra Wide", "Wide", "Telephoto"
+        /// Field of view against the main lens: 0.5, 1, 4…
+        var factor: Double = 1
+        /// The most digital zoom the lens allows.
+        var maxDigital: Double = 1
+
+        var zoomLens: ZoomPlanner.Lens { ZoomPlanner.Lens(id: id, factor: factor, maxDigital: maxDigital) }
     }
 
     private(set) var state: State = .idle
@@ -32,6 +38,11 @@ final class CameraController {
     private(set) var logActive = false
     private(set) var lenses: [Lens] = []
     private(set) var currentLensID: String?
+    /// Zoom against the main lens (0.5 … 20): the lens's own factor times its digital zoom.
+    private(set) var zoom: Double = 1
+    /// How the next photo or recording is turned, in degrees (90 = portrait for the back
+    /// camera, 0 and 180 = landscape). Set from the phone's orientation.
+    var captureAngle: CGFloat = 90
     /// Focus and exposure are held at the point last long-pressed.
     private(set) var isLocked = false
     private(set) var exposureBias: Float = 0
@@ -128,14 +139,43 @@ final class CameraController {
         if forVideo { _ = await Self.authorize(.audio) }
         let result = await worker.configure(session: session, forVideo: forVideo, video: video, appleLog: appleLog, lensID: currentLensID)
         apply(result)
+        // A new format resets the lens's zoom; put back what the user chose.
+        if let lens = currentLens {
+            let plan = ZoomPlanner.plan(zoom: zoom, on: lens.zoomLens)
+            zoom = plan.zoom
+            await worker.setZoom(plan.deviceZoom, ramp: false)
+        }
         isStreaming = session.isRunning && interruption == nil
     }
 
     func selectLens(_ lens: Lens, forVideo: Bool, video: VideoFormat) async {
-        guard lens.id != currentLensID, !isRecording else { return }
-        currentLensID = lens.id
-        let result = await worker.configure(session: session, forVideo: forVideo, video: video, appleLog: appleLog, lensID: lens.id, force: true)
-        apply(result)
+        await setZoom(lens.factor, final: true, forVideo: forVideo, video: video)
+    }
+
+    private var currentLens: Lens? { lenses.first { $0.id == currentLensID } }
+
+    /// Zooms to `zoom` (against the main lens). While a pinch is under way (`final` false) it
+    /// stays on the current lens and crops; when the pinch ends, or a zoom stop is tapped, it
+    /// moves to the longest lens that reaches the zoom, so as much as possible is optical.
+    /// While recording the lens never changes: that would cut the take.
+    func setZoom(_ wanted: Double, final: Bool, forVideo: Bool, video: VideoFormat) async {
+        guard let current = currentLens else { return }
+        let lenses = self.lenses.map(\.zoomLens)
+        let best = ZoomPlanner.plan(zoom: wanted, lenses: lenses)
+        let switching = final && !isRecording && best.map { $0.lens.id != current.id } == true
+        if switching, let best, let lens = self.lenses.first(where: { $0.id == best.lens.id }) {
+            currentLensID = lens.id
+            zoom = best.zoom
+            let result = await worker.configure(session: session, forVideo: forVideo, video: video, appleLog: appleLog, lensID: lens.id, force: true)
+            apply(result)
+            await worker.setZoom(best.deviceZoom, ramp: false)
+            return
+        }
+        let plan = ZoomPlanner.plan(zoom: wanted, on: current.zoomLens)
+        // During a pinch show what was asked for, so the gesture feels continuous even where
+        // this lens can't follow; the lens change at the end delivers it.
+        zoom = final || isRecording ? plan.zoom : min(max(wanted, ZoomPlanner.range(lenses).lowerBound), ZoomPlanner.range(lenses).upperBound)
+        await worker.setZoom(plan.deviceZoom, ramp: final && !isRecording)
     }
 
     private func apply(_ result: CameraWorker.ConfigureResult) {
@@ -184,7 +224,7 @@ final class CameraController {
     /// Takes a photo. `completion` gets the unsigned file's format and a description of the
     /// capture settings, or an error.
     func capturePhoto(raw: Bool, to url: URL, completion: @escaping @MainActor @Sendable (Result<(MediaFormat, [String: String]), Error>) -> Void) {
-        worker.capturePhoto(raw: raw, to: url) { result in
+        worker.capturePhoto(raw: raw, to: url, angle: captureAngle) { result in
             Task { @MainActor in completion(result) }
         }
     }
@@ -193,7 +233,7 @@ final class CameraController {
         isRecording = true
         recordingStarted = Date()
         startMetering()
-        worker.startRecording(to: url) { [weak self] result in
+        worker.startRecording(to: url, angle: captureAngle) { [weak self] result in
             Task { @MainActor in
                 self?.isRecording = false
                 self?.recordingStarted = nil
@@ -266,6 +306,8 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
     private var configuredOptions: (video: VideoFormat, log: Bool)?
     /// Set when the requested video format could not stream and HEVC was used instead.
     private var fallbackNote: String?
+    /// The digital zoom asked for on the current lens.
+    private var requestedZoom: CGFloat = 1
 
     private static let physicalTypes: [AVCaptureDevice.DeviceType] = [.builtInUltraWideCamera, .builtInWideAngleCamera, .builtInTelephotoCamera]
 
@@ -294,7 +336,14 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
             }
             let name = device.deviceType == .builtInUltraWideCamera ? "Ultra Wide"
                 : device.deviceType == .builtInTelephotoCamera ? "Telephoto" : "Wide"
-            return CameraController.Lens(id: device.uniqueID, label: label, name: name)
+            // The factor the label names, so zoom stops land exactly on lenses.
+            let nominal: Double = switch device.deviceType {
+            case .builtInUltraWideCamera: 0.5
+            case .builtInWideAngleCamera: 1
+            default: factor.rounded() >= 2 ? factor.rounded() : (factor * 10).rounded() / 10
+            }
+            return CameraController.Lens(id: device.uniqueID, label: label, name: name, factor: nominal,
+                                         maxDigital: Double(device.maxAvailableVideoZoomFactor))
         }
     }
 
@@ -585,6 +634,35 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
         }
     }
 
+    /// Sets the digital zoom on the current lens; `ramp` eases into it.
+    func setZoom(_ factor: Double, ramp: Bool) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            queue.async {
+                self.requestedZoom = CGFloat(factor)
+                self.applyZoom(ramp: ramp)
+                continuation.resume()
+            }
+        }
+    }
+
+    /// Applies `requestedZoom` to the current lens. On `queue`; also after a format change,
+    /// which resets the lens's zoom.
+    private func applyZoom(ramp: Bool = false) {
+        guard let device = videoInput?.device, (try? device.lockForConfiguration()) != nil else { return }
+        let clamped = min(max(requestedZoom, device.minAvailableVideoZoomFactor), device.maxAvailableVideoZoomFactor)
+        if ramp { device.ramp(toVideoZoomFactor: clamped, withRate: 6) } else {
+            if device.isRampingVideoZoom { device.cancelVideoZoomRamp() }
+            device.videoZoomFactor = clamped
+        }
+        device.unlockForConfiguration()
+    }
+
+    /// Turns the output's picture for the phone's orientation; returns how it was held.
+    private func orient(_ connection: AVCaptureConnection?, angle: CGFloat) -> String {
+        if let connection, connection.isVideoRotationAngleSupported(angle) { connection.videoRotationAngle = angle }
+        return angle == 0 || angle == 180 ? "landscape" : "portrait"
+    }
+
     private func describe(_ device: AVCaptureDevice?) -> [String: String] {
         guard let device else { return [:] }
         var out: [String: String] = [
@@ -595,13 +673,16 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
             "focus_exposure": device.focusMode == .continuousAutoFocus ? "auto" : "locked at point"
         ]
         if abs(device.exposureTargetBias) >= 0.05 { out["exposure_bias_ev"] = String(format: "%+.1f", device.exposureTargetBias) }
+        // Digital zoom enlarges a crop of the sensor; say so, since it is not optical.
+        if device.videoZoomFactor > 1.005 { out["digital_zoom"] = String(format: "%.2fx crop of this lens", device.videoZoomFactor) }
         return out
     }
 
-    func capturePhoto(raw: Bool, to url: URL, completion: @escaping @Sendable (Result<(MediaFormat, [String: String]), Error>) -> Void) {
+    func capturePhoto(raw: Bool, to url: URL, angle: CGFloat, completion: @escaping @Sendable (Result<(MediaFormat, [String: String]), Error>) -> Void) {
         queue.async {
             let settings: AVCapturePhotoSettings
             var described = self.describe(self.videoInput?.device)
+            described["orientation"] = self.orient(self.photoOutput.connection(with: .video), angle: angle)
             described["flash"] = "off"
             let format: MediaFormat
             if raw, let rawType = self.rawFormat {
@@ -634,10 +715,11 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
         }
     }
 
-    func startRecording(to url: URL, completion: @escaping @Sendable (Result<(TimeInterval, [String: String]), Error>) -> Void) {
+    func startRecording(to url: URL, angle: CGFloat, completion: @escaping @Sendable (Result<(TimeInterval, [String: String]), Error>) -> Void) {
         queue.async {
             self.movieHandler = completion
             var described = self.describe(self.videoInput?.device)
+            described["orientation"] = self.orient(self.movieOutput.connection(with: .video), angle: angle)
             described["stabilization"] = "off"
             described["codec"] = self.codecLabel
             if let device = self.videoInput?.device {
@@ -680,6 +762,9 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
             // video connection, for example when the session stopped on a runtime error.
             // Check first and report a normal failure instead.
             let connection = self.movieOutput.connection(with: .video)
+            // A fallback above may have rebuilt the session: turn and zoom the picture again.
+            _ = self.orient(connection, angle: angle)
+            self.applyZoom()
             #if DEBUG
 #if compiler(>=6.4)  // Pro Video Storage API: iOS 27 SDK (Xcode 27)
             if #available(iOS 27.0, *), let storage = AVProVideoStorage.shared {
@@ -710,6 +795,8 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
                     DispatchQueue.main.async { CameraController.proStorageNeeded = needsStorage }
                     _ = self.configureOnQueue(session: session, forVideo: true, video: .hevc, appleLog: false, lensID: camera.uniqueID, force: true)
                     self.waitForStream()
+                    _ = self.orient(self.movieOutput.connection(with: .video), angle: angle)
+                    self.applyZoom()
                     self.movieSettings["codec"] = self.codecLabel
                     self.movieSettings["format_fallback"] = self.fallbackNote
                     if JDCatchException({ self.movieOutput.startRecording(to: url, recordingDelegate: self) }) == nil { return }
