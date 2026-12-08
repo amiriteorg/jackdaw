@@ -294,6 +294,11 @@ final class JackdawUITests: XCTestCase {
         photo.tap()
         XCTAssertTrue(intactBadge.waitForExistence(timeout: 10))
         app.buttons["Cover"].tap()
+        // Blur goes through the same signing as black; the preview is drawn by the renderer.
+        let blur = app.buttons["Blur"]
+        XCTAssertTrue(blur.waitForExistence(timeout: 10), "no cover styles")
+        blur.tap()
+        XCTAssertTrue(blur.isSelected, "blur not chosen")
         app.buttons["Text"].tap()
         let save = app.buttons["Save copy"]
         // Enabled once text was found and covered.
