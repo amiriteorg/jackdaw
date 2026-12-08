@@ -15,6 +15,7 @@ struct CaptureScreen: View {
     @State private var camera = CameraController()
     @State private var recorder = AudioRecorder()
     @State private var location = LocationProvider()
+    @State private var sensors = SensorProvider()
     @State private var showLibrary = false
     @State private var showSettings = false
     @State private var pinFor: Gate?
@@ -55,6 +56,14 @@ struct CaptureScreen: View {
             if flash { Color.white.opacity(0.55).ignoresSafeArea().allowsHitTesting(false) }
             VStack(spacing: 0) {
                 hud
+                if model.settings.showGrid, model.settings.recordSensors, mode != .audio, !discreet {
+                    SolarOverlay(
+                        sensors: sensors,
+                        location: model.settings.recordLocation ? location.current : nil,
+                        heading: location.latestHeading
+                    )
+                    .padding(.top, 2)
+                }
                 Spacer()
                 if let toast {
                     Text(toast)
@@ -117,6 +126,10 @@ struct CaptureScreen: View {
         .task { await runSelfTestIfRequested() }
         #endif
         .onChange(of: model.settings.recordLocation, initial: true) { _, on in location.setEnabled(on) }
+        .onChange(of: model.settings.recordSensors, initial: true) { _, on in
+            sensors.setEnabled(on)
+            location.setHeadingEnabled(on)
+        }
         .onChange(of: model.settings.videoFormat) { _, _ in Task { await configureForMode() } }
         .onChange(of: model.settings.appleLog) { _, _ in Task { await configureForMode() } }
         .onChange(of: busy) { _, recording in
@@ -289,6 +302,7 @@ struct CaptureScreen: View {
         }
         Menu {
             Toggle("Record location", isOn: $settings.recordLocation)
+            Toggle("Environmental sensors", isOn: $settings.recordSensors)
             Text("Signed into each file. Can't be removed later.")
         } label: {
             QuickTag(HUDTag(settings.recordLocation ? "GPS" : "NO GPS", tone: settings.recordLocation ? .plain : .dim, trailing: "chevron.down"))
@@ -406,6 +420,7 @@ struct CaptureScreen: View {
     private func takePhoto(retried: Bool = false) {
         let capturedAt = Date()
         let fix = model.settings.recordLocation ? location.current : nil
+        let env = model.settings.recordSensors ? sensors.snapshot(at: capturedAt, location: fix, heading: location.latestHeading) : nil
         let raw = model.settings.photoFormat == .raw
         let url = model.newScratchURL(extension: raw && camera.rawSupported ? "dng" : "jpg")
         UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
@@ -421,7 +436,7 @@ struct CaptureScreen: View {
             switch result {
             case .success(let (format, settings)):
                 model.submit(file: url, kind: .photo, format: format,
-                             context: model.captureContext(at: capturedAt, location: fix, settings: settings))
+                             context: model.captureContext(at: capturedAt, location: fix, settings: settings, environment: env))
             case .failure(let failure):
                 #if DEBUG
                 print("JACKDAW-ERROR", failure)
@@ -434,6 +449,7 @@ struct CaptureScreen: View {
     private func startVideo(retried: Bool = false) {
         let capturedAt = Date()
         let fix = model.settings.recordLocation ? location.current : nil
+        let env = model.settings.recordSensors ? sensors.snapshot(at: capturedAt, location: fix, heading: location.latestHeading) : nil
         let url = model.newScratchURL(extension: "mov")
         markers = []
         UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
@@ -447,7 +463,7 @@ struct CaptureScreen: View {
             switch result {
             case .success(let (duration, settings)):
                 model.submit(file: url, kind: .video, format: .quickTime,
-                             context: model.captureContext(at: capturedAt, location: fix, duration: duration, settings: settings, markers: marks))
+                             context: model.captureContext(at: capturedAt, location: fix, duration: duration, settings: settings, markers: marks, environment: env))
                 if settings["format_fallback"] != nil, CameraController.proStorageNeeded {
                     show(toast: "Saved as HEVC · set up Pro Video Storage for ProRes")
                 } else {
@@ -457,7 +473,7 @@ struct CaptureScreen: View {
                 #if DEBUG
                 print("JACKDAW-ERROR", failure)
                 #endif
-                keepPartial(url, kind: .video, format: .quickTime, capturedAt: capturedAt, location: fix, markers: marks, failure: failure)
+                keepPartial(url, kind: .video, format: .quickTime, capturedAt: capturedAt, location: fix, environment: env, markers: marks, failure: failure)
             }
         }
     }
@@ -465,7 +481,7 @@ struct CaptureScreen: View {
     /// A recording that ends with an error keeps what was written: it's signed with a note
     /// saying how it ended, instead of waiting in the recording folder for the next launch.
     private func keepPartial(_ url: URL, kind: EvidenceItem.Kind, format: MediaFormat, capturedAt: Date,
-                             location fix: CaptureLocation?, markers marks: [TimeInterval], failure: Error) {
+                             location fix: CaptureLocation?, environment env: EnvironmentalContext? = nil, markers marks: [TimeInterval], failure: Error) {
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         guard size > 0 else {
             error = failure.localizedDescription
@@ -478,13 +494,14 @@ struct CaptureScreen: View {
             settings["recovery"] = "WAV header sizes rewritten to match the samples on disk; samples untouched"
         }
         model.submit(file: url, kind: kind, format: format,
-                     context: model.captureContext(at: capturedAt, location: fix, duration: duration, settings: settings, markers: marks))
+                     context: model.captureContext(at: capturedAt, location: fix, duration: duration, settings: settings, markers: marks, environment: env))
         error = "The recording stopped early (\(failure.localizedDescription)). What was recorded is saved and being signed."
     }
 
     private func startAudio() {
         let capturedAt = Date()
         let fix = model.settings.recordLocation ? location.current : nil
+        let env = model.settings.recordSensors ? sensors.snapshot(at: capturedAt, location: fix, heading: location.latestHeading) : nil
         let url = model.newScratchURL(extension: "wav")
         markers = []
         UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
@@ -495,10 +512,10 @@ struct CaptureScreen: View {
                 switch result {
                 case .success(let (file, duration, settings)):
                     model.submit(file: file, kind: .audio, format: .wav,
-                                 context: model.captureContext(at: capturedAt, location: fix, duration: duration, settings: settings, markers: marks))
+                                 context: model.captureContext(at: capturedAt, location: fix, duration: duration, settings: settings, markers: marks, environment: env))
                     show(toast: "Saved \(Self.clock(duration)) · signing")
                 case .failure(let failure):
-                    keepPartial(url, kind: .audio, format: .wav, capturedAt: capturedAt, location: fix, markers: marks, failure: failure)
+                    keepPartial(url, kind: .audio, format: .wav, capturedAt: capturedAt, location: fix, environment: env, markers: marks, failure: failure)
                 }
             }
         }

@@ -534,6 +534,41 @@ final class JackdawUITests: XCTestCase {
         XCTAssertTrue(wait.waitForExistence(timeout: 5), "the wait did not survive a relaunch")
     }
 
+    func testForensicInspectorAndSignedSensors() {
+        seededLibrary()
+        // Open the oldest seeded photo (the one with Berlin location + environmental telemetry).
+        app.buttons["Photo"].tap()
+        let rows = app.buttons.matching(NSPredicate(format: "label CONTAINS ' KB' OR label CONTAINS ' MB'"))
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5))
+        rows.element(boundBy: rows.count - 1).tap()
+        XCTAssertTrue(intactBadge.waitForExistence(timeout: 10))
+        // Signed sensor card appears with barometric pressure.
+        let sensorsHeader = app.staticTexts["SENSORS & SOLAR"]
+        scrollTo(sensorsHeader)
+        XCTAssertTrue(app.staticTexts["1013.25 hPa"].exists, "signed barometric pressure missing")
+        snap("detail-sensors")
+
+        // Scroll back up to tap Inspect.
+        for _ in 0..<3 where !app.buttons["Inspect"].isHittable { app.swipeDown() }
+        app.buttons["Inspect"].tap()
+        XCTAssertTrue(app.navigationBars["Forensic inspector"].waitForExistence(timeout: 5))
+        snap("forensic-metadata")
+
+        app.buttons["Analysis"].tap()
+        XCTAssertTrue(app.staticTexts["PIXEL FORENSICS"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.images["ELA forensic preview"].waitForExistence(timeout: 10), "ELA map did not render")
+        snap("forensic-ela")
+        app.buttons["Noise"].tap()
+        XCTAssertTrue(app.images["Noise forensic preview"].waitForExistence(timeout: 10), "Noise residual map did not render")
+        snap("forensic-noise")
+
+        app.buttons["Solar"].tap()
+        XCTAssertTrue(app.staticTexts["SOLAR GEOMETRY"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["SHADOW PROTRACTOR"].waitForExistence(timeout: 5))
+        snap("forensic-solar")
+        app.buttons["Done"].tap()
+    }
+
     func testHoldToClearEmptiesTheLibrary() {
         recordAudio(seconds: 2)
         openLibrary()

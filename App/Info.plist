@@ -48,6 +48,8 @@
 	<string>Only when you turn it on, Jackdaw records where a capture was made inside its signed Content Credentials.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Jackdaw records audio for the dictaphone and for video, and signs each recording when it stops.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>Only when you turn on environmental sensors, Jackdaw records barometric pressure and device attitude inside each capture's signed Content Credentials.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Jackdaw reads a photo or video you pick to check its Content Credentials. It does not copy your library.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

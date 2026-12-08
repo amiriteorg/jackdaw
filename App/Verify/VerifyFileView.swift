@@ -1,5 +1,6 @@
 import JackdawKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Checks the Content Credentials of any file: one a source sent, one found online, or
 /// one of our own. Nothing about the file is stored; only the report can be exported.
@@ -8,6 +9,7 @@ struct VerifyFileView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var result: Result?
     @State private var reportURL: URL?
+    @State private var showInspector = false
 
     struct Result {
         var format: String?
@@ -24,6 +26,13 @@ struct VerifyFileView: View {
                     verdict(result)
                     if let report = result.report, report.state != .missing {
                         details(report)
+                    }
+                    Section("Forensics") {
+                        Button {
+                            showInspector = true
+                        } label: {
+                            Label("Open Forensic Inspector", systemImage: "viewfinder")
+                        }
                     }
                     Section("File") {
                         LabeledContent("Name", value: url.lastPathComponent)
@@ -58,8 +67,23 @@ struct VerifyFileView: View {
                 }
             }
             .sheet(item: $reportURL) { ShareSheet(items: [$0]) }
+            .sheet(isPresented: $showInspector) {
+                ForensicInspectorView(
+                    url: url,
+                    kind: inferredKind,
+                    expectedAudioChunkHashes: result?.report?.signedAudioChunkHashes.isEmpty == false ? result?.report?.signedAudioChunkHashes : nil
+                )
+            }
             .task { result = await Self.check(url) }
         }
+    }
+
+    private var inferredKind: EvidenceItem.Kind {
+        if let type = UTType(filenameExtension: url.pathExtension) {
+            if type.conforms(to: .audio) { return .audio }
+            if type.conforms(to: .movie) || type.conforms(to: .video) { return .video }
+        }
+        return .photo
     }
 
     // MARK: Sections
