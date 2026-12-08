@@ -15,13 +15,46 @@ Planned releases translating the Jackdaw investigative blueprint into iOS-native
 - **Camera:** pinch to zoom across the lenses (always the longest lens that reaches the zoom, digital crop only beyond it, signed as such), 2× stop from the main lens, photos and video turned to how the phone is held, icons that stay upright.
 - **Not planned:** network lookups (DNS, Certificate Transparency, redirect unrolling, IP/ASN, API connectors). The trusted timestamp stays the app's only network request.
 
-## Release 1.4 — Consumer Mode, PDF Proof Dossiers, Voice Redaction & Encrypted Backup
+## Release 1.4 — Camera, covering and a security pass
+Done on `feat/camera-1.4`:
+- **Level:** right when the phone is on its side (it used to read vertical), smoothed, sticky at level so the haptic doesn't stutter, and a flat two-crosshair level when pointing at a table or the floor.
+- **Location tag** shows what will be recorded: off, not allowed (with a way to Settings), searching, or on with its accuracy.
+- **CAN'T CHECK** instead of ALTERED when a file can't be read; ALTERED only for a hash mismatch or failing or missing credentials.
+- **Cover areas:** black, blur or pixelate (built from coarse noisy block averages, so the detail can't be recovered), a preview drawn by the same renderer as the copy, and whole-person detection beside faces and text.
+- **Verify is offline:** remote manifests and OCSP off and every SDK request refused. Before, a file that pointed to its manifest on a server made the app fetch it.
+- **"A capture from this phone"** only when signed with this phone's own certificate. Before, any key could claim it by adding the capture label.
+
+Still to do:
+- **Faster, smoother zoom:** switching lens without rebuilding the session (constituent devices of the virtual camera, or a pre-warmed input), ramped zoom during a pinch, one zoom request in flight instead of a task per gesture event, and a zoom dial on the stops. Zoom shown while recording.
+- **Pro controls, in the spirit of dedicated pro camera apps (not copying one):** manual focus with focus peaking, live histogram, zebras, shutter and ISO dials, a visible exposure slider next to the focus box, and the RAW / JPEG / HEIC choice in one tap.
+- **Bystander protection:** an optional mode that saves a face-blurred, separately signed copy with each photo, and masks faces in the viewfinder; faces in video blurred into a signed copy.
+- **Timestamp over HTTPS** (decision needed: DigiCert has no HTTPS endpoint; Sectigo does) and refuse plain-HTTP servers.
+
+## Security findings from the 1.4 review (not yet fixed)
+- Files opened in Jackdaw from other apps stay in `Documents/Inbox`, outside the wipe and inside iCloud backup.
+- The wipe misses unimported lock-screen sessions, the pasteboard, the in-memory case index, `Documents` and `Caches`.
+- The app-switcher cover can sit under open sheets; use a separate window on resign-active.
+- A keychain read error turns the PIN off; only "not found" should mean no PIN.
+- The wrong-PIN wait follows the wall clock; count the attempt before checking it, and time waits from boot.
+- The PIN only gates the screen and its hash can be brute-forced offline; tie it to a Secure Enclave key that wraps a library key, or say so plainly.
+- After a duress wipe, Settings still shows that a second PIN exists.
+- Unsigned captures, the inbox, exports and temporary copies use weaker or default file protection; add the default `NSFileProtectionComplete` entitlement.
+- Copies go to the shared pasteboard with no expiry and reach Universal Clipboard; use local-only, expiring items.
+- Clean and covered copies are signed with the phone's key, so anonymous publications can be linked to each other and to the phone; offer a one-time key or an unsigned copy.
+- Trimmed video uses passthrough export and may keep the cut part hidden behind an edit list; re-encode or check the sample tables.
+- Some c2pa results marked invalid are read as valid when the old status list is empty.
+- With location off, true-north attitude and heading can narrow down where a capture was made; record magnetic data only.
+- Smaller: Live Activity stays up in discreet mode; Verify decodes a whole image before its size check; the sequence counter can restart or repeat after a crash; a blocked timestamp isn't shown; the app's transitive packages aren't pinned.
+
+## Release 1.5 — Consumer Mode, PDF Proof Dossiers, Voice Redaction & Encrypted Backup
 - **Dual-mode workspace:** Everyday Protection mode alongside Pro Investigator mode, with Condition Walkthrough presets (Move-In, Rental Car, Insurance Claim, Marketplace Sale).
 - **Multi-page PDF proof dossiers & offline HTML proof cards:** Court- and insurer-ready multi-page PDF reports plus standalone zero-cloud `proof-card.html` receipts in exported bundles.
 - **Voice obfuscation & offline dictaphone takeaways:** On-device pitch/formant redaction saved as a signed copy, plus offline extractive summaries and action items.
 - **Decoy workspace, alternate icons & Darkh/encrypted export:** Second-PIN decoy vault mode, additional neutral alternate icons, `darkh-case/v1` export manifest, and passphrase-encrypted archive export (`.jackdawenc`).
 
 ## Later
+- **Proof bundles (ProofMode-style, offline):** a readable summary (`proof.json` and `proof.csv`) of every hash, time, sensor and location reading beside each file, a detached signature by the same key, whole-case export and a "verify this bundle" screen. No network notarisation beyond the RFC 3161 timestamp.
+- **Investigation tools, all offline:** a timeline of captures across the library, side-by-side comparison of two photos, measuring with LiDAR on phones that have it, and object removal (content-aware fill) once it can be done on device.
 - **Trusted signer certificate:** Enrol the Secure Enclave key with a CA on the C2PA trust list (`CertificateManager.createCSR`), so validators show the signer as trusted.
 - **External microphones & safety track:** Input selection with a `-12 dB` safety track.
 - **Guided 360° panorama bundler & Apple Watch remote.**
