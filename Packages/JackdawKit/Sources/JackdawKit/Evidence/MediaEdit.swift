@@ -94,7 +94,7 @@ public enum AudioEditor {
             guard let chunk = try input.read(upToCount: 8), chunk.count == 8 else { break }
             let id = String(decoding: chunk.prefix(4), as: UTF8.self)
             let size = UInt64(chunk.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 4, as: UInt32.self).littleEndian })
-            if id == "fmt " { fmt = try input.read(upToCount: Int(size)) }
+            if id == "fmt " { fmt = try input.read(upToCount: Int(min(size, 64))) }
             if id == "data" { data = (offset + 8, min(size, fileSize - offset - 8)) }
             offset += 8 + size + (size % 2)
         }
