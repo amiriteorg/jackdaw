@@ -52,6 +52,7 @@ struct CaptureScreen: View {
         ZStack {
             Theme.ground.ignoresSafeArea()
             viewfinder
+            if mode != .audio { LensSwitchCover(camera: camera) }
             if model.settings.showGrid, mode != .audio, camera.state == .ready, !discreet {
                 HorizonLevel().ignoresSafeArea()
             }
@@ -137,6 +138,8 @@ struct CaptureScreen: View {
             location.setHeadingEnabled(on)
         }
         .onChange(of: model.settings.videoFormat) { _, _ in Task { await configureForMode() } }
+        // RAW uses the physical lenses, JPEG the multi-lens camera.
+        .onChange(of: model.settings.photoFormat) { _, _ in Task { await configureForMode() } }
         // Photos and video are turned to how the phone is held; a recording keeps the angle
         // it started with.
         .onChange(of: orientation.captureAngle, initial: true) { _, angle in camera.captureAngle = angle }
@@ -395,7 +398,7 @@ struct CaptureScreen: View {
         // the pipeline under the movie being written.
         guard !camera.isRecording else { return }
         switch mode {
-        case .photo: await camera.configure(forVideo: false, video: model.settings.videoFormat)
+        case .photo: await camera.configure(forVideo: false, video: model.settings.videoFormat, rawPhotos: model.settings.photoFormat == .raw)
         case .video: await camera.configure(forVideo: true, video: model.settings.videoFormat, appleLog: model.settings.appleLog)
         case .audio: camera.stop()
         }
@@ -717,6 +720,24 @@ private struct RecordingClock: View {
             .accessibilityLabel("Recording")
             .accessibilityValue(CaptureScreen.spoken(context.date.timeIntervalSince(since)))
         }
+    }
+}
+
+/// A brief blur over the viewfinder while a physical lens change (RAW) swaps the camera and
+/// the new lens settles. Reads the controller itself.
+private struct LensSwitchCover: View {
+    let camera: CameraController
+
+    var body: some View {
+        ZStack {
+            Rectangle().fill(.ultraThinMaterial)
+            Color.black.opacity(0.15)
+        }
+        .opacity(camera.switchingLens ? 1 : 0)
+        .animation(.easeOut(duration: camera.switchingLens ? 0.06 : 0.22), value: camera.switchingLens)
+        .allowsHitTesting(false)
+        .ignoresSafeArea()
+        .accessibilityHidden(true)
     }
 }
 

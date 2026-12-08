@@ -7,10 +7,16 @@ import UIKit
 /// Drives the camera for photo and video evidence.
 ///
 /// The pipeline is set up to keep as much of the original signal as the hardware allows:
-/// one physical lens at a time rather than a virtual multi-camera that switches and fuses,
 /// Bayer RAW (not ProRAW, which is computational) when available, no flash, no distortion
 /// correction, no video stabilization (it crops and warps frames), and ProRes when the
 /// device offers it.
+///
+/// Lenses: for JPEG photos and for video, the virtual multi-lens camera, so zoom moves
+/// smoothly from lens to lens as in the Camera app. Each frame still comes from one physical
+/// lens (no fusion of lenses, no automatic fallback to another lens for focus or light), the
+/// lens used is recorded with each capture, and it is held for the whole of a recording.
+/// Bayer RAW exists only on the physical lenses, so for RAW photos the camera switches
+/// physical lenses itself as the zoom crosses them, under a brief blur.
 @MainActor @Observable
 final class CameraController {
     enum State: Equatable { case idle, unavailable(String), ready }
@@ -39,6 +45,16 @@ final class CameraController {
     private(set) var logActive = false
     private(set) var lenses: [Lens] = []
     private(set) var currentLensID: String?
+    /// Set while the virtual multi-lens camera is in use (JPEG photos and video).
+    private(set) var virtualZoom: VirtualZoom?
+    /// The virtual camera's lenses (their ids), widest first.
+    private var virtualLensIDs: [String] = []
+    /// The virtual camera's lens held for the recording under way.
+    private var recordingLensIndex: Int?
+    /// A physical lens change is under way; the viewfinder is blurred over it.
+    private(set) var switchingLens = false
+    /// The latest pinch zoom asked for during a lens change, applied once it is done.
+    private var pendingPinch: Double?
     /// Zoom against the main lens (0.5 … 20): the lens's own factor times its digital zoom.
     private(set) var zoom: Double = 1
     /// How the next photo or recording is turned, in degrees (90 = portrait for the back
@@ -63,7 +79,7 @@ final class CameraController {
     private var meterTask: Task<Void, Never>?
     private var appleLog = false
     /// The last configuration asked for, so the camera can be rebuilt as it was.
-    private var lastRequest: (forVideo: Bool, video: VideoFormat)?
+    private var lastRequest: (forVideo: Bool, video: VideoFormat, rawPhotos: Bool)?
     private var observers: [NSObjectProtocol] = []
     private var recoveryAttempts = 0
 
@@ -115,8 +131,9 @@ final class CameraController {
     func recover() async {
         guard let last = lastRequest, !isRecording else { return }
         let result = await worker.configure(session: session, forVideo: last.forVideo, video: last.video, appleLog: appleLog,
-                                            lensID: currentLensID, force: true)
+                                            rawPhotos: last.rawPhotos, lensID: currentLensID, force: true, userZoom: zoom)
         apply(result)
+        await restoreZoom()
         if session.isRunning { isStreaming = true }
     }
 
@@ -130,23 +147,51 @@ final class CameraController {
         }
     }
 
-    func configure(forVideo: Bool, video: VideoFormat, appleLog: Bool = false) async {
+    func configure(forVideo: Bool, video: VideoFormat, appleLog: Bool = false, rawPhotos: Bool = false) async {
         self.appleLog = appleLog
-        lastRequest = (forVideo, video)
+        lastRequest = (forVideo, video, rawPhotos)
         guard await Self.authorize(.video) else {
             state = .unavailable("Camera access is off. Turn it on in Settings › Jackdaw.")
             return
         }
         if forVideo { _ = await Self.authorize(.audio) }
-        let result = await worker.configure(session: session, forVideo: forVideo, video: video, appleLog: appleLog, lensID: currentLensID)
+        let result = await worker.configure(session: session, forVideo: forVideo, video: video, appleLog: appleLog,
+                                            rawPhotos: rawPhotos, lensID: currentLensID, userZoom: zoom)
         apply(result)
-        // A new format resets the lens's zoom; put back what the user chose.
-        if let lens = currentLens {
+        await restoreZoom()
+        isStreaming = session.isRunning && interruption == nil
+    }
+
+    /// A new format or camera resets the zoom; put back what the user chose.
+    private func restoreZoom() async {
+        guard case .ready = state else { return }
+        if let virtualZoom {
+            zoom = Self.clamp(zoom, virtualZoom.range)
+            noteVirtualLens()
+            await worker.setZoom(virtualZoom.deviceZoom(for: zoom), rate: nil)
+        } else if let lens = currentLens {
             let plan = ZoomPlanner.plan(zoom: zoom, on: lens.zoomLens)
             zoom = plan.zoom
             await worker.setZoom(plan.deviceZoom, rate: nil)
         }
-        isStreaming = session.isRunning && interruption == nil
+    }
+
+    private static func clamp(_ value: Double, _ range: ClosedRange<Double>) -> Double {
+        min(max(value, range.lowerBound), range.upperBound)
+    }
+
+    /// The zoom range the virtual camera allows now: all lenses, or while recording the one
+    /// held for the take.
+    private func virtualRange(_ v: VirtualZoom) -> ClosedRange<Double> {
+        guard isRecording, let index = recordingLensIndex else { return v.range }
+        return v.range(onLens: index)
+    }
+
+    /// Keeps `currentLensID` on the virtual camera's lens for the zoom.
+    private func noteVirtualLens() {
+        guard let v = virtualZoom else { return }
+        let index = recordingLensIndex ?? v.lensIndex(forDevice: v.deviceZoom(for: zoom))
+        if virtualLensIDs.indices.contains(index) { currentLensID = virtualLensIDs[index] }
     }
 
     func selectLens(_ lens: Lens, forVideo: Bool, video: VideoFormat) async {
@@ -155,17 +200,62 @@ final class CameraController {
 
     private var currentLens: Lens? { lenses.first { $0.id == currentLensID } }
 
-    /// Follows a pinch: crops on the current lens, never switching mid-gesture. Requests are
-    /// merged on the camera queue and eased in, so the picture tracks the fingers smoothly;
-    /// the caller doesn't wait. The lens change, if any, comes with `setZoom(final: true)`.
+    /// Follows a pinch. Requests are merged on the camera queue and eased in, so the picture
+    /// tracks the fingers; the caller doesn't wait. On the virtual camera the zoom simply
+    /// moves across its lenses. On physical lenses (RAW) the lens changes as the zoom crosses
+    /// it, with a margin so a resting hand doesn't flick between two; never while recording.
     func pinch(to wanted: Double) {
+        if let v = virtualZoom {
+            zoom = Self.clamp(wanted, virtualRange(v))
+            noteVirtualLens()
+            worker.requestZoom(v.deviceZoom(for: zoom))
+            return
+        }
         guard let current = currentLens else { return }
+        let all = lenses.map(\.zoomLens)
+        let range = ZoomPlanner.range(all)
+        if switchingLens {
+            zoom = Self.clamp(wanted, range)
+            pendingPinch = zoom
+            return
+        }
+        if !isRecording, let request = lastRequest {
+            let target = ZoomPlanner.pinchLens(zoom: wanted, current: current.zoomLens, lenses: all)
+            if target.id != current.id {
+                zoom = Self.clamp(wanted, range)
+                // Marked now, not when the task starts, so the next pinch event waits for it.
+                switchingLens = true
+                Task { await switchLens(to: target.id, zoom: zoom, forVideo: request.forVideo, video: request.video) }
+                return
+            }
+        }
         let plan = ZoomPlanner.plan(zoom: wanted, on: current.zoomLens)
-        let range = ZoomPlanner.range(lenses.map(\.zoomLens))
-        // Show what was asked for, so the gesture feels continuous even where this lens
-        // can't follow; the lens change at the end delivers it.
-        zoom = isRecording ? plan.zoom : min(max(wanted, range.lowerBound), range.upperBound)
+        zoom = plan.zoom
         worker.requestZoom(plan.deviceZoom)
+    }
+
+    /// Moves to another physical lens with its crop already set, so its first frame shows the
+    /// same framing, under a brief blur that covers the swap and the new lens settling.
+    private func switchLens(to id: String, zoom wanted: Double, forVideo: Bool, video: VideoFormat) async {
+        guard let lens = lenses.first(where: { $0.id == id }) else { return }
+        switchingLens = true
+        let plan = ZoomPlanner.plan(zoom: wanted, on: lens.zoomLens)
+        currentLensID = lens.id
+        let bias = exposureBias
+        let result = await worker.configure(session: session, forVideo: forVideo, video: video, appleLog: appleLog,
+                                            rawPhotos: lastRequest?.rawPhotos ?? true, lensID: lens.id, force: true,
+                                            userZoom: plan.zoom)
+        apply(result)
+        // Exposure compensation carries over; a focus lock belongs to the old lens.
+        if bias != 0, case .ready = state { setExposureBias(bias) }
+        zoom = plan.zoom
+        try? await Task.sleep(for: .milliseconds(150))
+        switchingLens = false
+        // Catch up with a pinch that went on during the change; it may cross another lens.
+        if let pending = pendingPinch {
+            pendingPinch = nil
+            pinch(to: pending)
+        }
     }
 
     /// Zooms to `zoom` (against the main lens). While a pinch is under way (`final` false) it
@@ -173,21 +263,23 @@ final class CameraController {
     /// moves to the longest lens that reaches the zoom, so as much as possible is optical.
     /// While recording the lens never changes: that would cut the take.
     func setZoom(_ wanted: Double, final: Bool, forVideo: Bool, video: VideoFormat) async {
+        if let v = virtualZoom {
+            zoom = Self.clamp(wanted, virtualRange(v))
+            noteVirtualLens()
+            // A tap on a stop glides there; the end of a pinch is already there.
+            await worker.setZoom(v.deviceZoom(for: zoom), rate: final ? 8 : nil)
+            return
+        }
+        if switchingLens {
+            pendingPinch = wanted
+            return
+        }
         guard let current = currentLens else { return }
         let lenses = self.lenses.map(\.zoomLens)
         let best = ZoomPlanner.plan(zoom: wanted, lenses: lenses)
         let switching = final && !isRecording && best.map { $0.lens.id != current.id } == true
-        if switching, let best, let lens = self.lenses.first(where: { $0.id == best.lens.id }) {
-            currentLensID = lens.id
-            zoom = best.zoom
-            let bias = exposureBias
-            // The crop is set on the new lens before it goes live, so its first frame
-            // already shows the chosen framing.
-            let result = await worker.configure(session: session, forVideo: forVideo, video: video, appleLog: appleLog,
-                                                lensID: lens.id, force: true, zoom: best.deviceZoom)
-            apply(result)
-            // Exposure compensation carries over; a focus lock belongs to the old lens.
-            if bias != 0, case .ready = state { setExposureBias(bias) }
+        if switching, let best {
+            await switchLens(to: best.lens.id, zoom: best.zoom, forVideo: forVideo, video: video)
             return
         }
         let plan = ZoomPlanner.plan(zoom: wanted, on: current.zoomLens)
@@ -207,6 +299,8 @@ final class CameraController {
             logActive = info.logActive
             lenses = info.lenses
             currentLensID = info.lensID
+            virtualZoom = info.virtualZoom
+            virtualLensIDs = info.virtualLensIDs
             biasRange = info.biasRange
             exposureBias = 0
             isLocked = false
@@ -249,12 +343,15 @@ final class CameraController {
     }
 
     func startRecording(to url: URL, completion: @escaping @MainActor @Sendable (Result<(TimeInterval, [String: String]), Error>) -> Void) {
+        // The virtual camera holds its current lens for the take (the movie output enforces it).
+        recordingLensIndex = virtualZoom.map { $0.lensIndex(forDevice: $0.deviceZoom(for: zoom)) }
         isRecording = true
         recordingStarted = Date()
         startMetering()
         worker.startRecording(to: url, angle: captureAngle) { [weak self] result in
             Task { @MainActor in
                 self?.isRecording = false
+                self?.recordingLensIndex = nil
                 self?.recordingStarted = nil
                 self?.meterTask?.cancel()
                 self?.audioLevel = 0
@@ -307,6 +404,8 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
         var lensID: String
         var biasRange: ClosedRange<Float>
         var logActive: Bool
+        var virtualZoom: VirtualZoom?
+        var virtualLensIDs: [String]
     }
     enum ConfigureResult: Sendable { case success(Info), failure(String) }
 
@@ -331,15 +430,21 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
     private let pendingZoom = Mutex<CGFloat?>(nil)
     /// The back lenses; they don't change while the app runs.
     private var lensDevices: [AVCaptureDevice]?
+    /// The virtual multi-lens camera, looked for once (nil inside when the phone has none).
+    private var virtualCamera: AVCaptureDevice??
+    /// Whether the physical main lens offers Bayer RAW, known once it has been used.
+    private var physicalRaw: Bool?
 
     private static let physicalTypes: [AVCaptureDevice.DeviceType] = [.builtInUltraWideCamera, .builtInWideAngleCamera, .builtInTelephotoCamera]
 
-    func configure(session: AVCaptureSession, forVideo: Bool, video: VideoFormat, appleLog: Bool, lensID: String?, force: Bool = false,
-                   zoom: Double? = nil) async -> ConfigureResult {
+    /// `userZoom` (against the main lens) is turned into the chosen camera's own zoom before
+    /// its first frame, so it opens at the framing the user had.
+    func configure(session: AVCaptureSession, forVideo: Bool, video: VideoFormat, appleLog: Bool, rawPhotos: Bool, lensID: String?,
+                   force: Bool = false, userZoom: Double? = nil) async -> ConfigureResult {
         await withCheckedContinuation { continuation in
             queue.async {
-                if let zoom { self.requestedZoom = CGFloat(zoom) }
-                continuation.resume(returning: self.configureOnQueue(session: session, forVideo: forVideo, video: video, appleLog: appleLog, lensID: lensID, force: force))
+                continuation.resume(returning: self.configureOnQueue(session: session, forVideo: forVideo, video: video, appleLog: appleLog,
+                                                                     rawPhotos: rawPhotos, lensID: lensID, force: force, userZoom: userZoom))
             }
         }
     }
@@ -349,6 +454,29 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
         let found = AVCaptureDevice.DiscoverySession(deviceTypes: Self.physicalTypes, mediaType: .video, position: .back).devices
         if !found.isEmpty { lensDevices = found }
         return found
+    }
+
+    /// The virtual multi-lens camera to use for this configuration, or nil for a physical lens:
+    /// none on this phone, RAW photos (Bayer RAW exists only on physical lenses), or a video
+    /// format the virtual camera doesn't offer.
+    private func seamlessCamera(forVideo: Bool, video: VideoFormat, rawPhotos: Bool) -> AVCaptureDevice? {
+        if virtualCamera == nil {
+            let preferred: [AVCaptureDevice.DeviceType] = [.builtInTripleCamera, .builtInDualWideCamera, .builtInDualCamera]
+            let found = AVCaptureDevice.DiscoverySession(deviceTypes: preferred, mediaType: .video, position: .back).devices
+            let device = preferred.lazy.compactMap { type in found.first { $0.deviceType == type } }.first
+            virtualCamera = .some(device.flatMap { Self.virtualZoom(of: $0) != nil ? $0 : nil })
+        }
+        guard let virtual = virtualCamera ?? nil else { return nil }
+        if forVideo { return video == .hevc || Self.captureFormat(virtual, for: video) != nil ? virtual : nil }
+        return rawPhotos ? nil : virtual
+    }
+
+    /// How zoom maps onto a virtual camera's lenses, or nil when it can't be worked out.
+    static func virtualZoom(of device: AVCaptureDevice) -> VirtualZoom? {
+        guard device.isVirtualDevice, device.primaryConstituentDeviceSwitchingBehavior != .unsupported,
+              let wide = device.constituentDevices.firstIndex(where: { $0.deviceType == .builtInWideAngleCamera }) else { return nil }
+        return VirtualZoom(switchOvers: device.virtualDeviceSwitchOverVideoZoomFactors.map(\.doubleValue), wideIndex: wide,
+                           maxDeviceZoom: Double(device.maxAvailableVideoZoomFactor))
     }
 
     private func lensInfo(_ devices: [AVCaptureDevice]) -> [CameraController.Lens] {
@@ -375,7 +503,8 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
         }
     }
 
-    private func configureOnQueue(session: AVCaptureSession, forVideo: Bool, video: VideoFormat, appleLog: Bool, lensID: String?, force: Bool) -> ConfigureResult {
+    private func configureOnQueue(session: AVCaptureSession, forVideo: Bool, video: VideoFormat, appleLog: Bool, rawPhotos: Bool = false,
+                                  lensID: String?, force: Bool, userZoom: Double? = nil) -> ConfigureResult {
         if self.session == nil {
             self.session = session
             runtimeObserver = NotificationCenter.default.addObserver(
@@ -390,14 +519,24 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
             }
         }
         let devices = availableLenses()
+        let seamless = seamlessCamera(forVideo: forVideo, video: video, rawPhotos: rawPhotos)
         let sameOptions = configuredOptions.map { $0.video == video && $0.log == appleLog } ?? false
-        if configuredForVideo == forVideo, sameOptions, !force, let current = videoInput?.device {
+        let sameKind = (seamless != nil) == (videoInput?.device.isVirtualDevice == true)
+        if configuredForVideo == forVideo, sameOptions, sameKind, !force, let current = videoInput?.device {
             if !session.isRunning { session.startRunning() }
             return .success(info(devices: devices, current: current))
         }
-        guard let camera = devices.first(where: { $0.uniqueID == lensID })
+        guard let camera = seamless
+                ?? devices.first(where: { $0.uniqueID == lensID })
                 ?? devices.first(where: { $0.deviceType == .builtInWideAngleCamera }) else {
             return .failure("No camera on this device. The dictaphone still works.")
+        }
+        if let userZoom {
+            if camera.isVirtualDevice, let virtual = Self.virtualZoom(of: camera) {
+                requestedZoom = CGFloat(virtual.deviceZoom(for: userZoom))
+            } else if let lens = lensInfo(devices).first(where: { $0.id == camera.uniqueID }) {
+                requestedZoom = CGFloat(ZoomPlanner.plan(zoom: userZoom, on: lens.zoomLens).deviceZoom)
+            }
         }
 
         // Configure inside one begin/commit pair, and start running only after the commit:
@@ -451,6 +590,12 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
             }
             session.addInput(input)
             videoInput = input
+            if camera.isVirtualDevice, (try? camera.lockForConfiguration()) != nil {
+                // Lenses change only to reach the zoom asked for: never on their own for
+                // focus or low light, so the lens recorded is the lens chosen.
+                _ = JDCatchException { camera.setPrimaryConstituentDeviceSwitchingBehavior(.restricted, restrictedSwitchingBehaviorConditions: []) }
+                camera.unlockForConfiguration()
+            }
         }
 
         if forVideo {
@@ -534,6 +679,15 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
         if let codec = wanted.first(where: available.contains) {
             movieOutput.setOutputSettings([AVVideoCodecKey: codec], for: connection)
         }
+        // On the virtual camera, hold one lens for the whole recording.
+        if videoInput?.device.isVirtualDevice == true {
+            _ = JDCatchException {
+                self.movieOutput.isPrimaryConstituentDeviceSwitchingBehaviorForRecordingEnabled = true
+                self.movieOutput.setPrimaryConstituentDeviceSwitchingBehaviorForRecording(.locked, restrictedSwitchingBehaviorConditions: [])
+            }
+        } else if movieOutput.isPrimaryConstituentDeviceSwitchingBehaviorForRecordingEnabled {
+            _ = JDCatchException { self.movieOutput.isPrimaryConstituentDeviceSwitchingBehaviorForRecordingEnabled = false }
+        }
         // On newer iPhones ProRes must be written to Pro Video Storage, space the user
         // reserves in Settings › Camera; starting without it throws.
 #if compiler(>=6.4)  // Pro Video Storage API: iOS 27 SDK (Xcode 27)
@@ -547,9 +701,18 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
     }
 
     private func info(devices: [AVCaptureDevice], current: AVCaptureDevice) -> Info {
-        Info(rawSupported: rawFormat != nil, codec: codecLabel, lenses: lensInfo(devices), lensID: current.uniqueID,
-             biasRange: current.minExposureTargetBias...current.maxExposureTargetBias,
-             logActive: configuredForVideo == true && Self.isLog(current.activeColorSpace))
+        let virtual = current.isVirtualDevice ? Self.virtualZoom(of: current) : nil
+        let lensIDs = virtual == nil ? [] : current.constituentDevices.map(\.uniqueID)
+        let lensID = virtual == nil ? current.uniqueID
+            : (current.activePrimaryConstituent ?? current.constituentDevices.first { $0.deviceType == .builtInWideAngleCamera })?.uniqueID ?? current.uniqueID
+        // The virtual camera has no Bayer RAW; whether the physical lenses do is known once
+        // one has been used, and assumed until then (a RAW request falls back to JPEG).
+        if virtual == nil, configuredForVideo == false { physicalRaw = rawFormat != nil }
+        return Info(rawSupported: physicalRaw ?? true,
+                    codec: codecLabel, lenses: lensInfo(devices), lensID: lensID,
+                    biasRange: current.minExposureTargetBias...current.maxExposureTargetBias,
+                    logActive: configuredForVideo == true && Self.isLog(current.activeColorSpace),
+                    virtualZoom: virtual, virtualLensIDs: lensIDs)
     }
 
     static func isLog(_ space: AVCaptureColorSpace) -> Bool {
@@ -715,16 +878,23 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
 
     private func describe(_ device: AVCaptureDevice?) -> [String: String] {
         guard let device else { return [:] }
+        // On the virtual camera, the physical lens delivering frames now, and the crop of it.
+        let lens = device.isVirtualDevice ? (device.activePrimaryConstituent ?? device) : device
+        var crop = Double(device.videoZoomFactor)
+        if device.isVirtualDevice, let virtual = Self.virtualZoom(of: device),
+           let index = device.constituentDevices.firstIndex(where: { $0.uniqueID == lens.uniqueID }) {
+            crop /= index == 0 ? 1 : virtual.switchOvers[index - 1]
+        }
         var out: [String: String] = [
-            "camera": "\(device.localizedName) (physical)",
-            "exposure_duration_s": String(format: "%.5f", device.exposureDuration.seconds),
-            "iso": String(format: "%.0f", device.iso),
-            "lens_position": String(format: "%.3f", device.lensPosition),
+            "camera": device.isVirtualDevice ? "\(lens.localizedName) (physical lens of the multi-lens camera)" : "\(device.localizedName) (physical)",
+            "exposure_duration_s": String(format: "%.5f", lens.exposureDuration.seconds),
+            "iso": String(format: "%.0f", lens.iso),
+            "lens_position": String(format: "%.3f", lens.lensPosition),
             "focus_exposure": device.focusMode == .continuousAutoFocus ? "auto" : "locked at point"
         ]
         if abs(device.exposureTargetBias) >= 0.05 { out["exposure_bias_ev"] = String(format: "%+.1f", device.exposureTargetBias) }
         // Digital zoom enlarges a crop of the sensor; say so, since it is not optical.
-        if device.videoZoomFactor > 1.005 { out["digital_zoom"] = String(format: "%.2fx crop of this lens", device.videoZoomFactor) }
+        if crop > 1.005 { out["digital_zoom"] = String(format: "%.2fx crop of this lens", crop) }
         return out
     }
 
