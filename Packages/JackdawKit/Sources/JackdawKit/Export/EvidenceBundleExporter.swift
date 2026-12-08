@@ -12,6 +12,7 @@ import Foundation
 ///       <item>/item.json        metadata and custody log
 ///       <item>/content-credentials.json   the C2PA manifest store as read back
 ///       <item>/transcript.txt   (audio, when transcribed)
+///       <item>/recognized-text.txt (photo, when its text was read)
 public struct EvidenceBundleExporter: Sendable {
     public let store: EvidenceStore
     public let signerChainPEM: String
@@ -73,6 +74,16 @@ public struct EvidenceBundleExporter: Sendable {
 
                 """
                 try write(Data(text.utf8), to: folder, name: "transcript.txt", sums: &sums, prefix: folderName)
+            }
+            if let recognized = item.recognizedText {
+                let text = """
+                Text read from the photo by on-device text recognition.
+                Not part of the signed photo. Read from the file with SHA-256 \(recognized.sourceSHA256).
+
+                \(recognized.text)
+
+                """
+                try write(Data(text.utf8), to: folder, name: "recognized-text.txt", sums: &sums, prefix: folderName)
             }
             var entry = ["id": item.id.uuidString, "kind": item.kind.rawValue, "folder": folderName, "sha256": item.sha256]
             if let link = item.sequence {
@@ -153,6 +164,7 @@ public struct EvidenceBundleExporter: Sendable {
        not whether the file was altered: an altered file fails the hash checks above.
 
     item.json holds the capture metadata and its history. transcript.txt, where present,
-    is a machine transcript and is not part of the signed recording.
+    is a machine transcript and is not part of the signed recording. recognized-text.txt,
+    where present, is text machine-read from a photo and is not part of the signed photo.
     """
 }

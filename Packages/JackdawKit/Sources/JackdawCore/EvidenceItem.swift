@@ -32,6 +32,8 @@ public struct EvidenceItem: Codable, Identifiable, Hashable, Sendable {
     public var title: String
     public var notes: String
     public var transcript: Transcript?
+    /// Text read from a photo on the device. Derived data, like a transcript; not signed.
+    public var recognizedText: RecognizedText?
     /// Set on a copy made from another item, such as one with areas covered. A copy is not a
     /// capture: it has no place in the signing sequence.
     public var derivedFrom: DerivedSource?
@@ -61,6 +63,7 @@ public struct EvidenceItem: Codable, Identifiable, Hashable, Sendable {
         title: String,
         notes: String = "",
         transcript: Transcript? = nil,
+        recognizedText: RecognizedText? = nil,
         derivedFrom: DerivedSource? = nil,
         folder: String? = nil,
         starred: Bool? = nil,
@@ -83,6 +86,7 @@ public struct EvidenceItem: Codable, Identifiable, Hashable, Sendable {
         self.title = title
         self.notes = notes
         self.transcript = transcript
+        self.recognizedText = recognizedText
         self.derivedFrom = derivedFrom
         self.folder = folder
         self.starred = starred
@@ -93,6 +97,27 @@ public struct EvidenceItem: Codable, Identifiable, Hashable, Sendable {
 
     public mutating func appendCustody(_ event: CustodyEvent) {
         custody.append(event)
+    }
+
+    /// Everything written about the item and read from it, for finding names, numbers and
+    /// links: title, notes, transcript and text read from the photo.
+    public var caseText: String {
+        [title, notes, transcript?.text ?? "", recognizedText?.text ?? ""]
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n")
+    }
+}
+
+/// Text read from a photo on the device, bound to the exact file it came from.
+public struct RecognizedText: Codable, Hashable, Sendable {
+    public var text: String
+    public var createdAt: Date
+    public var sourceSHA256: String
+
+    public init(text: String, createdAt: Date, sourceSHA256: String) {
+        self.text = text
+        self.createdAt = createdAt
+        self.sourceSHA256 = sourceSHA256
     }
 }
 
@@ -228,7 +253,7 @@ public struct Transcript: Codable, Hashable, Sendable {
 
 public struct CustodyEvent: Codable, Hashable, Sendable {
     public enum Action: String, Codable, Sendable {
-        case captured, signed, timestampUnavailable, verified, transcribed, annotated, exported, derived
+        case captured, signed, timestampUnavailable, verified, transcribed, annotated, exported, derived, textRecognized
     }
 
     public var action: Action
