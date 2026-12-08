@@ -47,3 +47,53 @@ struct ZoomPlannerTests {
         #expect(ZoomPlanner.label(2.63) == "2.6")
     }
 }
+
+@Suite("Zoom across lenses")
+struct ZoomAcrossLensesTests {
+    let ultra = ZoomPlanner.Lens(id: "ultra", factor: 0.5, maxDigital: 8)
+    let wide = ZoomPlanner.Lens(id: "wide", factor: 1, maxDigital: 10)
+    let tele = ZoomPlanner.Lens(id: "tele", factor: 3, maxDigital: 10)
+    var lenses: [ZoomPlanner.Lens] { [ultra, wide, tele] }
+
+    @Test("Mid-pinch the lens follows the zoom, with a 3% margin before going back")
+    func pinchLens() {
+        // Zooming in: tele as soon as 3× is reached.
+        #expect(ZoomPlanner.pinchLens(zoom: 2.99, current: wide, lenses: lenses) == wide)
+        #expect(ZoomPlanner.pinchLens(zoom: 3.0, current: wide, lenses: lenses) == tele)
+        // Zooming out of tele: stays until 3% below 3×, then wide.
+        #expect(ZoomPlanner.pinchLens(zoom: 2.95, current: tele, lenses: lenses) == tele)
+        #expect(ZoomPlanner.pinchLens(zoom: 2.9, current: tele, lenses: lenses) == wide)
+        // Below the main lens: the ultra wide, after the margin.
+        #expect(ZoomPlanner.pinchLens(zoom: 0.98, current: wide, lenses: lenses) == wide)
+        #expect(ZoomPlanner.pinchLens(zoom: 0.8, current: wide, lenses: lenses) == ultra)
+        // A jump straight across: the planned lens.
+        #expect(ZoomPlanner.pinchLens(zoom: 6, current: ultra, lenses: lenses) == tele)
+    }
+
+    @Test("Virtual camera: device factor 1 is the ultra wide, 0.5× against the main lens")
+    func virtualMapping() throws {
+        let v = try #require(VirtualZoom(switchOvers: [2, 6], wideIndex: 1, maxDeviceZoom: 123))
+        #expect(v.baseZoom == 0.5)
+        #expect(v.deviceZoom(for: 0.5) == 1)
+        #expect(v.deviceZoom(for: 1) == 2)
+        #expect(v.deviceZoom(for: 3) == 6)
+        #expect(v.zoom(forDevice: 6) == 3)
+        #expect(v.range == 0.5...15)               // 3× tele with 5× digital
+        #expect(v.deviceZoom(for: 40) == 30)
+        #expect(v.deviceZoom(for: 0.1) == 1)
+        #expect(v.lensIndex(forDevice: 1.9) == 0)
+        #expect(v.lensIndex(forDevice: 2) == 1)
+        #expect(v.lensIndex(forDevice: 5.99) == 1)
+        #expect(v.lensIndex(forDevice: 6) == 2)
+        #expect(v.range(onLens: 1) == 1...5)
+    }
+
+    @Test("Dual camera without an ultra wide: device factor 1 is the main lens")
+    func dualCamera() throws {
+        let v = try #require(VirtualZoom(switchOvers: [2], wideIndex: 0, maxDeviceZoom: 16))
+        #expect(v.baseZoom == 1)
+        #expect(v.range == 1...10)
+        #expect(VirtualZoom(switchOvers: [6, 2], wideIndex: 1, maxDeviceZoom: 10) == nil)
+        #expect(VirtualZoom(switchOvers: [2], wideIndex: 2, maxDeviceZoom: 10) == nil)
+    }
+}
