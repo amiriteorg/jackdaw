@@ -2,14 +2,18 @@ import JackdawKit
 import SwiftUI
 import Vision
 
-/// Paint over faces, plates, screens or anything else in a photo, and save the result as a
-/// new signed copy. The original is untouched; the copy carries none of its metadata.
+/// Cover, blur or pixelate faces, people, plates, screens or anything else in a photo, and
+/// save the result as a new signed copy. The original is untouched; the copy carries none of
+/// its metadata. The preview is drawn by the same renderer as the copy.
 struct CoverAreasView: View {
     let item: EvidenceItem
     var onSaved: (EvidenceItem) -> Void = { _ in }
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var image: CGImage?
+    /// `image` as the copy will look.
+    @State private var preview: CGImage?
+    @State private var style: CoverRenderer.Style = .black
     /// Normalized to the upright image, origin top-left.
     @State private var regions: [CGRect] = []
     @State private var history: [[CGRect]] = []
@@ -19,7 +23,7 @@ struct CoverAreasView: View {
     @State private var note: String?
     @State private var error: String?
 
-    enum Detect: String { case faces = "Faces", text = "Text" }
+    enum Detect: String { case faces = "Faces", people = "People", text = "Text" }
 
     var body: some View {
         NavigationStack {
@@ -65,10 +69,11 @@ struct CoverAreasView: View {
             if let image {
                 let fit = Self.aspectFit(CGSize(width: image.width, height: image.height), in: geo.size)
                 ZStack(alignment: .topLeading) {
-                    Image(decorative: image, scale: 1).resizable().frame(width: fit.width, height: fit.height)
+                    Image(decorative: preview ?? image, scale: 1).resizable().frame(width: fit.width, height: fit.height)
                     ForEach(Array(regions.enumerated()), id: \.offset) { index, r in
-                        Rectangle().fill(Color.black)
+                        Rectangle().fill(Color.clear)
                             .overlay(Rectangle().stroke(Theme.attention, lineWidth: 1))
+                            .contentShape(Rectangle())
                             .frame(width: r.width * fit.width, height: r.height * fit.height)
                             .offset(x: r.minX * fit.width, y: r.minY * fit.height)
                             .onTapGesture { edit { $0.remove(at: index) } }
@@ -97,25 +102,46 @@ struct CoverAreasView: View {
             }
         }
         .padding(.vertical, 8)
+        .task(id: PreviewKey(regions: regions, style: style, ready: image != nil)) {
+            guard let image else { return }
+            let regions = regions, style = style
+            let drawn = await Task.detached(priority: .userInitiated) {
+                CoverRenderer.covering(image, regions: regions, style: style)
+            }.value
+            if !Task.isCancelled { preview = drawn }
+        }
+    }
+
+    private struct PreviewKey: Equatable {
+        let regions: [CGRect]
+        let style: CoverRenderer.Style
+        let ready: Bool
     }
 
     private var tools: some View {
         VStack(spacing: 12) {
+            Picker("Style", selection: $style) {
+                Text("Black").tag(CoverRenderer.Style.black)
+                Text("Blur").tag(CoverRenderer.Style.blur)
+                Text("Pixelate").tag(CoverRenderer.Style.pixelate)
+            }
+            .pickerStyle(.segmented)
             HStack(spacing: 8) {
                 detectButton(.faces, symbol: "person.crop.square")
+                detectButton(.people, symbol: "figure.stand")
                 detectButton(.text, symbol: "text.viewfinder")
                 Spacer()
                 Button { if let last = history.popLast() { regions = last } } label: {
-                    Image(systemName: "arrow.uturn.backward").frame(width: 40, height: 36)
+                    Image(systemName: "arrow.uturn.backward").frame(width: 44, height: 44)
                 }
                 .disabled(history.isEmpty)
                 .accessibilityLabel("Undo")
-                Button { edit { $0.removeAll() } } label: { Text("Clear").frame(height: 36) }
+                Button { edit { $0.removeAll() } } label: { Text("Clear").frame(minWidth: 44, minHeight: 44) }
                     .disabled(regions.isEmpty)
             }
             .font(.subheadline.weight(.medium))
             .tint(Theme.primary)
-            Text(note ?? "Drag to cover an area. Tap one to remove it. The copy is new and signed, carries no location or camera details, and names the original only by its fingerprint.")
+            Text(note ?? "Drag over an area to hide it. Tap one to remove it. Blur and pixelate keep only coarse colour, so the detail can't be brought back. The copy is new and signed, carries no location or camera details, and names the original only by its fingerprint.")
                 .font(.caption).foregroundStyle(Theme.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
@@ -134,6 +160,8 @@ struct CoverAreasView: View {
             }
             .padding(.horizontal, 12)
             .frame(height: 36)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
             .background(Theme.raised, in: Capsule())
             .overlay(Capsule().stroke(Theme.hairline))
         }
@@ -163,7 +191,7 @@ struct CoverAreasView: View {
         saving = true
         defer { saving = false }
         do {
-            let copy = try await model.makeCoveredCopy(of: item, regions: regions)
+            let copy = try await model.makeCoveredCopy(of: item, regions: regions, style: style)
             onSaved(copy)
             dismiss()
         } catch {
@@ -198,6 +226,12 @@ struct CoverAreasView: View {
                 try? handler.perform([request])
                 boxes = (request.results ?? []).map(\.boundingBox)
                 pad = 0.3
+            case .people:
+                let request = VNDetectHumanRectanglesRequest()
+                request.upperBodyOnly = false
+                try? handler.perform([request])
+                boxes = (request.results ?? []).map(\.boundingBox)
+                pad = 0.08
             case .text:
                 let request = VNRecognizeTextRequest()
                 request.recognitionLevel = .fast

@@ -1,6 +1,7 @@
 @preconcurrency import AVFoundation
 import JackdawCore
 import Observation
+import Synchronization
 import UIKit
 
 /// Drives the camera for photo and video evidence.
@@ -143,7 +144,7 @@ final class CameraController {
         if let lens = currentLens {
             let plan = ZoomPlanner.plan(zoom: zoom, on: lens.zoomLens)
             zoom = plan.zoom
-            await worker.setZoom(plan.deviceZoom, ramp: false)
+            await worker.setZoom(plan.deviceZoom, rate: nil)
         }
         isStreaming = session.isRunning && interruption == nil
     }
@@ -153,6 +154,19 @@ final class CameraController {
     }
 
     private var currentLens: Lens? { lenses.first { $0.id == currentLensID } }
+
+    /// Follows a pinch: crops on the current lens, never switching mid-gesture. Requests are
+    /// merged on the camera queue and eased in, so the picture tracks the fingers smoothly;
+    /// the caller doesn't wait. The lens change, if any, comes with `setZoom(final: true)`.
+    func pinch(to wanted: Double) {
+        guard let current = currentLens else { return }
+        let plan = ZoomPlanner.plan(zoom: wanted, on: current.zoomLens)
+        let range = ZoomPlanner.range(lenses.map(\.zoomLens))
+        // Show what was asked for, so the gesture feels continuous even where this lens
+        // can't follow; the lens change at the end delivers it.
+        zoom = isRecording ? plan.zoom : min(max(wanted, range.lowerBound), range.upperBound)
+        worker.requestZoom(plan.deviceZoom)
+    }
 
     /// Zooms to `zoom` (against the main lens). While a pinch is under way (`final` false) it
     /// stays on the current lens and crops; when the pinch ends, or a zoom stop is tapped, it
@@ -166,16 +180,21 @@ final class CameraController {
         if switching, let best, let lens = self.lenses.first(where: { $0.id == best.lens.id }) {
             currentLensID = lens.id
             zoom = best.zoom
-            let result = await worker.configure(session: session, forVideo: forVideo, video: video, appleLog: appleLog, lensID: lens.id, force: true)
+            let bias = exposureBias
+            // The crop is set on the new lens before it goes live, so its first frame
+            // already shows the chosen framing.
+            let result = await worker.configure(session: session, forVideo: forVideo, video: video, appleLog: appleLog,
+                                                lensID: lens.id, force: true, zoom: best.deviceZoom)
             apply(result)
-            await worker.setZoom(best.deviceZoom, ramp: false)
+            // Exposure compensation carries over; a focus lock belongs to the old lens.
+            if bias != 0, case .ready = state { setExposureBias(bias) }
             return
         }
         let plan = ZoomPlanner.plan(zoom: wanted, on: current.zoomLens)
         // During a pinch show what was asked for, so the gesture feels continuous even where
         // this lens can't follow; the lens change at the end delivers it.
         zoom = final || isRecording ? plan.zoom : min(max(wanted, ZoomPlanner.range(lenses).lowerBound), ZoomPlanner.range(lenses).upperBound)
-        await worker.setZoom(plan.deviceZoom, ramp: final && !isRecording)
+        await worker.setZoom(plan.deviceZoom, rate: final && !isRecording ? 6 : nil)
     }
 
     private func apply(_ result: CameraWorker.ConfigureResult) {
@@ -308,19 +327,28 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
     private var fallbackNote: String?
     /// The digital zoom asked for on the current lens.
     private var requestedZoom: CGFloat = 1
+    /// The latest pinch zoom not yet applied; one apply is queued at a time.
+    private let pendingZoom = Mutex<CGFloat?>(nil)
+    /// The back lenses; they don't change while the app runs.
+    private var lensDevices: [AVCaptureDevice]?
 
     private static let physicalTypes: [AVCaptureDevice.DeviceType] = [.builtInUltraWideCamera, .builtInWideAngleCamera, .builtInTelephotoCamera]
 
-    func configure(session: AVCaptureSession, forVideo: Bool, video: VideoFormat, appleLog: Bool, lensID: String?, force: Bool = false) async -> ConfigureResult {
+    func configure(session: AVCaptureSession, forVideo: Bool, video: VideoFormat, appleLog: Bool, lensID: String?, force: Bool = false,
+                   zoom: Double? = nil) async -> ConfigureResult {
         await withCheckedContinuation { continuation in
             queue.async {
+                if let zoom { self.requestedZoom = CGFloat(zoom) }
                 continuation.resume(returning: self.configureOnQueue(session: session, forVideo: forVideo, video: video, appleLog: appleLog, lensID: lensID, force: force))
             }
         }
     }
 
     private func availableLenses() -> [AVCaptureDevice] {
-        AVCaptureDevice.DiscoverySession(deviceTypes: Self.physicalTypes, mediaType: .video, position: .back).devices
+        if let lensDevices { return lensDevices }
+        let found = AVCaptureDevice.DiscoverySession(deviceTypes: Self.physicalTypes, mediaType: .video, position: .back).devices
+        if !found.isEmpty { lensDevices = found }
+        return found
     }
 
     private func lensInfo(_ devices: [AVCaptureDevice]) -> [CameraController.Lens] {
@@ -376,6 +404,8 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
         // startRunning() between beginConfiguration() and commitConfiguration() throws.
         session.beginConfiguration()
         let failure = applyConfiguration(session: session, camera: camera, forVideo: forVideo, video: video, appleLog: appleLog)
+        // Before the commit, so the first frame from a new lens is already at its zoom.
+        if failure == nil { applyZoom() }
         session.commitConfiguration()
         if let failure { return .failure(failure) }
         // The movie output lists ProRes, and accepts audio settings, only once the new
@@ -634,23 +664,43 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
         }
     }
 
-    /// Sets the digital zoom on the current lens; `ramp` eases into it.
-    func setZoom(_ factor: Double, ramp: Bool) async {
+    /// Sets the digital zoom on the current lens; with a `rate` (powers of two per second) it
+    /// eases into it.
+    func setZoom(_ factor: Double, rate: Float?) async {
+        pendingZoom.withLock { $0 = nil }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             queue.async {
                 self.requestedZoom = CGFloat(factor)
-                self.applyZoom(ramp: ramp)
+                self.applyZoom(rate: rate)
                 continuation.resume()
             }
         }
     }
 
+    /// A pinch step: keeps only the latest request and applies it on the next queue turn,
+    /// eased fast enough to settle within a frame or two. Never waits.
+    func requestZoom(_ factor: Double) {
+        let idle = pendingZoom.withLock { pending -> Bool in
+            defer { pending = CGFloat(factor) }
+            return pending == nil
+        }
+        guard idle else { return }
+        queue.async {
+            guard let target = self.pendingZoom.withLock({ pending -> CGFloat? in
+                defer { pending = nil }
+                return pending
+            }) else { return }
+            self.requestedZoom = target
+            self.applyZoom(rate: 12)
+        }
+    }
+
     /// Applies `requestedZoom` to the current lens. On `queue`; also after a format change,
     /// which resets the lens's zoom.
-    private func applyZoom(ramp: Bool = false) {
+    private func applyZoom(rate: Float? = nil) {
         guard let device = videoInput?.device, (try? device.lockForConfiguration()) != nil else { return }
         let clamped = min(max(requestedZoom, device.minAvailableVideoZoomFactor), device.maxAvailableVideoZoomFactor)
-        if ramp { device.ramp(toVideoZoomFactor: clamped, withRate: 6) } else {
+        if let rate { device.ramp(toVideoZoomFactor: clamped, withRate: rate) } else {
             if device.isRampingVideoZoom { device.cancelVideoZoomRamp() }
             device.videoZoomFactor = clamped
         }

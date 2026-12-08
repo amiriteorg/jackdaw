@@ -40,14 +40,12 @@ actor MediaWorkGate {
 actor IntegrityChecker {
     static let shared = IntegrityChecker()
 
-    enum Result: Sendable { case intact, altered }
-
-    func check(url: URL, mimeType: String, expectedSHA256: String) -> Result? {
+    func check(url: URL, mimeType: String, expectedSHA256: String) -> IntegrityVerdict? {
         guard !Task.isCancelled else { return nil }
-        guard let hash = try? Hashing.sha256Hex(ofFileAt: url), hash == expectedSHA256 else { return .altered }
+        let hash = try? Hashing.sha256Hex(ofFileAt: url)
+        // A file that already differs needs no credentials check to be called altered.
+        guard let hash, hash == expectedSHA256 else { return .of(recorded: expectedSHA256, current: hash, report: nil) }
         guard !Task.isCancelled else { return nil }
-        guard let report = try? ProvenanceVerifier.verify(fileAt: url, mimeType: mimeType),
-              report.state == .valid || report.state == .trusted else { return .altered }
-        return .intact
+        return .of(recorded: expectedSHA256, current: hash, report: try? ProvenanceVerifier.verify(fileAt: url, mimeType: mimeType))
     }
 }

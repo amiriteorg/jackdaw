@@ -55,7 +55,7 @@ struct CaptureScreen: View {
             if model.settings.showGrid, mode != .audio, camera.state == .ready, !discreet {
                 HorizonLevel().ignoresSafeArea()
             }
-            if let focus, mode != .audio { FocusIndicator(mark: focus, bias: camera.exposureBias) }
+            if let focus, mode != .audio { FocusIndicator(mark: focus, camera: camera) }
             if stalled, mode != .audio, camera.state == .ready, !busy {
                 CameraStalled(reason: camera.interruption) { Task { await camera.recover() } }
             }
@@ -212,7 +212,11 @@ struct CaptureScreen: View {
                     onPinch: { scale, ended in
                         let start = pinchStart ?? camera.zoom
                         pinchStart = ended ? nil : start
-                        Task { await camera.setZoom(start * scale, final: ended, forVideo: mode == .video, video: model.settings.videoFormat) }
+                        if ended {
+                            Task { await camera.setZoom(start * scale, final: true, forVideo: mode == .video, video: model.settings.videoFormat) }
+                        } else {
+                            camera.pinch(to: start * scale)
+                        }
                     }
                 )
                 .ignoresSafeArea(edges: .horizontal)
@@ -230,7 +234,7 @@ struct CaptureScreen: View {
         HStack(spacing: 6) {
             if let start = recordingStart {
                 RecordingClock(since: start)
-                if mode == .video { LevelBar(level: camera.audioLevel).frame(width: 46) }
+                if mode == .video { LevelBar(camera: camera).frame(width: 46) }
                 if !markers.isEmpty {
                     HUDTag("\(markers.count) MARK", tone: .attention)
                         .accessibilityElement(children: .ignore)
@@ -306,26 +310,25 @@ struct CaptureScreen: View {
             .accessibilityLabel("Video format, \(camera.videoCodecLabel.isEmpty ? "video" : camera.videoCodecLabel)")
         case .audio: HUDTag("WAV 24/48")
         }
-        if mode != .audio, camera.isLocked || camera.exposureBias != 0 {
-            Button {
+        if mode != .audio {
+            ExposureTag(camera: camera) {
                 camera.releaseFocus()
                 focus = nil
                 UISelectionFeedbackGenerator().selectionChanged()
-            } label: {
-                QuickTag(HUDTag(camera.isLocked ? "AE/AF LOCK" : String(format: "EV %+.1f", camera.exposureBias),
-                                tone: .accent, trailing: "xmark"))
             }
-            .accessibilityLabel(camera.isLocked ? "Focus and exposure locked" : "Exposure compensation")
-            .accessibilityHint("Releases it")
         }
         Menu {
             Toggle("Record location", isOn: $settings.recordLocation)
             Toggle("Environmental sensors", isOn: $settings.recordSensors)
+            if settings.recordLocation, !location.allowed {
+                Button("Allow location in Settings…", systemImage: "gear") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                }
+            }
             Text("Signed into each file. Can't be removed later.")
         } label: {
-            QuickTag(HUDTag(settings.recordLocation ? "GPS" : "NO GPS", tone: settings.recordLocation ? .plain : .dim, trailing: "chevron.down"))
+            LocationTag(location: location, on: settings.recordLocation)
         }
-        .accessibilityLabel(settings.recordLocation ? "Location on" : "Location off")
         if model.identity == nil, model.identityError != nil {
             HUDTag("NOT SIGNING", tone: .warning)
         }
@@ -335,12 +338,13 @@ struct CaptureScreen: View {
 
     private var controls: some View {
         VStack(spacing: 14) {
-            if !busy {
-                if mode != .audio, !camera.lenses.isEmpty {
-                    ZoomStops(lenses: camera.lenses, zoom: camera.zoom, orientation: orientation) { stop in
-                        Task { await camera.setZoom(stop, final: true, forVideo: mode == .video, video: model.settings.videoFormat) }
-                    }
+            // Zoom stays visible while recording: a pinch still zooms (on the same lens).
+            if mode != .audio, !camera.lenses.isEmpty, !recorder.isRecording {
+                ZoomStops(camera: camera, orientation: orientation) { stop in
+                    Task { await camera.setZoom(stop, final: true, forVideo: mode == .video, video: model.settings.videoFormat) }
                 }
+            }
+            if !busy {
                 ModePicker(mode: Binding(get: { router.mode }, set: { router.mode = $0 }))
             }
             HStack {
@@ -586,6 +590,37 @@ struct CaptureScreen: View {
 
 // MARK: - Pieces
 
+/// Location as it will be recorded: off, not allowed, searching, or on with the fix's
+/// accuracy. Reads the provider itself, so a new fix redraws the tag alone.
+private struct LocationTag: View {
+    let location: LocationProvider
+    let on: Bool
+
+    var body: some View {
+        // A fix goes stale after two minutes without a new one; look again every few seconds.
+        TimelineView(.periodic(from: .now, by: 5)) { _ in
+            let (tag, spoken) = state
+            QuickTag(tag).accessibilityLabel(spoken)
+        }
+    }
+
+    private var state: (HUDTag, String) {
+        guard on else { return (HUDTag("NO GPS", tone: .dim, trailing: "chevron.down"), "Location off") }
+        guard location.allowed else {
+            return (HUDTag("GPS", symbol: "exclamationmark.triangle.fill", tone: .warning, trailing: "chevron.down"),
+                    "Location not allowed. Captures are saved without it.")
+        }
+        guard let fix = location.current else {
+            return (HUDTag("GPS …", tone: .attention, trailing: "chevron.down"), "Finding location. Captures until then are saved without it.")
+        }
+        let metres = Int(fix.horizontalAccuracy.rounded())
+        if metres > 100 {
+            return (HUDTag("GPS ±\(metres)M", tone: .attention, trailing: "chevron.down"), "Location on, accurate to \(metres) metres")
+        }
+        return (HUDTag("GPS", tone: .plain, trailing: "chevron.down"), "Location on, accurate to \(metres) metres")
+    }
+}
+
 struct HUDTag: View {
     enum Tone { case plain, dim, accent, attention, warning }
     /// Every chip on the HUD shares this height, so the row aligns.
@@ -685,8 +720,28 @@ private struct RecordingClock: View {
     }
 }
 
+/// Focus lock or exposure compensation, tap to release. Reads the controller itself, so
+/// dragging exposure redraws this tag alone.
+private struct ExposureTag: View {
+    let camera: CameraController
+    let release: () -> Void
+
+    var body: some View {
+        if camera.isLocked || camera.exposureBias != 0 {
+            Button(action: release) {
+                QuickTag(HUDTag(camera.isLocked ? "AE/AF LOCK" : String(format: "EV %+.1f", camera.exposureBias),
+                                tone: .accent, trailing: "xmark"))
+            }
+            .accessibilityLabel(camera.isLocked ? "Focus and exposure locked" : "Exposure compensation")
+            .accessibilityHint("Releases it")
+        }
+    }
+}
+
+/// Reads the level itself: it changes every 80 ms while recording.
 private struct LevelBar: View {
-    let level: Float
+    let camera: CameraController
+    private var level: Float { camera.audioLevel }
     var body: some View {
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
@@ -703,7 +758,8 @@ private struct LevelBar: View {
 
 private struct FocusIndicator: View {
     let mark: CaptureScreen.FocusMark
-    let bias: Float
+    let camera: CameraController
+    private var bias: Float { camera.exposureBias }
     @State private var visible = true
 
     var body: some View {
@@ -730,11 +786,15 @@ private struct FocusIndicator: View {
 
 /// Zoom stops (each lens, plus 2× from the main lens), in the style of the Camera app: the
 /// stop in use shows the exact zoom. Pinching the viewfinder zooms between them.
+/// Reads the zoom from the controller itself, so a pinch redraws these buttons alone, not
+/// the whole capture screen. A tick marks each stop the zoom passes.
 private struct ZoomStops: View {
-    let lenses: [CameraController.Lens]
-    let zoom: Double
+    let camera: CameraController
     let orientation: DeviceOrientation
     let select: (Double) -> Void
+
+    private var lenses: [CameraController.Lens] { camera.lenses }
+    private var zoom: Double { camera.zoom }
 
     var body: some View {
         let stops = ZoomPlanner.stops(lenses.map(\.zoomLens))
@@ -759,6 +819,7 @@ private struct ZoomStops: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Zoom")
+        .sensoryFeedback(.selection, trigger: stops.last { $0 <= zoom * 1.002 })
     }
 
     static func describe(_ stop: Double, lenses: [CameraController.Lens]) -> String {

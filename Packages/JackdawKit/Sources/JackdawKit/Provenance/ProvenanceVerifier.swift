@@ -55,8 +55,18 @@ public struct VerificationReport: Sendable, Hashable {
     public var ingredientCount: Int = 0
     /// Number of manifests in the store: more than one means a recorded edit history.
     public var manifestCount: Int = 0
-    /// True when the active manifest carries this app's capture assertion.
-    public var isOwnCapture: Bool = false
+    /// True when the active manifest carries this app's capture assertion. Anyone can write
+    /// that assertion with any key; see ``isOwnCapture(of:)``.
+    public var declaresCapture: Bool = false
+    /// The signing certificate's serial number, in decimal, as c2pa reports it.
+    public var signerSerialNumber: String?
+
+    /// True when this is a capture signed by `identity`: it carries the capture assertion
+    /// and was signed with that identity's certificate.
+    public func isOwnCapture(of identity: SigningIdentity?) -> Bool {
+        guard declaresCapture, let serial = signerSerialNumber, let mine = identity?.leafSerialNumber else { return false }
+        return serial == mine
+    }
     /// The capture settings signed into this app's capture assertion (lens, ISO, codec…),
     /// read back from the manifest rather than from any side file.
     public var signedCaptureSettings: [String: String] = [:]
@@ -101,10 +111,22 @@ public enum ProvenanceVerifier {
         return nil
     }
 
+    /// Checks a file offline. A file can point to a manifest on a server, and the SDK would
+    /// fetch it (and check certificates online) by default, telling that server who opened
+    /// the file and when. Here remote manifests and OCSP are off, and any request the SDK
+    /// still makes is refused, so the timestamp stays the app's only network request.
     public static func verify(fileAt url: URL, mimeType: String) throws -> VerificationReport {
+        try verify(fileAt: url, mimeType: mimeType, httpResolver: { _ in throw URLError(.notConnectedToInternet) })
+    }
+
+    static let offlineSettings = #"{"version":1,"verify":{"remote_manifest_fetch":false,"ocsp_fetch":false}}"#
+
+    static func verify(fileAt url: URL, mimeType: String,
+                       httpResolver: @escaping @Sendable (HTTPRequest) throws -> HTTPResponse) throws -> VerificationReport {
         let json: String
         do {
-            let reader = try Reader(format: mimeType, stream: try Stream(readFrom: url))
+            let context = try C2PAContext(settings: C2PASettings(json: offlineSettings), httpResolver: httpResolver)
+            let reader = try Reader(context: context, format: mimeType, stream: try Stream(readFrom: url))
             json = try reader.json()
         } catch let error as C2PAError {
             if case .api(let message) = error, message.contains("JumbfNotFound") || message.contains("ManifestNotFound") {
@@ -180,7 +202,8 @@ public enum ProvenanceVerifier {
             actions: actions,
             ingredientCount: (manifest?["ingredients"] as? [Any])?.count ?? 0,
             manifestCount: manifests?.count ?? 0,
-            isOwnCapture: assertions.contains { ($0["label"] as? String) == ManifestFactory.captureAssertionLabel },
+            declaresCapture: assertions.contains { ($0["label"] as? String) == ManifestFactory.captureAssertionLabel },
+            signerSerialNumber: signature?["cert_serial_number"] as? String,
             signedCaptureSettings: ((captureData?["capture_settings"] as? [String: Any]) ?? [:]).mapValues { "\($0)" },
             signedDeviceModel: captureData?["device_model"] as? String,
             hasSensorAssertion: assertions.contains { ($0["label"] as? String) == ManifestFactory.sensorsAssertionLabel },

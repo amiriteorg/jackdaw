@@ -216,12 +216,17 @@ private struct TimestampView: View {
                             .font(Theme.mono(.subheadline))
                             .foregroundStyle(Theme.secondary)
                     }
+                    if TimestampServer.url(settings.timestampURL) == nil {
+                        Text("Only https:// servers are used. Until this is one, captures are signed without a timestamp.")
+                            .font(.footnote)
+                            .foregroundStyle(Theme.attention)
+                    }
                     if settings.timestampURL != AppSettings.defaultTimestampURL {
-                        Button("Use default (DigiCert)") { settings.timestampURL = AppSettings.defaultTimestampURL }
+                        Button("Use default (\(TimestampServer.defaultName))") { settings.timestampURL = AppSettings.defaultTimestampURL }
                     }
                 }
             } footer: {
-                Text("An RFC 3161 server countersigns the moment of signing, proving the file existed then. It receives only a hash, never the media. Offline, captures are signed without it and their history says so.")
+                Text("An RFC 3161 server countersigns the moment of signing, proving the file existed then. It receives only a hash, never the media, over an encrypted connection. Offline, captures are signed without it and their history says so.")
             }
         }
         .scrollContentBackground(.hidden)
