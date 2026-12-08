@@ -14,6 +14,10 @@ public struct CaptureContext: Codable, Sendable, Hashable {
     /// Seconds into a recording where the operator dropped a marker (an interview
     /// question, an incident). Optional so queued captures from older builds still decode.
     public var markers: [TimeInterval]?
+    /// Optional environmental and optical-attitude sensor snapshot taken at capture.
+    public var environment: EnvironmentalContext?
+    /// Optional 5-second raw PCM SHA-256 chunk hashes for WAV audio captures.
+    public var audioChunkHashes: [String]?
 
     public init(
         capturedAt: Date,
@@ -23,7 +27,9 @@ public struct CaptureContext: Codable, Sendable, Hashable {
         appVersion: String,
         duration: TimeInterval? = nil,
         captureSettings: [String: String] = [:],
-        markers: [TimeInterval]? = nil
+        markers: [TimeInterval]? = nil,
+        environment: EnvironmentalContext? = nil,
+        audioChunkHashes: [String]? = nil
     ) {
         self.capturedAt = capturedAt
         self.location = location
@@ -33,6 +39,8 @@ public struct CaptureContext: Codable, Sendable, Hashable {
         self.duration = duration
         self.captureSettings = captureSettings
         self.markers = markers
+        self.environment = environment
+        self.audioChunkHashes = audioChunkHashes
     }
 }
 
@@ -42,6 +50,7 @@ public struct CaptureContext: Codable, Sendable, Hashable {
 /// value (a title, say) can break out of a string and inject manifest fields.
 public enum ManifestFactory {
     public static let captureAssertionLabel = "org.amirite.jackdaw.capture"
+    public static let sensorsAssertionLabel = "org.amirite.jackdaw.sensors"
     static let digitalCapture = "http://cv.iptc.org/newscodes/digitalsourcetype/digitalCapture"
 
     public static func manifestJSON(kind: EvidenceItem.Kind, format: MediaFormat, title: String, context: CaptureContext,
@@ -76,29 +85,55 @@ public enum ManifestFactory {
                 "fixed_at": location.timestamp.formatted(.iso8601)
             ]
             if let altitude = location.altitude { loc["altitude_m"] = altitude }
+            if let vAcc = location.verticalAccuracy { loc["vertical_accuracy_m"] = vAcc }
+            if let speed = location.speed, speed >= 0 { loc["speed_mps"] = speed }
+            if let course = location.course, course >= 0 { loc["course_degrees"] = course }
             capture["location"] = loc
         }
+        if let chunkHashes = context.audioChunkHashes, !chunkHashes.isEmpty {
+            capture["audio_chunk_seconds"] = AcousticIntegrity.defaultChunkSeconds
+            capture["audio_chunk_sha256_5s"] = chunkHashes
+        }
+
+        var assertions: [[String: Any]] = [
+            [
+                "label": "c2pa.actions",
+                "data": [
+                    "actions": [[
+                        "action": "c2pa.created",
+                        "digitalSourceType": digitalCapture,
+                        "when": when
+                    ]]
+                ]
+            ]
+        ]
+
+        if let env = context.environment, !env.isEmpty {
+            let sidecarDict = SensorSidecar.dictionary(
+                capturedAt: context.capturedAt,
+                location: context.location,
+                environment: env
+            )
+            if let digest = try? CanonicalJSON.sha256Hex(of: sidecarDict) {
+                capture["sensor_sidecar_sha256"] = digest
+                capture["sensor_sidecar_canonicalization"] = "RFC8785"
+            }
+            assertions.append([
+                "label": sensorsAssertionLabel,
+                "data": sidecarDict
+            ])
+        }
+
+        assertions.append([
+            "label": captureAssertionLabel,
+            "data": capture
+        ])
 
         let manifest: [String: Any] = [
             "claim_generator_info": [["name": "Jackdaw", "version": context.appVersion]],
             "title": title,
             "format": format.mimeType,
-            "assertions": [
-                [
-                    "label": "c2pa.actions",
-                    "data": [
-                        "actions": [[
-                            "action": "c2pa.created",
-                            "digitalSourceType": digitalCapture,
-                            "when": when
-                        ]]
-                    ]
-                ],
-                [
-                    "label": captureAssertionLabel,
-                    "data": capture
-                ]
-            ]
+            "assertions": assertions
         ]
         let data = try JSONSerialization.data(withJSONObject: manifest, options: [.sortedKeys])
         return String(decoding: data, as: UTF8.self)

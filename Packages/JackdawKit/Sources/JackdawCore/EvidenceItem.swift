@@ -24,6 +24,10 @@ public struct EvidenceItem: Codable, Identifiable, Hashable, Sendable {
     /// This capture's place in the device's signing sequence, signed into its manifest.
     public var sequence: SequenceLink?
     public var location: CaptureLocation?
+    /// Optional environmental and optical-attitude telemetry captured at shutter release.
+    public var environment: EnvironmentalContext?
+    /// Optional 5-second raw PCM SHA-256 chunk hashes for audio recordings.
+    public var audioChunkHashes: [String]?
     public var signature: SignatureRecord
     public var title: String
     public var notes: String
@@ -51,6 +55,8 @@ public struct EvidenceItem: Codable, Identifiable, Hashable, Sendable {
         markers: [TimeInterval]? = nil,
         sequence: SequenceLink? = nil,
         location: CaptureLocation? = nil,
+        environment: EnvironmentalContext? = nil,
+        audioChunkHashes: [String]? = nil,
         signature: SignatureRecord,
         title: String,
         notes: String = "",
@@ -71,6 +77,8 @@ public struct EvidenceItem: Codable, Identifiable, Hashable, Sendable {
         self.markers = markers
         self.sequence = sequence
         self.location = location
+        self.environment = environment
+        self.audioChunkHashes = audioChunkHashes
         self.signature = signature
         self.title = title
         self.notes = notes
@@ -140,13 +148,28 @@ public struct CaptureLocation: Codable, Hashable, Sendable {
     public var longitude: Double
     public var horizontalAccuracy: Double
     public var altitude: Double?
+    public var verticalAccuracy: Double?
+    public var speed: Double?
+    public var course: Double?
     public var timestamp: Date
 
-    public init(latitude: Double, longitude: Double, horizontalAccuracy: Double, altitude: Double?, timestamp: Date) {
+    public init(
+        latitude: Double,
+        longitude: Double,
+        horizontalAccuracy: Double,
+        altitude: Double?,
+        verticalAccuracy: Double? = nil,
+        speed: Double? = nil,
+        course: Double? = nil,
+        timestamp: Date
+    ) {
         self.latitude = latitude
         self.longitude = longitude
         self.horizontalAccuracy = horizontalAccuracy
         self.altitude = altitude
+        self.verticalAccuracy = verticalAccuracy
+        self.speed = speed
+        self.course = course
         self.timestamp = timestamp
     }
 }

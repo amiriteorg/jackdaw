@@ -62,6 +62,12 @@ public struct VerificationReport: Sendable, Hashable {
     public var signedCaptureSettings: [String: String] = [:]
     /// The device model recorded in this app's capture assertion.
     public var signedDeviceModel: String?
+    /// True when the active manifest carries this app's environmental sensor assertion.
+    public var hasSensorAssertion: Bool = false
+    /// SHA-256 digest of the RFC 8785 canonical sensor sidecar, when signed.
+    public var signedSensorSidecarSHA256: String?
+    /// 5-second raw PCM chunk SHA-256 digests signed into WAV captures.
+    public var signedAudioChunkHashes: [String] = []
 
     /// True when any action in the active manifest declares generative-AI content.
     public var declaresGenerativeAI: Bool { actions.contains(where: \.declaresGenerativeAI) }
@@ -166,7 +172,10 @@ public enum ProvenanceVerifier {
             manifestCount: manifests?.count ?? 0,
             isOwnCapture: assertions.contains { ($0["label"] as? String) == ManifestFactory.captureAssertionLabel },
             signedCaptureSettings: ((captureData?["capture_settings"] as? [String: Any]) ?? [:]).mapValues { "\($0)" },
-            signedDeviceModel: captureData?["device_model"] as? String
+            signedDeviceModel: captureData?["device_model"] as? String,
+            hasSensorAssertion: assertions.contains { ($0["label"] as? String) == ManifestFactory.sensorsAssertionLabel },
+            signedSensorSidecarSHA256: captureData?["sensor_sidecar_sha256"] as? String,
+            signedAudioChunkHashes: (captureData?["audio_chunk_sha256_5s"] as? [String]) ?? []
         )
     }
 }

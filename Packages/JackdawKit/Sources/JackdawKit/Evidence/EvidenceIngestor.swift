@@ -28,8 +28,14 @@ public struct EvidenceIngestor: Sendable {
         let destination = dir.appendingPathComponent(fileName)
 
         do {
+            var signingContext = context
+            if kind == .audio, format.mimeType == MediaFormat.wav.mimeType, signingContext.audioChunkHashes == nil {
+                if let hashes = try? AcousticIntegrity.chunkHashes(ofWAVAt: unsignedFile), !hashes.isEmpty {
+                    signingContext.audioChunkHashes = hashes
+                }
+            }
             let link = await store.nextSequenceLink()
-            let manifest = try ManifestFactory.manifestJSON(kind: kind, format: format, title: title, context: context, sequence: link)
+            let manifest = try ManifestFactory.manifestJSON(kind: kind, format: format, title: title, context: signingContext, sequence: link)
             let outcome = try signer.sign(
                 source: unsignedFile, destination: destination, mimeType: format.mimeType, manifestJSON: manifest
             )
@@ -39,7 +45,7 @@ public struct EvidenceIngestor: Sendable {
             let report = try? ProvenanceVerifier.verify(fileAt: destination, mimeType: format.mimeType)
 
             var custody = [
-                CustodyEvent(.captured, at: context.capturedAt, detail: ["\(context.deviceModel), \(context.systemVersion)", context.captureSettings["origin"]]
+                CustodyEvent(.captured, at: signingContext.capturedAt, detail: ["\(signingContext.deviceModel), \(signingContext.systemVersion)", signingContext.captureSettings["origin"]]
                     .compactMap { $0 }.joined(separator: "; ")),
                 CustodyEvent(.signed, at: signedAt, detail: "C2PA manifest embedded; SHA-256 \(sha)")
             ]
@@ -49,15 +55,17 @@ public struct EvidenceIngestor: Sendable {
             let item = EvidenceItem(
                 id: id,
                 kind: kind,
-                createdAt: context.capturedAt,
+                createdAt: signingContext.capturedAt,
                 fileName: fileName,
                 mimeType: format.mimeType,
                 sha256: sha,
                 byteCount: size,
-                duration: context.duration,
-                markers: context.markers,
+                duration: signingContext.duration,
+                markers: signingContext.markers,
                 sequence: link,
-                location: context.location,
+                location: signingContext.location,
+                environment: signingContext.environment,
+                audioChunkHashes: signingContext.audioChunkHashes,
                 signature: SignatureRecord(
                     signedAt: signedAt,
                     timestamped: outcome.timestamped,
