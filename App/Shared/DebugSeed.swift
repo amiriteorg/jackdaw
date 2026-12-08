@@ -21,9 +21,23 @@ enum DebugSeed {
             guard let data = image(text: scene.0, top: scene.1, bottom: scene.2).jpegData(compressionQuality: 0.9) else { continue }
             try? data.write(to: url)
             let when = base.addingTimeInterval(Double(i) * 1700)
-            // The first sample carries a location (a public square), for the location tools.
-            let place = i == 0 ? CaptureLocation(latitude: 52.516275, longitude: 13.377704, horizontalAccuracy: 8, altitude: nil, timestamp: when) : nil
-            let context = model.captureContext(at: when, location: place, settings: ["camera": "Back Wide", "pipeline": "Generated sample (debug)"])
+            // The first sample carries a location (a public square) and environmental telemetry.
+            let place = i == 0 ? CaptureLocation(latitude: 52.516275, longitude: 13.377704, horizontalAccuracy: 8, altitude: 34.0, timestamp: when) : nil
+            let env: EnvironmentalContext? = place.map { loc in
+                let sun = SunCalc.position(at: when, latitude: loc.latitude, longitude: loc.longitude)
+                return EnvironmentalContext(
+                    monotonicUptimeSeconds: 42_100.5,
+                    barometricPressureHPa: 1013.25,
+                    relativeAltitudeMeters: 1.2,
+                    headingTrueDegrees: 142.0,
+                    pitchDegrees: -3.5,
+                    rollDegrees: 0.4,
+                    yawDegrees: 142.0,
+                    solarAltitudeDegrees: sun.altitudeDegrees,
+                    solarAzimuthDegrees: sun.azimuthDegrees
+                )
+            }
+            let context = model.captureContext(at: when, location: place, settings: ["camera": "Back Wide", "pipeline": "Generated sample (debug)"], environment: env)
             model.submit(file: url, kind: .photo, format: .jpeg, context: context)
         }
         let wav = model.newScratchURL(extension: "wav")

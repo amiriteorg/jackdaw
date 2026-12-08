@@ -188,7 +188,14 @@ final class AppModel {
         if !signed.isEmpty { await reload() } else { pendingCount = pending.count }
     }
 
-    func captureContext(at date: Date, location: CaptureLocation?, duration: TimeInterval? = nil, settings captureSettings: [String: String], markers: [TimeInterval] = []) -> CaptureContext {
+    func captureContext(
+        at date: Date,
+        location: CaptureLocation?,
+        duration: TimeInterval? = nil,
+        settings captureSettings: [String: String],
+        markers: [TimeInterval] = [],
+        environment: EnvironmentalContext? = nil
+    ) -> CaptureContext {
         CaptureContext(
             capturedAt: date,
             location: location,
@@ -197,7 +204,8 @@ final class AppModel {
             appVersion: appVersion,
             duration: duration,
             captureSettings: captureSettings,
-            markers: markers.isEmpty ? nil : markers
+            markers: markers.isEmpty ? nil : markers,
+            environment: environment
         )
     }
 

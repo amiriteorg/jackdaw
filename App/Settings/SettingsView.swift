@@ -45,11 +45,12 @@ struct SettingsView: View {
 
                 Section {
                     Toggle("Record location", isOn: $settings.recordLocation)
+                    Toggle("Environmental sensors", isOn: $settings.recordSensors)
                     AppIconPicker()
                 } header: {
                     Text("Privacy")
                 } footer: {
-                    Text("Location is signed into each file and can't be removed later without breaking the signature.")
+                    Text("Location and environmental sensors (barometer, compass heading and camera tilt) are signed into each file when turned on and can't be removed later without breaking the signature.")
                 }
 
                 Section("Signing") {

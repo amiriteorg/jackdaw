@@ -20,7 +20,7 @@ proof from the moment of capture.
 | **Video** | Physical wide camera, stabilization off (it crops and warps frames), ProRes 422 HQ where the device has it, otherwise HEVC, 4K. | QuickTime |
 | **Dictaphone** | Uncompressed 24-bit / 48 kHz PCM in `.measurement` mode: no automatic gain, noise suppression or voice processing. Keeps recording with the screen locked. | WAV |
 | **Transcription** | On-device speech recognition only; it refuses rather than send audio to a server. Bound to the recording by its SHA-256. | (sidecar) |
-| **Verify** | Check the Content Credentials of any file (from Files, from Photos as the original bytes, or sent with *Open in…*): intact or altered, who signed it, what it declares, including AI generation. Exports a JSON report; stores nothing. | |
+| **Verify & Inspect** | Check Content Credentials of any file (Files, Photos as original bytes, or *Open in…*), inspect deep EXIF/TIFF/IPTC/GPS metadata with anomaly checks, view Error Level Analysis (ELA) and 2D high-frequency noise maps, verify solar shadow azimuths with SunCalc, extract video keyframes, and check 5-second WAV PCM chunk hashes. Exports a JSON report; stores nothing. | |
 | **Export** | Signed export (zip): the signed originals byte for byte, `SHA256SUMS`, the signer's certificate chain, each file's Content Credentials as JSON, metadata and history, transcripts, and a README telling the recipient how to verify. | |
 
 **Professional tools, out of the way.** Tap to focus, hold for AE/AF lock, drag for

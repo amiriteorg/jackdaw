@@ -24,6 +24,7 @@ struct EvidenceDetailView: View {
     @State private var savedCopy: UUID?
     @State private var editing = false
     @State private var makingClean = false
+    @State private var showInspector = false
     @State private var confirmMaps = false
     @Environment(\.openURL) private var openURL
     @FocusState private var editingNotes: Bool
@@ -37,6 +38,9 @@ struct EvidenceDetailView: View {
                     if let savedCopy { copyBanner(savedCopy) }
                     media(item)
                     receipt(item)
+                    if let env = item.environment, !env.isEmpty, item.derivedFrom == nil {
+                        sensorsCard(item, env: env)
+                    }
                     if let report, !report.signedCaptureSettings.isEmpty { captureCard(report) }
                     if !facts.isEmpty { fileCard() }
                     if let marks = item.markers, !marks.isEmpty { markers(marks) }
@@ -65,6 +69,15 @@ struct EvidenceDetailView: View {
             .fullScreenCover(isPresented: $zoomPhoto) { ZoomablePhoto(url: model.mediaURL(for: item)) }
             .fullScreenCover(isPresented: $covering) { CoverAreasView(item: item) { savedCopy = $0.id } }
             .sheet(isPresented: $editing) { EditCopyView(item: item) { savedCopy = $0.id } }
+            .sheet(isPresented: $showInspector) {
+                ForensicInspectorView(
+                    url: model.mediaURL(for: item),
+                    kind: item.kind,
+                    initialDate: item.createdAt,
+                    initialLocation: item.derivedFrom == nil ? item.location : nil,
+                    expectedAudioChunkHashes: report?.signedAudioChunkHashes.isEmpty == false ? report?.signedAudioChunkHashes : item.audioChunkHashes
+                )
+            }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
@@ -146,6 +159,8 @@ struct EvidenceDetailView: View {
                 Button { Task { await verify(item, log: true) } } label: { Text(verifying ? "Checking…" : "Verify again") }
                     .buttonStyle(PillButtonStyle(prominent: false))
                     .disabled(verifying)
+                Button { showInspector = true } label: { Label("Inspect", systemImage: "viewfinder") }
+                    .buttonStyle(PillButtonStyle(prominent: false))
                 if item.derivedFrom == nil, let location = item.location {
                     let coordinates = String(format: "%.6f, %.6f", location.latitude, location.longitude)
                     Menu {
@@ -188,6 +203,9 @@ struct EvidenceDetailView: View {
             } ?? "before sequencing"))
         }
         if let duration = item.duration { rows.append(("Length", CaptureScreen.clock(duration))) }
+        if let chunks = item.audioChunkHashes, !chunks.isEmpty {
+            rows.append(("PCM chunks", "\(chunks.count) × 5s hashed"))
+        }
         if item.derivedFrom != nil {
             rows.append(("Location", "not carried over"))
         } else if let location = item.location {
@@ -196,6 +214,43 @@ struct EvidenceDetailView: View {
             rows.append(("Location", "not recorded"))
         }
         return rows
+    }
+
+    /// Environmental telemetry & solar geometry signed into the C2PA sensor assertion.
+    private func sensorsCard(_ item: EvidenceItem, env: EnvironmentalContext) -> some View {
+        var rows: [(String, String)] = []
+        if let hpa = env.barometricPressureHPa {
+            rows.append(("Pressure", String(format: "%.2f hPa", hpa)))
+        }
+        if let relAlt = env.relativeAltitudeMeters {
+            rows.append(("Rel. altitude", String(format: "%+.1f m", relAlt)))
+        }
+        if let heading = env.headingTrueDegrees ?? env.headingMagneticDegrees {
+            let ref = env.headingTrueDegrees != nil ? "true" : "mag"
+            rows.append(("Heading", String(format: "%.1f° %@ (%@)", heading, SunCalc.cardinalLabel(for: heading), ref)))
+        }
+        if let pitch = env.pitchDegrees, let roll = env.rollDegrees {
+            rows.append(("Pitch / Roll", String(format: "%+.1f° / %+.1f°", pitch, roll)))
+        }
+        if let az = env.solarAzimuthDegrees, let alt = env.solarAltitudeDegrees {
+            rows.append(("Sun vector", String(format: "Az %.1f° · Alt %.1f°", az, alt)))
+            let shadow = SunCalc.SolarPosition.normalizeDegrees(az + 180.0)
+            rows.append(("Shadow bearing", String(format: "%.1f° (%@)", shadow, SunCalc.cardinalLabel(for: shadow))))
+        }
+        if let uptime = env.monotonicUptimeSeconds {
+            rows.append(("Monotonic clock", String(format: "%.1f s", uptime)))
+        }
+        if let digest = report?.signedSensorSidecarSHA256 {
+            rows.append(("RFC 8785 hash", String(digest.prefix(16)).uppercased()))
+        }
+        return Card {
+            HStack {
+                Eyebrow("Sensors & solar")
+                Spacer()
+                Eyebrow(report?.hasSensorAssertion == true ? "signed" : "recorded")
+            }
+            FactTable(rows: rows, monoValues: true)
+        }
     }
 
     /// How the capture was made, as signed into its manifest.

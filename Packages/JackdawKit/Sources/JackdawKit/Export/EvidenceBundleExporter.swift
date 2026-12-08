@@ -55,6 +55,15 @@ public struct EvidenceBundleExporter: Sendable {
             if let report = try? ProvenanceVerifier.verify(fileAt: source, mimeType: item.mimeType), !report.rawJSON.isEmpty {
                 try write(Data(report.rawJSON.utf8), to: folder, name: "content-credentials.json", sums: &sums, prefix: folderName)
             }
+            if item.environment != nil || item.location != nil, item.derivedFrom == nil {
+                if let sidecar = try? SensorSidecar.canonicalData(
+                    capturedAt: item.createdAt,
+                    location: item.location,
+                    environment: item.environment
+                ) {
+                    try write(sidecar, to: folder, name: "sensor-sidecar.json", sums: &sums, prefix: folderName)
+                }
+            }
             if let transcript = item.transcript {
                 let text = """
                 Machine transcript (\(transcript.onDevice ? "on-device" : "server") speech recognition, \(transcript.localeIdentifier)).

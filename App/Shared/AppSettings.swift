@@ -29,6 +29,9 @@ final class AppSettings {
     /// with them. The microphone runs meanwhile, so it is off until turned on.
     var preRoll: Bool { didSet { defaults.set(preRoll, forKey: "preRoll") } }
     var recordLocation: Bool { didSet { defaults.set(recordLocation, forKey: "recordLocation") } }
+    /// Record barometric pressure, compass heading and 6-axis device tilt in an RFC 8785
+    /// canonical sensor sidecar signed into each capture. Off until turned on.
+    var recordSensors: Bool { didSet { defaults.set(recordSensors, forKey: "recordSensors") } }
     var useTimestamp: Bool { didSet { defaults.set(useTimestamp, forKey: "useTimestamp") } }
     var timestampURL: String { didSet { defaults.set(timestampURL, forKey: "timestampURL") } }
     var signerName: String { didSet { defaults.set(signerName, forKey: "signerName") } }
@@ -50,6 +53,7 @@ final class AppSettings {
         liveActivity = defaults.object(forKey: "liveActivity") as? Bool ?? true
         volumeShutter = defaults.object(forKey: "volumeShutter") as? Bool ?? true
         recordLocation = defaults.object(forKey: "recordLocation") as? Bool ?? false
+        recordSensors = defaults.object(forKey: "recordSensors") as? Bool ?? false
         preRoll = defaults.object(forKey: "preRoll") as? Bool ?? false
         useTimestamp = defaults.object(forKey: "useTimestamp") as? Bool ?? true
         timestampURL = defaults.string(forKey: "timestampURL") ?? Self.defaultTimestampURL
