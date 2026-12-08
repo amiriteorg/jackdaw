@@ -16,6 +16,11 @@ final class AppModel {
     private(set) var lastSigningError: String?
     /// Counts wipes, so a signing pass that was running when one happened can tell.
     private var wipes = 0
+    /// Names, numbers and links found across the library, and which captures share them.
+    /// Built on the device from titles, notes, transcripts and text read from photos.
+    private(set) var caseIndex: CaseIndex?
+    /// The text each capture had when `caseIndex` was built.
+    private var caseIndexSource: [UUID: String]?
 
     let store: EvidenceStore
     let inbox: CaptureInbox
@@ -345,6 +350,21 @@ final class AppModel {
             try? FileManager.default.removeItem(at: rendered)
             throw error
         }
+    }
+
+    /// Rebuilds `caseIndex` when the library changed since it was last built.
+    func refreshCaseIndex() async {
+        let source = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0.caseText) })
+        guard caseIndexSource != source else { return }
+        let texts = items.sorted { $0.createdAt < $1.createdAt }.map { (id: $0.id, text: $0.caseText) }
+        let region = Locale.current.region?.identifier
+        let index = await Task.detached(priority: .userInitiated) {
+            CaseIndex.build(texts: texts, defaultRegion: region)
+        }.value
+        // The library may have changed while this ran; only keep a result that still fits.
+        guard Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0.caseText) }) == source else { return }
+        caseIndex = index
+        caseIndexSource = source
     }
 
     /// Builds and zips an evidence bundle; returns the zip's URL.
