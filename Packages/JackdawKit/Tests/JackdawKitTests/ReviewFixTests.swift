@@ -221,3 +221,100 @@ struct ShadowLimitTests {
         #expect(!SunCalc.SolarPosition(altitudeDegrees: -1, azimuthDegrees: 90).isDaylight)
     }
 }
+
+@Suite("Pixel maps at full resolution")
+struct PixelMapTests {
+    /// A gradient with RGB noise of ±`amplitude` (±127 for pure noise); `seed` fixed so
+    /// runs are repeatable.
+    func noise(width: Int, height: Int, seed: UInt64, amplitude: Int = 127) -> [UInt8] {
+        var state = seed
+        var bytes = [UInt8](repeating: 255, count: width * height * 4)
+        for y in 0..<height { for x in 0..<width { for c in 0..<3 {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            let base = amplitude >= 127 ? 128 : (x * 255 / width + y * 128 / height + c * 40) % 256
+            let n = Int(state >> 56) % (2 * amplitude + 1) - amplitude
+            bytes[(y * width + x) * 4 + c] = UInt8(max(0, min(255, base + n)))
+        } } }
+        return bytes
+    }
+
+    func image(_ rgba: [UInt8], width: Int, height: Int) throws -> CGImage {
+        var copy = rgba
+        let context = try #require(CGContext(
+            data: &copy, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        return try #require(context.makeImage())
+    }
+
+    func jpeg(_ image: CGImage, quality: Double, to url: URL) throws {
+        let destination = try #require(CGImageDestinationCreateWithURL(url as CFURL, "public.jpeg" as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
+        #expect(CGImageDestinationFinalize(destination))
+    }
+
+    func pixels(of map: ForensicAnalyzer.ForensicImageMap) throws -> [UInt8] {
+        let source = try #require(CGImageSourceCreateWithData(map.pngData as CFData, nil))
+        let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        var bytes = [UInt8](repeating: 0, count: map.width * map.height * 4)
+        let context = try #require(CGContext(
+            data: &bytes, width: map.width, height: map.height, bitsPerComponent: 8, bytesPerRow: map.width * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: map.width, height: map.height))
+        return bytes
+    }
+
+    /// Measured on this fixture: 3.1× at full resolution; 1.3× when the photo was shrunk to
+    /// 1024 px first, as release 1.2 did, which loses the 8×8 compression grid.
+    @Test("ELA lights up a patch pasted into an already-compressed photo")
+    func splice() throws {
+        let dir = try Fixtures.tempDirectory()
+        let size = 2048
+        // The background has been through a low-quality JPEG save already.
+        let first = dir.appendingPathComponent("first.jpg")
+        try jpeg(image(noise(width: size, height: size, seed: 1, amplitude: 6), width: size, height: size), quality: 0.5, to: first)
+        let source = try #require(CGImageSourceCreateWithURL(first as CFURL, nil))
+        let background = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        var rgba = [UInt8](repeating: 0, count: size * size * 4)
+        let context = try #require(CGContext(
+            data: &rgba, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(background, in: CGRect(x: 0, y: 0, width: size, height: size))
+        // Paste never-compressed content into rows and columns 512..<1024 (8×8 aligned).
+        let patch = noise(width: size, height: size, seed: 2, amplitude: 6)
+        for y in 512..<1024 { for x in 512..<1024 { for c in 0..<3 { rgba[(y * size + x) * 4 + c] = patch[(y * size + x) * 4 + c] } } }
+        let spliced = dir.appendingPathComponent("spliced.jpg")
+        try jpeg(image(rgba, width: size, height: size), quality: 0.9, to: spliced)
+
+        let map = try ForensicAnalyzer.errorLevelAnalysis(fileAt: spliced)
+        #expect(map.analysedWidth == size && map.width == 1024)
+        let out = try pixels(of: map)
+        var inside = 0.0, outside = 0.0, insideCount = 0.0, outsideCount = 0.0
+        for y in 0..<map.height { for x in 0..<map.width {
+            let fy = Double(y) / Double(map.height), fx = Double(x) / Double(map.width)
+            let v = Double(out[(y * map.width + x) * 4])
+            if (0.27..<0.48).contains(fy) && (0.27..<0.48).contains(fx) { inside += v; insideCount += 1 }
+            else if !(0.22..<0.53).contains(fy) || !(0.22..<0.53).contains(fx) { outside += v; outsideCount += 1 }
+        } }
+        #expect(inside / insideCount > 2 * (outside / outsideCount), "inside \(inside / insideCount), outside \(outside / outsideCount)")
+    }
+
+    @Test("Big photos are analysed at full size and the map is pooled for display")
+    func pooled() throws {
+        let dir = try Fixtures.tempDirectory()
+        let url = dir.appendingPathComponent("big.jpg")
+        try jpeg(image(noise(width: 3000, height: 2000, seed: 3), width: 3000, height: 2000), quality: 0.9, to: url)
+        let ela = try ForensicAnalyzer.errorLevelAnalysis(fileAt: url)
+        #expect(ela.analysedWidth == 3000 && ela.analysedHeight == 2000)
+        #expect(ela.width == 1000 && ela.height == 667)
+        let noise = try ForensicAnalyzer.noiseResidualMap(fileAt: url)
+        #expect(noise.analysedWidth == 3000 && noise.width == 1000)
+    }
+
+    @Test("ELA refuses formats it means nothing for")
+    func notJPEG() throws {
+        let url = try Fixtures.tempDirectory().appendingPathComponent("a.png")
+        try Fixtures.image(type: .png, at: url)
+        #expect(throws: ForensicAnalyzer.AnalysisError.notJPEG) { try ForensicAnalyzer.errorLevelAnalysis(fileAt: url) }
+        #expect(try ForensicAnalyzer.noiseResidualMap(fileAt: url).width == 64)
+    }
+}

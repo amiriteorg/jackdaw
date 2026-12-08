@@ -1,4 +1,3 @@
-import Accelerate
 import AVFoundation
 import CoreGraphics
 import Foundation
@@ -13,9 +12,13 @@ public enum ForensicAnalyzer {
         case unreadableImage
         case encodingFailed
         case unreadableVideo
+        case notJPEG
+        case tooLarge
 
         public var errorDescription: String? {
             switch self {
+            case .notJPEG: "Error level analysis applies to JPEG photos only."
+            case .tooLarge: "This photo is too large to analyse at full resolution on this device."
             case .unreadableImage: "Could not decode the image for forensic inspection."
             case .encodingFailed: "Could not encode the forensic analysis preview."
             case .unreadableVideo: "Could not read video tracks for keyframe extraction."
@@ -284,13 +287,20 @@ public enum ForensicAnalyzer {
     // MARK: - Error Level Analysis (ELA)
 
     public struct ForensicImageMap: Sendable {
+        /// The map for display, at most `displayDimension` px on its longer side. Each map
+        /// pixel is the strongest response in the block of photo pixels it covers.
         public let pngData: Data
         public let width: Int
         public let height: Int
-        /// Mean amplified pixel difference (0…255 scale).
+        /// Mean amplified pixel difference over every analysed pixel (0…255 scale).
         public let meanIntensity: Double
         /// Peak raw pixel channel difference before amplification (0…255).
         public let peakRawDifference: Int
+        /// Size of the image the analysis ran on, before the map was reduced for display.
+        public var analysedWidth: Int = 0
+        public var analysedHeight: Int = 0
+        /// EXIF orientation (1…8) to show the map upright; the analysis runs on stored pixels.
+        public var orientation: UInt32 = 1
 
         public init(pngData: Data, width: Int, height: Int, meanIntensity: Double, peakRawDifference: Int) {
             self.pngData = pngData
@@ -301,20 +311,30 @@ public enum ForensicAnalyzer {
         }
     }
 
-    /// Computes an Error Level Analysis (ELA) difference map by re-compressing the decoded
-    /// image to JPEG at `quality`, decoding the result, and amplifying per-pixel RGB deltas.
+    /// Photos up to this size are analysed pixel for pixel; about 200 MB of working memory.
+    public static let maxAnalysisPixels = 24_000_000
+
+    /// Error Level Analysis: re-compresses a JPEG at `quality` and maps how much each pixel
+    /// changes. Areas saved a different number of times or at another quality respond
+    /// differently. It only means something for JPEG, at the file's own resolution, where the
+    /// 8×8 compression grid is intact, so it refuses other formats and never resizes first.
     public static func errorLevelAnalysis(
         fileAt url: URL,
         quality: Double = 0.90,
         scale: Double = 15.0,
-        maxDimension: Int = 1024
+        displayDimension: Int = 1024
     ) throws -> ForensicImageMap {
-        guard let original = decodeImage(at: url, maxDimension: maxDimension) else {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else {
             throw AnalysisError.unreadableImage
         }
-        let w = original.width
-        let h = original.height
+        guard (CGImageSourceGetType(source) as String?) == UTType.jpeg.identifier else { throw AnalysisError.notJPEG }
+        let orientation = (CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any])?[kCGImagePropertyOrientation as String] as? UInt32 ?? 1
+        guard let original = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else {
+            throw AnalysisError.unreadableImage
+        }
+        let w = original.width, h = original.height
         guard w > 0, h > 0 else { throw AnalysisError.unreadableImage }
+        guard w * h <= maxAnalysisPixels else { throw AnalysisError.tooLarge }
 
         // Re-compress to JPEG in memory at `quality`.
         let jpegData = NSMutableData()
@@ -324,128 +344,153 @@ public enum ForensicAnalyzer {
         CGImageDestinationAddImage(dest, original, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
         guard CGImageDestinationFinalize(dest),
               let reSource = CGImageSourceCreateWithData(jpegData, nil),
-              let recompressed = CGImageSourceCreateImageAtIndex(reSource, 0, nil) else {
+              let recompressed = CGImageSourceCreateImageAtIndex(reSource, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary),
+              recompressed.width == w, recompressed.height == h else {
             throw AnalysisError.encodingFailed
         }
 
-        let bytesA = try renderRGBA(original, width: w, height: h)
-        let bytesB = try renderRGBA(recompressed, width: w, height: h)
-        var out = [UInt8](repeating: 255, count: w * h * 4)
-
+        var pool = MaxPool(width: w, height: h, maxDimension: displayDimension)
         var sumAmplified: Double = 0
         var peakRaw = 0
-        let count = w * h
-        for i in 0..<count {
-            let idx = i * 4
-            let dr = abs(Int(bytesA[idx]) - Int(bytesB[idx]))
-            let dg = abs(Int(bytesA[idx + 1]) - Int(bytesB[idx + 1]))
-            let db = abs(Int(bytesA[idx + 2]) - Int(bytesB[idx + 2]))
-            let m = max(dr, max(dg, db))
-            if m > peakRaw { peakRaw = m }
-
-            let ar = min(255, Int((Double(dr) * scale).rounded()))
-            let ag = min(255, Int((Double(dg) * scale).rounded()))
-            let ab = min(255, Int((Double(db) * scale).rounded()))
-            out[idx] = UInt8(ar)
-            out[idx + 1] = UInt8(ag)
-            out[idx + 2] = UInt8(ab)
-            out[idx + 3] = 255
-            sumAmplified += Double(ar + ag + ab) / 3.0
+        let band = 256
+        for top in stride(from: 0, to: h, by: band) {
+            let rows = min(band, h - top)
+            let a = try renderRows(original, from: top, count: rows)
+            let b = try renderRows(recompressed, from: top, count: rows)
+            for y in 0..<rows {
+                for x in 0..<w {
+                    let idx = (y * w + x) * 4
+                    let dr = abs(Int(a[idx]) - Int(b[idx]))
+                    let dg = abs(Int(a[idx + 1]) - Int(b[idx + 1]))
+                    let db = abs(Int(a[idx + 2]) - Int(b[idx + 2]))
+                    peakRaw = max(peakRaw, dr, dg, db)
+                    let ar = min(255, Int((Double(dr) * scale).rounded()))
+                    let ag = min(255, Int((Double(dg) * scale).rounded()))
+                    let ab = min(255, Int((Double(db) * scale).rounded()))
+                    sumAmplified += Double(ar + ag + ab) / 3.0
+                    pool.add(x: x, y: top + y, UInt8(ar), UInt8(ag), UInt8(ab))
+                }
+            }
         }
 
-        let png = try encodePNG(rgba: out, width: w, height: h)
-        return ForensicImageMap(
-            pngData: png,
-            width: w,
-            height: h,
-            meanIntensity: sumAmplified / Double(max(1, count)),
+        var map = ForensicImageMap(
+            pngData: try encodePNG(rgba: pool.rgba, width: pool.width, height: pool.height),
+            width: pool.width,
+            height: pool.height,
+            meanIntensity: sumAmplified / Double(w * h),
             peakRawDifference: peakRaw
         )
+        map.analysedWidth = w
+        map.analysedHeight = h
+        map.orientation = orientation
+        return map
     }
 
     // MARK: - 2D High-Frequency Noise Residual Map
 
-    /// Computes a 2D high-pass Laplacian noise residual map on luminance using Accelerate/vImage.
-    /// Regions with markedly different noise floors (cloning, smoothing, or synthetic infill)
-    /// stand out visually for human review.
+    /// A Laplacian high-pass of luminance: what is left once smooth shading is removed, mostly
+    /// sensor noise and fine texture. Regions with a markedly different noise floor (cloning,
+    /// smoothing, synthetic infill) stand out for human review. Photos up to
+    /// `maxAnalysisPixels` are analysed pixel for pixel; larger ones (48 MP, RAW) at 4096 px.
     public static func noiseResidualMap(
         fileAt url: URL,
         gain: Double = 6.0,
-        maxDimension: Int = 1024
+        displayDimension: Int = 1024
     ) throws -> ForensicImageMap {
-        guard let image = decodeImage(at: url, maxDimension: maxDimension) else {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              CGImageSourceGetCount(source) > 0 else {
             throw AnalysisError.unreadableImage
         }
-        let w = image.width
-        let h = image.height
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any] ?? [:]
+        let storedWidth = properties[kCGImagePropertyPixelWidth as String] as? Int ?? 0
+        let storedHeight = properties[kCGImagePropertyPixelHeight as String] as? Int ?? 0
+        let image: CGImage?
+        var orientation = properties[kCGImagePropertyOrientation as String] as? UInt32 ?? 1
+        if storedWidth > 0, storedHeight > 0, storedWidth * storedHeight <= maxAnalysisPixels {
+            image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+        } else {
+            // Too large to hold whole: a 4096 px rendering, already upright.
+            image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 4096,
+                kCGImageSourceShouldCacheImmediately: true,
+            ] as CFDictionary)
+            orientation = 1
+        }
+        guard let image else { throw AnalysisError.unreadableImage }
+        let w = image.width, h = image.height
         guard w > 2, h > 2 else { throw AnalysisError.unreadableImage }
 
-        let rgba = try renderRGBA(image, width: w, height: h)
-        var luma = [Float](repeating: 0, count: w * h)
-        for i in 0..<(w * h) {
-            let idx = i * 4
-            luma[i] = 0.299 * Float(rgba[idx]) + 0.587 * Float(rgba[idx + 1]) + 0.114 * Float(rgba[idx + 2])
+        func luma(_ rgba: [UInt8]) -> [Float] {
+            var out = [Float](repeating: 0, count: rgba.count / 4)
+            for i in out.indices {
+                out[i] = 0.299 * Float(rgba[i * 4]) + 0.587 * Float(rgba[i * 4 + 1]) + 0.114 * Float(rgba[i * 4 + 2])
+            }
+            return out
         }
 
-        var residual = [Float](repeating: 0, count: w * h)
-        var kernel: [Float] = [
-            0, -1, 0,
-            -1, 4, -1,
-            0, -1, 0
-        ]
-
-        luma.withUnsafeMutableBufferPointer { srcPtr in
-            residual.withUnsafeMutableBufferPointer { dstPtr in
-                var srcBuf = vImage_Buffer(
-                    data: srcPtr.baseAddress!,
-                    height: vImagePixelCount(h),
-                    width: vImagePixelCount(w),
-                    rowBytes: w * MemoryLayout<Float>.stride
-                )
-                var dstBuf = vImage_Buffer(
-                    data: dstPtr.baseAddress!,
-                    height: vImagePixelCount(h),
-                    width: vImagePixelCount(w),
-                    rowBytes: w * MemoryLayout<Float>.stride
-                )
-                vImageConvolve_PlanarF(
-                    &srcBuf,
-                    &dstBuf,
-                    nil,
-                    0, 0,
-                    &kernel,
-                    3, 3,
-                    0,
-                    vImage_Flags(kvImageEdgeExtend)
-                )
+        var pool = MaxPool(width: w, height: h, maxDimension: displayDimension)
+        var sumMag: Double = 0
+        var peakRaw = 0
+        let band = 256
+        for top in stride(from: 0, to: h, by: band) {
+            let rows = min(band, h - top)
+            // One extra row above and below, where the image has them, for the 3×3 kernel.
+            let first = max(0, top - 1), last = min(h, top + rows + 1)
+            let l = luma(try renderRows(image, from: first, count: last - first))
+            for y in top..<(top + rows) {
+                let row = y - first
+                let up = (y == 0 ? row : row - 1), down = (y == h - 1 ? row : row + 1)
+                for x in 0..<w {
+                    let left = x == 0 ? x : x - 1, right = x == w - 1 ? x : x + 1
+                    let centre = l[row * w + x]
+                    let raw = abs(4 * centre - l[row * w + left] - l[row * w + right] - l[up * w + x] - l[down * w + x])
+                    peakRaw = max(peakRaw, Int(raw))
+                    let scaled = min(255.0, Double(raw) * gain)
+                    sumMag += scaled
+                    // Amber-to-white ramp over black for contrast.
+                    let v = scaled.rounded()
+                    pool.add(x: x, y: y, UInt8(v), UInt8((v * 0.78).rounded()), UInt8((v * 0.35).rounded()))
+                }
             }
         }
 
-        var out = [UInt8](repeating: 255, count: w * h * 4)
-        var sumMag: Double = 0
-        var peakRaw = 0
-        for i in 0..<(w * h) {
-            let raw = abs(residual[i])
-            if Int(raw) > peakRaw { peakRaw = Int(raw) }
-            let scaled = min(255.0, Double(raw) * gain)
-            sumMag += scaled
-            // Clinical amber-to-white tactical ramp over pure black for contrast.
-            let v = UInt8(scaled.rounded())
-            let idx = i * 4
-            out[idx] = v
-            out[idx + 1] = UInt8((Double(v) * 0.78).rounded())
-            out[idx + 2] = UInt8((Double(v) * 0.35).rounded())
-            out[idx + 3] = 255
-        }
-
-        let png = try encodePNG(rgba: out, width: w, height: h)
-        return ForensicImageMap(
-            pngData: png,
-            width: w,
-            height: h,
+        var map = ForensicImageMap(
+            pngData: try encodePNG(rgba: pool.rgba, width: pool.width, height: pool.height),
+            width: pool.width,
+            height: pool.height,
             meanIntensity: sumMag / Double(w * h),
             peakRawDifference: peakRaw
         )
+        map.analysedWidth = w
+        map.analysedHeight = h
+        map.orientation = orientation
+        return map
+    }
+
+    /// Reduces a map for display by keeping the strongest value in each block, so a small
+    /// bright patch in a large photo still shows.
+    struct MaxPool {
+        let factor: Int
+        let width: Int
+        let height: Int
+        var rgba: [UInt8]
+
+        init(width sourceWidth: Int, height sourceHeight: Int, maxDimension: Int) {
+            factor = max(1, Int((Double(max(sourceWidth, sourceHeight)) / Double(max(maxDimension, 1))).rounded(.up)))
+            width = (sourceWidth + factor - 1) / factor
+            height = (sourceHeight + factor - 1) / factor
+            rgba = [UInt8](repeating: 0, count: width * height * 4)
+            for i in stride(from: 3, to: rgba.count, by: 4) { rgba[i] = 255 }
+        }
+
+        mutating func add(x: Int, y: Int, _ r: UInt8, _ g: UInt8, _ b: UInt8) {
+            let i = ((y / factor) * width + x / factor) * 4
+            if r > rgba[i] { rgba[i] = r }
+            if g > rgba[i + 1] { rgba[i + 1] = g }
+            if b > rgba[i + 2] { rgba[i + 2] = b }
+        }
     }
 
     // MARK: - Video Keyframe Extraction
@@ -510,32 +555,25 @@ public enum ForensicAnalyzer {
 
     // MARK: - Helpers
 
-    private static func decodeImage(at url: URL, maxDimension: Int) -> CGImage? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else {
-            return nil
-        }
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxDimension
-        ] as CFDictionary)
-    }
-
-    private static func renderRGBA(_ image: CGImage, width: Int, height: Int) throws -> [UInt8] {
-        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+    /// RGBA bytes of `count` rows of `image`, starting `top` rows from its top edge.
+    private static func renderRows(_ image: CGImage, from top: Int, count: Int) throws -> [UInt8] {
+        let width = image.width, height = image.height
+        var bytes = [UInt8](repeating: 0, count: width * count * 4)
         let space = CGColorSpaceCreateDeviceRGB()
         let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
         let ok = bytes.withUnsafeMutableBytes { ptr -> Bool in
             guard let ctx = CGContext(
                 data: ptr.baseAddress,
                 width: width,
-                height: height,
+                height: count,
                 bitsPerComponent: 8,
                 bytesPerRow: width * 4,
                 space: space,
                 bitmapInfo: bitmapInfo
             ) else { return false }
-            ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            ctx.interpolationQuality = .none
+            // Core Graphics counts up from the bottom: place the image so row `top` is at the top.
+            ctx.draw(image, in: CGRect(x: 0, y: count - height + top, width: width, height: height))
             return true
         }
         guard ok else { throw AnalysisError.unreadableImage }
