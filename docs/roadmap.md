@@ -26,7 +26,7 @@ Done on `feat/camera-1.4`:
 - **Timestamp over HTTPS:** Sectigo by default (DigiCert has no HTTPS endpoint), plain-HTTP servers refused, and installs still on the old DigiCert address moved over.
 
 Still to do:
-- **Faster, smoother zoom:** switching lens without rebuilding the session (constituent devices of the virtual camera, or a pre-warmed input), ramped zoom during a pinch, one zoom request in flight instead of a task per gesture event, and a zoom dial on the stops. Zoom shown while recording.
+- **Smooth zoom across lenses:** JPEG photos and video use the multi-lens camera, so the zoom moves from lens to lens without a jump; lenses change only for zoom (never on their own for focus or light), the lens used is recorded, and one lens is held for a whole recording. RAW photos (Bayer RAW exists only on physical lenses) switch lens mid-pinch as the zoom crosses it, under a brief blur. Still to do: a zoom dial on the stops.
 - **Pro controls, in the spirit of dedicated pro camera apps (not copying one):** manual focus with focus peaking, live histogram, zebras, shutter and ISO dials, a visible exposure slider next to the focus box, and the RAW / JPEG / HEIC choice in one tap.
 - **Bystander protection:** an optional mode that saves a face-blurred, separately signed copy with each photo, and masks faces in the viewfinder; faces in video blurred into a signed copy.
 

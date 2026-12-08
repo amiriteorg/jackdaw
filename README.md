@@ -24,7 +24,8 @@ proof from the moment of capture.
 | **Export** | Signed export (zip): the signed originals byte for byte, `SHA256SUMS`, the signer's certificate chain, each file's Content Credentials as JSON, metadata and history, transcripts, and a README telling the recipient how to verify. | |
 
 **Professional tools, out of the way.** Tap to focus, hold for AE/AF lock, drag for
-exposure compensation; a physical lens picker; the volume buttons as a shutter; a framing
+exposure compensation; pinch to zoom across the lenses (each frame from one physical lens,
+recorded with the capture); the volume buttons as a shutter; a framing
 grid with a horizon level; storage left shown as recording time. The tags along the top are
 controls: format, location and a focus lock change there, without opening Settings. While recording: markers (signed into the
 manifest, and seekable later), a discreet mode that blacks out the screen, and a level

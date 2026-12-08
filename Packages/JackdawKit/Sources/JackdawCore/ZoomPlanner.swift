@@ -56,6 +56,16 @@ public enum ZoomPlanner {
         Plan(lens: lens, deviceZoom: min(max(zoom / lens.factor, 1), min(lens.maxDigital, digitalCap)))
     }
 
+    /// The lens to be on mid-pinch, for cameras that switch physical lenses themselves. It
+    /// moves to a longer lens as soon as the zoom reaches it, and back to a shorter one only
+    /// 3% below the current lens's own zoom, so a hand resting on a boundary doesn't flick
+    /// between two lenses.
+    public static func pinchLens(zoom: Double, current: Lens, lenses: [Lens]) -> Lens {
+        guard let best = plan(zoom: zoom, lenses: lenses)?.lens, best != current else { return current }
+        if best.factor > current.factor { return best }
+        return zoom <= current.factor * 0.97 ? best : current
+    }
+
     /// Quick zoom stops: every lens, plus 2× from the main lens when no lens sits near 2×.
     public static func stops(_ lenses: [Lens]) -> [Double] {
         var stops = lenses.map(\.factor)
@@ -71,5 +81,58 @@ public enum ZoomPlanner {
         if abs(zoom - zoom.rounded()) < 0.05 { return String(Int(zoom.rounded())) }
         if zoom < 1 { return String(format: ".%d", Int((zoom * 10).rounded())) }
         return String(format: "%.1f", zoom)
+    }
+}
+
+/// Zoom on a virtual camera (the multi-lens device that switches between its lenses as the
+/// zoom changes, as the Camera app does). Its zoom factor 1 is its widest lens; each next
+/// lens takes over at a switch-over factor. Zoom here is against the main (Wide) lens, as
+/// in ``ZoomPlanner``.
+public struct VirtualZoom: Equatable, Sendable {
+    /// Device zoom factor at which each lens after the first takes over: [2, 6] for
+    /// ultra wide, wide and a 3× telephoto.
+    public let switchOvers: [Double]
+    /// Index of the main (Wide) lens among the device's lenses, widest first.
+    public let wideIndex: Int
+    /// Largest device zoom factor.
+    public let maxDeviceZoom: Double
+
+    public init?(switchOvers: [Double], wideIndex: Int, maxDeviceZoom: Double) {
+        guard wideIndex >= 0, wideIndex <= switchOvers.count, zip(switchOvers, switchOvers.dropFirst()).allSatisfy({ $0 < $1 }),
+              switchOvers.allSatisfy({ $0 > 1 }), maxDeviceZoom >= 1 else { return nil }
+        self.switchOvers = switchOvers
+        self.wideIndex = wideIndex
+        self.maxDeviceZoom = maxDeviceZoom
+    }
+
+    /// Device factor at which lens `index` takes over (1 for the widest).
+    func deviceFactor(ofLens index: Int) -> Double { index == 0 ? 1 : switchOvers[index - 1] }
+
+    /// The zoom (against the main lens) at device factor 1: 0.5 with an ultra wide.
+    public var baseZoom: Double { 1 / deviceFactor(ofLens: wideIndex) }
+
+    /// The zoom range: from the widest lens to the longest lens with 5× digital, within
+    /// what the device allows.
+    public var range: ClosedRange<Double> {
+        let longest = deviceFactor(ofLens: switchOvers.count) * ZoomPlanner.digitalCap
+        return baseZoom...(min(longest, maxDeviceZoom) * baseZoom)
+    }
+
+    public func deviceZoom(for zoom: Double) -> Double {
+        min(max(zoom, range.lowerBound), range.upperBound) / baseZoom
+    }
+
+    public func zoom(forDevice factor: Double) -> Double { factor * baseZoom }
+
+    /// Which lens (index, widest first) the device uses at a device factor.
+    public func lensIndex(forDevice factor: Double) -> Int {
+        switchOvers.lastIndex { factor >= $0 * 0.999 }.map { $0 + 1 } ?? 0
+    }
+
+    /// The zoom range on one lens, when the device is held to it (while recording): from that
+    /// lens's own field of view to 5× digital on it.
+    public func range(onLens index: Int) -> ClosedRange<Double> {
+        let own = deviceFactor(ofLens: index)
+        return zoom(forDevice: own)...zoom(forDevice: min(own * ZoomPlanner.digitalCap, maxDeviceZoom))
     }
 }
