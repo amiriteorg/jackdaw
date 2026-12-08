@@ -8,6 +8,7 @@ struct EvidenceDetailView: View {
     @Environment(AppModel.self) private var model
     @State private var report: VerificationReport?
     @State private var currentHash: String?
+    @State private var verdict: IntegrityVerdict?
     @State private var verifying = false
     @State private var transcribing = false
     @State private var transcribeError: String?
@@ -548,14 +549,12 @@ struct EvidenceDetailView: View {
     // MARK: State
 
     private var integrityState: StateBadge.State {
-        guard let report else { return .unknown }
-        let hashOK = currentHash == item?.sha256
-        if !hashOK || report.state == .invalid || report.state == .missing { return .altered }
-        return .intact
+        verdict.map(StateBadge.State.init) ?? .unknown
     }
 
     private func integritySummary(_ item: EvidenceItem) -> String {
-        guard let report else { return "Checking the signature and the file's hash…" }
+        guard let report, let verdict else { return "Checking the signature and the file's hash…" }
+        if case .unchecked(let reason) = verdict { return reason }
         if currentHash != item.sha256 { return "The file's SHA-256 no longer matches the one recorded at capture." }
         if item.derivedFrom != nil, report.state == .valid || report.state == .trusted {
             return "Unchanged since this copy was made and signed. It names the original only by fingerprint and carries none of its details."
@@ -600,11 +599,12 @@ struct EvidenceDetailView: View {
         }.value
         report = result.0 ?? .unreadable("Could not read the file")
         currentHash = result.1
+        verdict = IntegrityVerdict.of(recorded: item.sha256, current: result.1, report: result.0)
         guard log else { return }
-        let state = report?.state.rawValue ?? "?"
-        let hashOK = result.1 == item.sha256
+        let state = result.0?.state.rawValue ?? "unreadable"
+        let hash = result.1 == nil ? "unreadable" : result.1 == item.sha256 ? "matches" : "MISMATCH"
         try? await model.update(item.id) {
-            $0.appendCustody(CustodyEvent(.verified, detail: "C2PA \(state); hash \(hashOK ? "matches" : "MISMATCH")"))
+            $0.appendCustody(CustodyEvent(.verified, detail: "C2PA \(state); hash \(hash)"))
         }
     }
 
@@ -659,7 +659,17 @@ struct EvidenceDetailView: View {
 
 /// Intact / altered / checking, as a coloured dot and word.
 struct StateBadge: View {
-    enum State { case intact, altered, unknown }
+    enum State {
+        case intact, altered, unchecked, unknown
+
+        init(_ verdict: IntegrityVerdict) {
+            switch verdict {
+            case .intact: self = .intact
+            case .altered: self = .altered
+            case .unchecked: self = .unchecked
+            }
+        }
+    }
     let state: State
     var verifying = false
 
@@ -681,6 +691,7 @@ struct StateBadge: View {
         switch state {
         case .intact: "INTACT"
         case .altered: "ALTERED"
+        case .unchecked: "CAN'T CHECK"
         case .unknown: "CHECKING"
         }
     }
@@ -689,6 +700,7 @@ struct StateBadge: View {
         switch state {
         case .intact: Theme.intact
         case .altered: Theme.live
+        case .unchecked: Theme.attention
         case .unknown: Theme.secondary
         }
     }

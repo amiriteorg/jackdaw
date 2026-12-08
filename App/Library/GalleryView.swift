@@ -172,7 +172,7 @@ struct GalleryView: View {
         let result = await IntegrityChecker.shared.check(url: model.mediaURL(for: item), mimeType: item.mimeType,
                                                          expectedSHA256: item.sha256)
         guard let result, !Task.isCancelled else { return }
-        checks[id] = result == .intact ? .intact : .altered
+        checks[id] = StateBadge.State(result)
     }
 
     private func export(_ item: EvidenceItem) async {
