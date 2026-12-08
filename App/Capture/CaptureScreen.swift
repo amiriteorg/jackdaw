@@ -42,6 +42,10 @@ struct CaptureScreen: View {
     }
 
     private var mode: CaptureMode { router.mode }
+    /// The settings that decide how the camera pipeline is built.
+    private var formatKey: String {
+        "\(model.settings.videoFormat.rawValue)|\(model.settings.photoFormat.rawValue)|\(model.settings.appleLog)"
+    }
     private var busy: Bool { camera.isRecording || recorder.isRecording }
     private var sensorsWanted: Bool {
         model.settings.recordSensors && scenePhase == .active && !showLibrary && !showSettings && pinFor == nil
@@ -137,16 +141,15 @@ struct CaptureScreen: View {
             sensors.setEnabled(on)
             location.setHeadingEnabled(on)
         }
-        .onChange(of: model.settings.videoFormat) { _, _ in Task { await configureForMode() } }
-        // RAW uses the physical lenses, JPEG the multi-lens camera.
-        .onChange(of: model.settings.photoFormat) { _, _ in Task { await configureForMode() } }
+        // A format change rebuilds the pipeline; RAW photos use the physical lenses, JPEG
+        // the multi-lens camera. (One watcher: the chain is long for the type checker.)
+        .onChange(of: formatKey) { _, _ in Task { await configureForMode() } }
         // Photos and video are turned to how the phone is held; a recording keeps the angle
         // it started with.
         .onChange(of: orientation.captureAngle, initial: true) { _, angle in camera.captureAngle = angle }
         .onChange(of: scenePhase == .active && !showLibrary && !showSettings, initial: true) { _, front in
             orientation.setActive(front)
         }
-        .onChange(of: model.settings.appleLog) { _, _ in Task { await configureForMode() } }
         .onChange(of: busy) { _, recording in
             router.isRecording = recording
             if recording {
