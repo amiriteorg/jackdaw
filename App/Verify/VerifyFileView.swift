@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 struct VerifyFileView: View {
     let url: URL
     @Environment(\.dismiss) private var dismiss
+    @Environment(AppModel.self) private var model
     @State private var result: Result?
     @State private var reportURL: URL?
     @State private var showInspector = false
@@ -125,8 +126,8 @@ struct VerifyFileView: View {
         case .trusted:
             return ("Intact, trusted signer", "Unchanged since signing, by a signer on a trust list.", "checkmark.seal.fill", .green)
         case .valid:
-            return report.isOwnCapture
-                ? ("Intact: a capture from this app", "Unchanged since it was signed at capture.", "checkmark.seal.fill", .green)
+            return report.isOwnCapture(of: model.identity)
+                ? ("Intact: a capture from this phone", "Unchanged since this phone signed it at capture.", "checkmark.seal.fill", .green)
                 : ("Intact, signer not on a trust list", "Unchanged since signing. Who the signer is has not been established.", "checkmark.seal", .green)
         }
     }

@@ -16,6 +16,33 @@ public final class SigningIdentity: @unchecked Sendable {
     // thread-safe CoreFoundation type that Swift does not mark Sendable.
     public let privateKey: SecKey
     public let certificateChainPEM: String
+
+    /// The leaf certificate's serial number in decimal, the form c2pa reports it in.
+    public var leafSerialNumber: String? {
+        guard let der = Self.pemBlocks(certificateChainPEM).first,
+              let certificate = SecCertificateCreateWithData(nil, der as CFData),
+              let bytes = SecCertificateCopySerialNumberData(certificate, nil) as Data? else { return nil }
+        return Self.decimal(bigEndian: [UInt8](bytes))
+    }
+
+    /// An unsigned big-endian integer as a decimal string.
+    static func decimal(bigEndian bytes: [UInt8]) -> String {
+        var number = Array(bytes.drop { $0 == 0 })
+        var digits: [Character] = []
+        while !number.isEmpty {
+            var remainder = 0
+            var quotient: [UInt8] = []
+            for byte in number {
+                let value = remainder * 256 + Int(byte)
+                let q = value / 10
+                remainder = value % 10
+                if !quotient.isEmpty || q > 0 { quotient.append(UInt8(q)) }
+            }
+            digits.append(Character(String(remainder)))
+            number = quotient
+        }
+        return digits.isEmpty ? "0" : String(digits.reversed())
+    }
     public let isHardwareBacked: Bool
 
     public init(privateKey: SecKey, certificateChainPEM: String, isHardwareBacked: Bool) {
