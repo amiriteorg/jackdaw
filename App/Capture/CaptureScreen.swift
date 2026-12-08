@@ -321,11 +321,15 @@ struct CaptureScreen: View {
         Menu {
             Toggle("Record location", isOn: $settings.recordLocation)
             Toggle("Environmental sensors", isOn: $settings.recordSensors)
+            if settings.recordLocation, !location.allowed {
+                Button("Allow location in Settings…", systemImage: "gear") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                }
+            }
             Text("Signed into each file. Can't be removed later.")
         } label: {
-            QuickTag(HUDTag(settings.recordLocation ? "GPS" : "NO GPS", tone: settings.recordLocation ? .plain : .dim, trailing: "chevron.down"))
+            LocationTag(location: location, on: settings.recordLocation)
         }
-        .accessibilityLabel(settings.recordLocation ? "Location on" : "Location off")
         if model.identity == nil, model.identityError != nil {
             HUDTag("NOT SIGNING", tone: .warning)
         }
@@ -585,6 +589,37 @@ struct CaptureScreen: View {
 }
 
 // MARK: - Pieces
+
+/// Location as it will be recorded: off, not allowed, searching, or on with the fix's
+/// accuracy. Reads the provider itself, so a new fix redraws the tag alone.
+private struct LocationTag: View {
+    let location: LocationProvider
+    let on: Bool
+
+    var body: some View {
+        // A fix goes stale after two minutes without a new one; look again every few seconds.
+        TimelineView(.periodic(from: .now, by: 5)) { _ in
+            let (tag, spoken) = state
+            QuickTag(tag).accessibilityLabel(spoken)
+        }
+    }
+
+    private var state: (HUDTag, String) {
+        guard on else { return (HUDTag("NO GPS", tone: .dim, trailing: "chevron.down"), "Location off") }
+        guard location.allowed else {
+            return (HUDTag("GPS", symbol: "exclamationmark.triangle.fill", tone: .warning, trailing: "chevron.down"),
+                    "Location not allowed. Captures are saved without it.")
+        }
+        guard let fix = location.current else {
+            return (HUDTag("GPS …", tone: .attention, trailing: "chevron.down"), "Finding location. Captures until then are saved without it.")
+        }
+        let metres = Int(fix.horizontalAccuracy.rounded())
+        if metres > 100 {
+            return (HUDTag("GPS ±\(metres)M", tone: .attention, trailing: "chevron.down"), "Location on, accurate to \(metres) metres")
+        }
+        return (HUDTag("GPS", tone: .plain, trailing: "chevron.down"), "Location on, accurate to \(metres) metres")
+    }
+}
 
 struct HUDTag: View {
     enum Tone { case plain, dim, accent, attention, warning }

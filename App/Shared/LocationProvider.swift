@@ -17,11 +17,23 @@ final class LocationProvider: NSObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
     private(set) var latest: CLLocation?
     private(set) var latestHeading: HeadingReading?
+    /// False when location access is denied or restricted for the app.
+    private(set) var allowed = true
 
     override init() {
         super.init()
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyBest
+        allowed = Self.allowed(manager.authorizationStatus)
+    }
+
+    private nonisolated static func allowed(_ status: CLAuthorizationStatus) -> Bool {
+        status != .denied && status != .restricted
+    }
+
+    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        let allowed = Self.allowed(manager.authorizationStatus)
+        Task { @MainActor in self.allowed = allowed }
     }
 
     func setEnabled(_ enabled: Bool) {
