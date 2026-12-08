@@ -83,9 +83,9 @@ draws attention, and the on-disk store is plainly named.
   `org.amirite.jackdaw.capture` assertion: capture time, device model, OS, capture
   pipeline settings (RAW or not, codec, ISO and exposure, audio mode), and location
   *only if you turned it on*.
-- **Timestamp.** Optional RFC 3161 countersignature (default
-  `http://timestamp.digicert.com`; it receives a hash, never media). Offline, the
-  capture is signed without one and the custody log records it.
+- **Timestamp.** Optional RFC 3161 countersignature over HTTPS (default
+  `https://timestamp.sectigo.com`; plain-HTTP servers are refused; it receives a hash,
+  never media). Offline, the capture is signed without one and the custody log records it.
 - **Locked device.** A recording stopped from the lock screen waits in the inbox (on disk,
   surviving an app kill) and is signed at the next unlock. The unsigned file is deleted
   once its signed copy is stored.

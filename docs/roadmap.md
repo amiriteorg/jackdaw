@@ -23,12 +23,12 @@ Done on `feat/camera-1.4`:
 - **Cover areas:** black, blur or pixelate (built from coarse noisy block averages, so the detail can't be recovered), a preview drawn by the same renderer as the copy, and whole-person detection beside faces and text.
 - **Verify is offline:** remote manifests and OCSP off and every SDK request refused. Before, a file that pointed to its manifest on a server made the app fetch it.
 - **"A capture from this phone"** only when signed with this phone's own certificate. Before, any key could claim it by adding the capture label.
+- **Timestamp over HTTPS:** Sectigo by default (DigiCert has no HTTPS endpoint), plain-HTTP servers refused, and installs still on the old DigiCert address moved over.
 
 Still to do:
 - **Faster, smoother zoom:** switching lens without rebuilding the session (constituent devices of the virtual camera, or a pre-warmed input), ramped zoom during a pinch, one zoom request in flight instead of a task per gesture event, and a zoom dial on the stops. Zoom shown while recording.
 - **Pro controls, in the spirit of dedicated pro camera apps (not copying one):** manual focus with focus peaking, live histogram, zebras, shutter and ISO dials, a visible exposure slider next to the focus box, and the RAW / JPEG / HEIC choice in one tap.
 - **Bystander protection:** an optional mode that saves a face-blurred, separately signed copy with each photo, and masks faces in the viewfinder; faces in video blurred into a signed copy.
-- **Timestamp over HTTPS** (decision needed: DigiCert has no HTTPS endpoint; Sectigo does) and refuse plain-HTTP servers.
 
 ## Security findings from the 1.4 review (not yet fixed)
 - Files opened in Jackdaw from other apps stay in `Documents/Inbox`, outside the wipe and inside iCloud backup.

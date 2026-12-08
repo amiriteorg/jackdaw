@@ -33,9 +33,11 @@ leave the device only when you share or export them yourself.
 ## The one network request
 
 If **Trusted timestamp** is on (the default), Jackdaw sends a cryptographic hash of each new
-signature, never the media, to a public RFC 3161 timestamp server (DigiCert by default, or a
-server you choose). The server returns a signed time. Its operator sees the hash and your IP
-address, as with any web request. Turn the timestamp off in Settings › Signing to make no
+signature, never the media, to a public RFC 3161 timestamp server (Sectigo by default, or a
+server you choose) over HTTPS; plain-HTTP servers are refused. The server returns a signed
+time. Its operator sees the hash and your IP address, as with any web request, and the same
+hash is inside the timestamp in the file, so the operator could match a published file to
+that request. Turn the timestamp off in Settings › Signing to make no
 network requests at all.
 
 ## Permissions

@@ -38,7 +38,7 @@ final class AppSettings {
     var signerOrganization: String { didSet { defaults.set(signerOrganization, forKey: "signerOrganization") } }
     var signerCountry: String { didSet { defaults.set(signerCountry, forKey: "signerCountry") } }
 
-    static let defaultTimestampURL = "http://timestamp.digicert.com"
+    static let defaultTimestampURL = TimestampServer.defaultURL
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -56,7 +56,11 @@ final class AppSettings {
         recordSensors = defaults.object(forKey: "recordSensors") as? Bool ?? false
         preRoll = defaults.object(forKey: "preRoll") as? Bool ?? false
         useTimestamp = defaults.object(forKey: "useTimestamp") as? Bool ?? true
-        timestampURL = defaults.string(forKey: "timestampURL") ?? Self.defaultTimestampURL
+        // Earlier versions defaulted to a plain-HTTP server; move anyone still on it.
+        let stored = defaults.string(forKey: "timestampURL")
+        let server = TimestampServer.migrated(stored)
+        if let stored, stored != server { defaults.set(server, forKey: "timestampURL") }
+        timestampURL = server
         signerName = defaults.string(forKey: "signerName") ?? anon.commonName
         signerOrganization = defaults.string(forKey: "signerOrganization") ?? anon.organization
         signerCountry = defaults.string(forKey: "signerCountry") ?? anon.country
@@ -71,7 +75,7 @@ final class AppSettings {
     }
 
     var timestampAuthority: URL? {
-        guard useTimestamp, let url = URL(string: timestampURL), url.scheme?.hasPrefix("http") == true else { return nil }
-        return url
+        guard useTimestamp else { return nil }
+        return TimestampServer.url(timestampURL)
     }
 }
