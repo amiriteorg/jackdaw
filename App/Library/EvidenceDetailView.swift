@@ -245,6 +245,9 @@ struct EvidenceDetailView: View {
         }
         if let digest = report?.signedSensorSidecarSHA256 {
             rows.append(("RFC 8785 hash", String(digest.prefix(16)).uppercased()))
+            if let matches = report?.sensorSidecarDigestMatches {
+                rows.append(("Sensor data", matches ? "matches its signed hash" : "does not match its signed hash"))
+            }
         }
         return Card {
             HStack {

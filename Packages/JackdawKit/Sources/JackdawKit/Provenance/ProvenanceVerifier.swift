@@ -66,6 +66,9 @@ public struct VerificationReport: Sendable, Hashable {
     public var hasSensorAssertion: Bool = false
     /// SHA-256 digest of the RFC 8785 canonical sensor sidecar, when signed.
     public var signedSensorSidecarSHA256: String?
+    /// Whether the signed sensor assertion, canonicalized again, hashes to that digest; nil
+    /// when there is no digest to check.
+    public var sensorSidecarDigestMatches: Bool?
     /// 5-second raw PCM chunk SHA-256 digests signed into WAV captures.
     public var signedAudioChunkHashes: [String] = []
 
@@ -155,7 +158,14 @@ public enum ProvenanceVerifier {
         default: state = failures.isEmpty && manifest != nil ? .valid : .invalid
         }
 
-        return VerificationReport(
+        let sensorData = assertions.first { ($0["label"] as? String) == ManifestFactory.sensorsAssertionLabel }?["data"]
+        let signedDigest = captureData?["sensor_sidecar_sha256"] as? String
+        var digestMatches: Bool?
+        if let signedDigest {
+            digestMatches = sensorData.flatMap { try? CanonicalJSON.sha256Hex(of: $0) } == signedDigest
+        }
+
+        var report = VerificationReport(
             state: state,
             activeManifestLabel: active,
             issuer: signature?["issuer"] as? String,
@@ -177,5 +187,7 @@ public enum ProvenanceVerifier {
             signedSensorSidecarSHA256: captureData?["sensor_sidecar_sha256"] as? String,
             signedAudioChunkHashes: (captureData?["audio_chunk_sha256_5s"] as? [String]) ?? []
         )
+        report.sensorSidecarDigestMatches = digestMatches
+        return report
     }
 }

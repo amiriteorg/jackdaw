@@ -334,3 +334,27 @@ struct AttitudeSidecarTests {
         #expect(!json.contains("monotonic"))
     }
 }
+
+@Suite("Signed sensor digest")
+struct SensorDigestTests {
+    @Test("The sensor assertion read back from the file re-hashes to its signed digest, zeros and ones included")
+    func rehash() async throws {
+        let dir = try Fixtures.tempDirectory()
+        let store = try EvidenceStore(root: dir.appendingPathComponent("store"))
+        let identity = try SigningIdentity.ephemeral()
+        let ingestor = EvidenceIngestor(store: store, signer: ProvenanceSigner(identity: identity, timestampAuthority: nil))
+        let photo = dir.appendingPathComponent("shot.jpg")
+        try Fixtures.image(type: .jpeg, at: photo)
+        let when = Date(timeIntervalSince1970: 1_780_000_000)
+        // A phone held still and level: speed 0, roll 0, pitch 1.
+        let location = CaptureLocation(latitude: 48.858844, longitude: 2.294351, horizontalAccuracy: 1, altitude: 34, speed: 0, course: 0, timestamp: when)
+        let environment = EnvironmentalContext(barometricPressureHPa: 1000, headingTrueDegrees: 0, pitchDegrees: 1, rollDegrees: 0,
+                                               attitudeQuaternion: [1, 0, 0, 0], attitudeReferenceFrame: "xTrueNorthZVertical")
+        let context = CaptureContext(capturedAt: when, location: location, deviceModel: "Test", systemVersion: "1", appVersion: "1.2", environment: environment)
+        let item = try await ingestor.ingest(unsignedFile: photo, kind: .photo, format: .jpeg, context: context)
+        let report = try ProvenanceVerifier.verify(fileAt: store.mediaURL(for: item), mimeType: item.mimeType)
+        #expect(report.isIntact)
+        #expect(report.signedSensorSidecarSHA256 != nil)
+        #expect(report.sensorSidecarDigestMatches == true)
+    }
+}
