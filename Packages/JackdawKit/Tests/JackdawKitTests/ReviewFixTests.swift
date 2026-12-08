@@ -127,3 +127,69 @@ struct NonFiniteSensorTests {
         #expect(!String(decoding: sidecar, as: UTF8.self).contains("speed_mps"))
     }
 }
+
+@Suite("Crafted WAV files")
+struct CraftedWAVTests {
+    func u32(_ v: Int) -> Data { withUnsafeBytes(of: UInt32(v).littleEndian) { Data($0) } }
+    func u16(_ v: Int) -> Data { withUnsafeBytes(of: UInt16(v).littleEndian) { Data($0) } }
+
+    func wav(format: Int = 1, rate: Int, blockAlign: Int, dataBytes: Int, extensibleSubformat: Int? = nil) throws -> URL {
+        var fmt = u16(format) + u16(1) + u32(rate) + u32(rate * blockAlign) + u16(blockAlign) + u16(blockAlign * 8)
+        if let extensibleSubformat {
+            fmt += u16(22) + u16(blockAlign * 8) + u32(4) + u16(extensibleSubformat) + Data(count: 14)
+        }
+        var body = Data("WAVE".utf8)
+        body += Data("fmt ".utf8) + u32(fmt.count) + fmt
+        body += Data("data".utf8) + u32(dataBytes) + Data(repeating: 7, count: dataBytes)
+        let url = try Fixtures.tempDirectory().appendingPathComponent("x.wav")
+        try (Data("RIFF".utf8) + u32(body.count) + body).write(to: url)
+        return url
+    }
+
+    @Test("A sample rate that would make millions of chunks is refused")
+    func tinyRate() throws {
+        let url = try wav(rate: 1, blockAlign: 1, dataBytes: 1_000_000)
+        #expect(throws: (any Error).self) { try AcousticIntegrity.chunkHashes(ofWAVAt: url) }
+    }
+
+    @Test("An extensible WAV is read only when its subformat is PCM or float")
+    func extensible() throws {
+        let pcm = try wav(format: 0xFFFE, rate: 8000, blockAlign: 2, dataBytes: 16000 * 6, extensibleSubformat: 1)
+        #expect(try AcousticIntegrity.chunkHashes(ofWAVAt: pcm).count == 2)
+        let compressed = try wav(format: 0xFFFE, rate: 8000, blockAlign: 2, dataBytes: 16000, extensibleSubformat: 0x55)
+        #expect(throws: (any Error).self) { try AcousticIntegrity.chunkHashes(ofWAVAt: compressed) }
+    }
+
+    @Test("A non-finite chunk length is refused, not a crash")
+    func infiniteChunk() throws {
+        let url = try wav(rate: 8000, blockAlign: 2, dataBytes: 16000)
+        #expect(try AcousticIntegrity.chunkHashes(ofWAVAt: url, chunkSeconds: .infinity).isEmpty)
+        #expect(try AcousticIntegrity.chunkHashes(ofWAVAt: url, chunkSeconds: .nan).isEmpty)
+    }
+}
+
+@Suite("Small parsers")
+struct SmallParserTests {
+    @Test("ISO 6709 locations with a CRS suffix still read")
+    func iso6709() throws {
+        let plain = try #require(ForensicAnalyzer.parseISO6709("+52.5162+013.3777/"))
+        #expect(plain.lat == 52.5162 && plain.lon == 13.3777)
+        let crs = try #require(ForensicAnalyzer.parseISO6709("+52.5162+013.3777+034.200CRSWGS_84/"))
+        #expect(crs.lat == 52.5162 && crs.lon == 13.3777)
+        let crsNoAltitude = try #require(ForensicAnalyzer.parseISO6709("-33.8568+151.2153CRSWGS_84/"))
+        #expect(crsNoAltitude.lat == -33.8568 && crsNoAltitude.lon == 151.2153)
+    }
+
+    @Test("Angles normalize into 0..<360")
+    func degrees() {
+        #expect(SunCalc.SolarPosition.normalizeDegrees(-1e-15) < 360)
+        #expect(SunCalc.SolarPosition.normalizeDegrees(-90) == 270)
+        #expect(SunCalc.SolarPosition.normalizeDegrees(720) == 0)
+    }
+
+    @Test("Huge whole numbers in metadata are shown, not a crash")
+    func hugeNumbers() {
+        #expect(ForensicAnalyzer.stringify(1e300) != nil)
+        #expect(ForensicAnalyzer.stringify(42.0) == "42")
+    }
+}

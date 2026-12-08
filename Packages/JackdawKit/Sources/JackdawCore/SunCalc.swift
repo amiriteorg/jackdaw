@@ -33,7 +33,9 @@ public enum SunCalc {
 
         public static func normalizeDegrees(_ degrees: Double) -> Double {
             let mod = degrees.truncatingRemainder(dividingBy: 360.0)
-            return mod < 0 ? mod + 360.0 : (mod == 0 ? 0 : mod)
+            let positive = mod < 0 ? mod + 360.0 : mod
+            // A tiny negative angle rounds up to exactly 360 when shifted.
+            return positive >= 360 || positive == 0 ? 0 : positive
         }
     }
 

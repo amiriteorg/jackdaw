@@ -581,7 +581,7 @@ public enum ForensicAnalyzer {
         return mutable as Data
     }
 
-    private static func stringify(_ value: Any?) -> String? {
+    static func stringify(_ value: Any?) -> String? {
         guard let value else { return nil }
         if let s = value as? String {
             let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -592,7 +592,7 @@ public enum ForensicAnalyzer {
             return joined.isEmpty ? nil : joined
         }
         if let d = value as? Double {
-            if d.truncatingRemainder(dividingBy: 1) == 0 { return String(Int(d)) }
+            if d.truncatingRemainder(dividingBy: 1) == 0, abs(d) < 1e15 { return String(Int(d)) }
             return String(format: "%.4g", d)
         }
         return "\(value)"
@@ -624,7 +624,9 @@ public enum ForensicAnalyzer {
 
     static func parseISO6709(_ value: String) -> (lat: Double, lon: Double)? {
         // Format: "+52.5162+013.3777/" or "+52.5162+013.3777+034.2/"
-        let cleaned = value.trimmingCharacters(in: CharacterSet(charactersIn: "/ \t\n"))
+        // A coordinate reference system may follow the numbers ("…CRSWGS_84/").
+        let numeric = value.prefix { !$0.isLetter }
+        let cleaned = numeric.trimmingCharacters(in: CharacterSet(charactersIn: "/ \t\n"))
         var numbers: [Double] = []
         var current = ""
         for ch in cleaned {
