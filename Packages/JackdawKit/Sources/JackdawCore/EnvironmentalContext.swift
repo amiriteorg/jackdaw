@@ -7,13 +7,17 @@ import Foundation
 /// direction for viewshed and solar-shadow checks, and monotonic uptime records local clock
 /// progression independently of wall-clock adjustments.
 public struct EnvironmentalContext: Codable, Hashable, Sendable {
-    /// Device monotonic clock (seconds since boot) at capture time.
+    /// Device monotonic clock (seconds since boot) at capture time. No longer recorded: it
+    /// reveals the boot time, which links captures, and Apple allows it on the device only.
+    /// Kept so records from release 1.2 still read.
     public var monotonicUptimeSeconds: Double?
     /// Atmospheric pressure in hectopascals (hPa / mbar) from `CMAltimeter`.
     public var barometricPressureHPa: Double?
-    /// Relative elevation change in meters from `CMAltimeter`.
+    /// Elevation change in meters since the altimeter started. No longer recorded: its zero
+    /// is whenever the app happened to start the sensor. Kept for records from release 1.2.
     public var relativeAltitudeMeters: Double?
-    /// True-north compass heading in degrees (0…360).
+    /// True-north compass heading in degrees (0…360), as Core Location reports it: the
+    /// direction of the top edge of the phone held in portrait.
     public var headingTrueDegrees: Double?
     /// Magnetic-north compass heading in degrees (0…360).
     public var headingMagneticDegrees: Double?
@@ -23,6 +27,12 @@ public struct EnvironmentalContext: Codable, Hashable, Sendable {
     public var rollDegrees: Double?
     /// Device yaw in degrees (-180…+180).
     public var yawDegrees: Double?
+    /// The same attitude as a unit quaternion (w, x, y, z), which has no gimbal lock when the
+    /// phone is held upright, unlike pitch, roll and yaw.
+    public var attitudeQuaternion: [Double]?
+    /// The Core Motion reference frame the attitude is measured against, such as
+    /// "xTrueNorthZVertical" (x points to true north, z straight up).
+    public var attitudeReferenceFrame: String?
     /// Calculated solar altitude at capture (when location was recorded).
     public var solarAltitudeDegrees: Double?
     /// Calculated solar azimuth clockwise from True North at capture (when location was recorded).
@@ -37,6 +47,8 @@ public struct EnvironmentalContext: Codable, Hashable, Sendable {
         pitchDegrees: Double? = nil,
         rollDegrees: Double? = nil,
         yawDegrees: Double? = nil,
+        attitudeQuaternion: [Double]? = nil,
+        attitudeReferenceFrame: String? = nil,
         solarAltitudeDegrees: Double? = nil,
         solarAzimuthDegrees: Double? = nil
     ) {
@@ -48,6 +60,8 @@ public struct EnvironmentalContext: Codable, Hashable, Sendable {
         self.pitchDegrees = pitchDegrees
         self.rollDegrees = rollDegrees
         self.yawDegrees = yawDegrees
+        self.attitudeQuaternion = attitudeQuaternion
+        self.attitudeReferenceFrame = attitudeReferenceFrame
         self.solarAltitudeDegrees = solarAltitudeDegrees
         self.solarAzimuthDegrees = solarAzimuthDegrees
     }
@@ -61,6 +75,7 @@ public struct EnvironmentalContext: Codable, Hashable, Sendable {
             && pitchDegrees == nil
             && rollDegrees == nil
             && yawDegrees == nil
+            && attitudeQuaternion == nil
             && solarAltitudeDegrees == nil
             && solarAzimuthDegrees == nil
     }
@@ -127,11 +142,16 @@ public enum SensorSidecar {
 
         if let env = environment {
             var attitude: [String: Any] = [:]
+            if env.headingTrueDegrees != nil || env.headingMagneticDegrees != nil, env.attitudeReferenceFrame != nil {
+                attitude["heading_reference"] = "device_top_edge_portrait"
+            }
             if let v = env.headingTrueDegrees { attitude["heading_true_north_degrees"] = round(v, places: 2) }
             if let v = env.headingMagneticDegrees { attitude["heading_magnetic_north_degrees"] = round(v, places: 2) }
             if let v = env.pitchDegrees { attitude["pitch_degrees"] = round(v, places: 2) }
             if let v = env.rollDegrees { attitude["roll_degrees"] = round(v, places: 2) }
             if let v = env.yawDegrees { attitude["yaw_degrees"] = round(v, places: 2) }
+            if let q = env.attitudeQuaternion, q.count == 4 { attitude["quaternion_wxyz"] = q.map { round($0, places: 6) } }
+            if let frame = env.attitudeReferenceFrame { attitude["reference_frame"] = frame }
             if !attitude.isEmpty { root["optical_attitude"] = attitude }
 
             var solar: [String: Any] = [:]

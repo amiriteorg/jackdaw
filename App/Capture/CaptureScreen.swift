@@ -40,6 +40,9 @@ struct CaptureScreen: View {
 
     private var mode: CaptureMode { router.mode }
     private var busy: Bool { camera.isRecording || recorder.isRecording }
+    private var sensorsWanted: Bool {
+        model.settings.recordSensors && scenePhase == .active && !showLibrary && !showSettings && pinFor == nil
+    }
     private var recordingStart: Date? { camera.recordingStarted ?? recorder.startedAt }
 
     var body: some View {
@@ -57,11 +60,9 @@ struct CaptureScreen: View {
             VStack(spacing: 0) {
                 hud
                 if model.settings.showGrid, model.settings.recordSensors, mode != .audio, !discreet {
-                    SolarOverlay(
-                        sensors: sensors,
-                        location: model.settings.recordLocation ? location.current : nil,
-                        heading: location.latestHeading
-                    )
+                    // The overlay reads the providers itself, so a new fix or heading redraws
+                    // the overlay alone, not the whole capture screen.
+                    SolarOverlay(sensors: sensors, location: location, showSun: model.settings.recordLocation)
                     .padding(.top, 2)
                 }
                 Spacer()
@@ -126,7 +127,9 @@ struct CaptureScreen: View {
         .task { await runSelfTestIfRequested() }
         #endif
         .onChange(of: model.settings.recordLocation, initial: true) { _, on in location.setEnabled(on) }
-        .onChange(of: model.settings.recordSensors, initial: true) { _, on in
+        // Sensors run only while their readings can be used: turned on, and the capture
+        // screen in front. A recording in the background has its snapshot already.
+        .onChange(of: sensorsWanted, initial: true) { _, on in
             sensors.setEnabled(on)
             location.setHeadingEnabled(on)
         }

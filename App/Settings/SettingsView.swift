@@ -50,7 +50,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Privacy")
                 } footer: {
-                    Text("Location and environmental sensors (barometer, compass heading and camera tilt) are signed into each file when turned on and can't be removed later without breaking the signature.")
+                    Text("Location (with speed and direction of travel when moving) and environmental sensors (air pressure, compass heading and phone tilt) are signed into each file when turned on and can't be removed later without breaking the signature.")
                 }
 
                 Section("Signing") {

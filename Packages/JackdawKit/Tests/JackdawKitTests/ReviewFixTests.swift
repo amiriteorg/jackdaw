@@ -318,3 +318,19 @@ struct PixelMapTests {
         #expect(try ForensicAnalyzer.noiseResidualMap(fileAt: url).width == 64)
     }
 }
+
+@Suite("Attitude in the sidecar")
+struct AttitudeSidecarTests {
+    @Test("The quaternion and its reference frame are signed, so the attitude can be read without gimbal lock")
+    func quaternion() throws {
+        let environment = EnvironmentalContext(
+            headingTrueDegrees: 90, pitchDegrees: 89.9, rollDegrees: 0, yawDegrees: 10,
+            attitudeQuaternion: [0.7071067811865476, 0.7071067811865476, 0, 0], attitudeReferenceFrame: "xTrueNorthZVertical"
+        )
+        let json = String(decoding: try SensorSidecar.canonicalData(capturedAt: Date(timeIntervalSince1970: 0), location: nil, environment: environment), as: UTF8.self)
+        #expect(json.contains(#""quaternion_wxyz":[0.707107,0.707107,0,0]"#))
+        #expect(json.contains(#""reference_frame":"xTrueNorthZVertical""#))
+        #expect(json.contains(#""heading_reference":"device_top_edge_portrait""#))
+        #expect(!json.contains("monotonic"))
+    }
+}
