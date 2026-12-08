@@ -193,3 +193,31 @@ struct SmallParserTests {
         #expect(ForensicAnalyzer.stringify(42.0) == "42")
     }
 }
+
+@Suite("Shadow check limits")
+struct ShadowLimitTests {
+    @Test("With the sun nearly overhead the shadow direction can't be checked")
+    func overhead() throws {
+        // Singapore near solar noon at the March equinox: the sun is about 88° up.
+        let noon = try #require(ISO8601DateFormatter().date(from: "2026-03-20T05:10:00Z"))
+        #expect(SunCalc.position(at: noon, latitude: 1.35, longitude: 103.82).altitudeDegrees > 80)
+        let verdict = SunCalc.verifyShadow(measuredBearing: 0, at: noon, latitude: 1.35, longitude: 103.82)
+        guard case .indeterminate = verdict else { Issue.record("got \(verdict)"); return }
+    }
+
+    @Test("A few degrees off is consistent: a hand measurement can't do better")
+    func handMeasured() throws {
+        let afternoon = try #require(ISO8601DateFormatter().date(from: "2026-06-21T14:00:00Z"))
+        let expected = SunCalc.position(at: afternoon, latitude: 51.48, longitude: 0).shadowBearingDegrees
+        guard case .match = SunCalc.verifyShadow(measuredBearing: expected + 4, at: afternoon, latitude: 51.48, longitude: 0)
+        else { Issue.record("4° off should be consistent"); return }
+        guard case .close = SunCalc.verifyShadow(measuredBearing: expected + 12, at: afternoon, latitude: 51.48, longitude: 0)
+        else { Issue.record("12° off should be close"); return }
+    }
+
+    @Test("The sun counts as up from the moment it shows, refraction included")
+    func refraction() {
+        #expect(SunCalc.SolarPosition(altitudeDegrees: -0.5, azimuthDegrees: 90).isDaylight)
+        #expect(!SunCalc.SolarPosition(altitudeDegrees: -1, azimuthDegrees: 90).isDaylight)
+    }
+}
