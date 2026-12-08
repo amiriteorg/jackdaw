@@ -212,7 +212,11 @@ struct CaptureScreen: View {
                     onPinch: { scale, ended in
                         let start = pinchStart ?? camera.zoom
                         pinchStart = ended ? nil : start
-                        Task { await camera.setZoom(start * scale, final: ended, forVideo: mode == .video, video: model.settings.videoFormat) }
+                        if ended {
+                            Task { await camera.setZoom(start * scale, final: true, forVideo: mode == .video, video: model.settings.videoFormat) }
+                        } else {
+                            camera.pinch(to: start * scale)
+                        }
                     }
                 )
                 .ignoresSafeArea(edges: .horizontal)
@@ -339,12 +343,13 @@ struct CaptureScreen: View {
 
     private var controls: some View {
         VStack(spacing: 14) {
-            if !busy {
-                if mode != .audio, !camera.lenses.isEmpty {
-                    ZoomStops(lenses: camera.lenses, zoom: camera.zoom, orientation: orientation) { stop in
-                        Task { await camera.setZoom(stop, final: true, forVideo: mode == .video, video: model.settings.videoFormat) }
-                    }
+            // Zoom stays visible while recording: a pinch still zooms (on the same lens).
+            if mode != .audio, !camera.lenses.isEmpty, !recorder.isRecording {
+                ZoomStops(camera: camera, orientation: orientation) { stop in
+                    Task { await camera.setZoom(stop, final: true, forVideo: mode == .video, video: model.settings.videoFormat) }
                 }
+            }
+            if !busy {
                 ModePicker(mode: Binding(get: { router.mode }, set: { router.mode = $0 }))
             }
             HStack {
@@ -765,11 +770,15 @@ private struct FocusIndicator: View {
 
 /// Zoom stops (each lens, plus 2× from the main lens), in the style of the Camera app: the
 /// stop in use shows the exact zoom. Pinching the viewfinder zooms between them.
+/// Reads the zoom from the controller itself, so a pinch redraws these buttons alone, not
+/// the whole capture screen. A tick marks each stop the zoom passes.
 private struct ZoomStops: View {
-    let lenses: [CameraController.Lens]
-    let zoom: Double
+    let camera: CameraController
     let orientation: DeviceOrientation
     let select: (Double) -> Void
+
+    private var lenses: [CameraController.Lens] { camera.lenses }
+    private var zoom: Double { camera.zoom }
 
     var body: some View {
         let stops = ZoomPlanner.stops(lenses.map(\.zoomLens))
@@ -794,6 +803,7 @@ private struct ZoomStops: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Zoom")
+        .sensoryFeedback(.selection, trigger: stops.last { $0 <= zoom * 1.002 })
     }
 
     static func describe(_ stop: Double, lenses: [CameraController.Lens]) -> String {
