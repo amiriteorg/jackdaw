@@ -279,7 +279,7 @@ struct EvidenceDetailView: View {
 
     static func captureRows(_ settings: [String: String], device: String?) -> [(String, String)] {
         let order: [(String, String)] = [
-            ("camera", "Camera"), ("pipeline", "Pipeline"), ("codec", "Codec"), ("sampling", "Sampling"),
+            ("camera", "Camera"), ("digital_zoom", "Digital zoom"), ("orientation", "Held"), ("pipeline", "Pipeline"), ("codec", "Codec"), ("sampling", "Sampling"),
             ("resolution", "Resolution"), ("color", "Colour"), ("exposure_duration_s", "Shutter"), ("iso", "ISO"),
             ("exposure_bias_ev", "Exposure"), ("focus_exposure", "Focus"), ("stabilization", "Stabilization"),
             ("distortion_correction", "Distortion"), ("flash", "Flash"), ("encoding", "Encoding"),
