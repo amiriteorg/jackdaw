@@ -55,7 +55,7 @@ struct CaptureScreen: View {
             if model.settings.showGrid, mode != .audio, camera.state == .ready, !discreet {
                 HorizonLevel().ignoresSafeArea()
             }
-            if let focus, mode != .audio { FocusIndicator(mark: focus, bias: camera.exposureBias) }
+            if let focus, mode != .audio { FocusIndicator(mark: focus, camera: camera) }
             if stalled, mode != .audio, camera.state == .ready, !busy {
                 CameraStalled(reason: camera.interruption) { Task { await camera.recover() } }
             }
@@ -234,7 +234,7 @@ struct CaptureScreen: View {
         HStack(spacing: 6) {
             if let start = recordingStart {
                 RecordingClock(since: start)
-                if mode == .video { LevelBar(level: camera.audioLevel).frame(width: 46) }
+                if mode == .video { LevelBar(camera: camera).frame(width: 46) }
                 if !markers.isEmpty {
                     HUDTag("\(markers.count) MARK", tone: .attention)
                         .accessibilityElement(children: .ignore)
@@ -310,17 +310,12 @@ struct CaptureScreen: View {
             .accessibilityLabel("Video format, \(camera.videoCodecLabel.isEmpty ? "video" : camera.videoCodecLabel)")
         case .audio: HUDTag("WAV 24/48")
         }
-        if mode != .audio, camera.isLocked || camera.exposureBias != 0 {
-            Button {
+        if mode != .audio {
+            ExposureTag(camera: camera) {
                 camera.releaseFocus()
                 focus = nil
                 UISelectionFeedbackGenerator().selectionChanged()
-            } label: {
-                QuickTag(HUDTag(camera.isLocked ? "AE/AF LOCK" : String(format: "EV %+.1f", camera.exposureBias),
-                                tone: .accent, trailing: "xmark"))
             }
-            .accessibilityLabel(camera.isLocked ? "Focus and exposure locked" : "Exposure compensation")
-            .accessibilityHint("Releases it")
         }
         Menu {
             Toggle("Record location", isOn: $settings.recordLocation)
@@ -725,8 +720,28 @@ private struct RecordingClock: View {
     }
 }
 
+/// Focus lock or exposure compensation, tap to release. Reads the controller itself, so
+/// dragging exposure redraws this tag alone.
+private struct ExposureTag: View {
+    let camera: CameraController
+    let release: () -> Void
+
+    var body: some View {
+        if camera.isLocked || camera.exposureBias != 0 {
+            Button(action: release) {
+                QuickTag(HUDTag(camera.isLocked ? "AE/AF LOCK" : String(format: "EV %+.1f", camera.exposureBias),
+                                tone: .accent, trailing: "xmark"))
+            }
+            .accessibilityLabel(camera.isLocked ? "Focus and exposure locked" : "Exposure compensation")
+            .accessibilityHint("Releases it")
+        }
+    }
+}
+
+/// Reads the level itself: it changes every 80 ms while recording.
 private struct LevelBar: View {
-    let level: Float
+    let camera: CameraController
+    private var level: Float { camera.audioLevel }
     var body: some View {
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
@@ -743,7 +758,8 @@ private struct LevelBar: View {
 
 private struct FocusIndicator: View {
     let mark: CaptureScreen.FocusMark
-    let bias: Float
+    let camera: CameraController
+    private var bias: Float { camera.exposureBias }
     @State private var visible = true
 
     var body: some View {
