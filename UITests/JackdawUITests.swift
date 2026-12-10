@@ -94,7 +94,7 @@ final class JackdawUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 3), "playback did not start")
         app.buttons["Pause"].tap()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Marker 1'")).firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["FILE"].waitForExistence(timeout: 5), "file facts missing")
+        XCTAssertTrue(app.staticTexts["File"].waitForExistence(timeout: 5), "file facts missing")
         app.swipeUp()
         snap("detail-lower")
     }
@@ -552,7 +552,7 @@ final class JackdawUITests: XCTestCase {
         // Two photos' notes give one number in two forms; the recording's notes hold a link.
         seededLibrary(["-JackdawSeedNotes"])
         openOldestPhoto()
-        let mentioned = app.staticTexts["MENTIONED"]
+        let mentioned = app.staticTexts["Mentioned"]
         scrollTo(mentioned)
         let number = app.staticTexts["+442079460958"]
         XCTAssertTrue(number.waitForExistence(timeout: 15), "the phone number was not found in the notes")
@@ -623,7 +623,7 @@ final class JackdawUITests: XCTestCase {
         rows.element(boundBy: rows.count - 1).tap()
         XCTAssertTrue(intactBadge.waitForExistence(timeout: 10))
         // Signed sensor card appears with barometric pressure.
-        let sensorsHeader = app.staticTexts["SENSORS & SOLAR"]
+        let sensorsHeader = app.staticTexts["Sensors & solar"]
         scrollTo(sensorsHeader)
         XCTAssertTrue(app.staticTexts["1013.25 hPa"].exists, "signed barometric pressure missing")
         snap("detail-sensors")
@@ -635,7 +635,7 @@ final class JackdawUITests: XCTestCase {
         snap("forensic-metadata")
 
         app.buttons["Analysis"].tap()
-        XCTAssertTrue(app.staticTexts["PIXEL FORENSICS"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Pixel forensics"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.images["ELA map of the photo"].waitForExistence(timeout: 20), "ELA map did not render")
         snap("forensic-ela")
         app.buttons["Noise"].tap()
@@ -643,8 +643,8 @@ final class JackdawUITests: XCTestCase {
         snap("forensic-noise")
 
         app.buttons["Solar"].tap()
-        XCTAssertTrue(app.staticTexts["SOLAR GEOMETRY"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["SHADOW BEARING"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Solar geometry"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Shadow bearing"].waitForExistence(timeout: 5))
         // Nothing is measured yet, so there is no verdict (1.2 opened on a green MATCH).
         XCTAssertTrue(app.staticTexts["Set the shadow's bearing below to compare it with the sun."].exists)
         XCTAssertFalse(app.staticTexts["CONSISTENT"].exists)

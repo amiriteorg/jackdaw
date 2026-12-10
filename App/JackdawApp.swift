@@ -26,6 +26,8 @@ struct JackdawApp: App {
                 .environment(model)
                 .environment(router)
                 .preferredColorScheme(.dark)
+                // Ice steel for controls; green stays reserved for "intact".
+                .tint(Theme.tint)
                 // iOS saves a picture of the screen for the app switcher, on disk. Cover the
                 // content whenever the app isn't active so captures never end up in it.
                 .overlay { if scenePhase != .active { PrivacyCover() } }

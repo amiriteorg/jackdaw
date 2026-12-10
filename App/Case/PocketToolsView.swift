@@ -13,13 +13,16 @@ struct PocketToolsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                linkSection
-                phoneSection
-                textSection
-                Section {
-                } footer: {
-                    Text("These tools work offline. Nothing you type is stored, sent or looked up, and links are never opened.")
+                Group {
+                    linkSection
+                    phoneSection
+                    textSection
+                    Section {
+                    } footer: {
+                        Text("These tools work offline. Nothing you type is stored, sent or looked up, and links are never opened.")
+                    }
                 }
+                .listRowBackground(Theme.surface)
             }
             .scrollContentBackground(.hidden)
             .background(Theme.ground)

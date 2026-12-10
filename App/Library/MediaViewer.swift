@@ -190,9 +190,10 @@ struct Transport: View {
                 Button { model.toggle() } label: {
                     Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(.black)
+                        .foregroundStyle(Theme.onPale)
                         .frame(width: 56, height: 56)
-                        .background(Theme.primary, in: Circle())
+                        .background(Theme.palePill, in: Circle())
+                        .overlay(Circle().strokeBorder(.white.opacity(0.5), lineWidth: 1))
                 }
                 .accessibilityLabel(model.isPlaying ? "Pause" : "Play")
                 button("goforward.10", "Forward 10 seconds") { model.skip(10) }

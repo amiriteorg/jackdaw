@@ -21,10 +21,9 @@ struct SolarOverlay: View {
                             .foregroundStyle(Theme.primary)
                     }
                     .font(.caption2.weight(.semibold).monospaced())
-                    .padding(.horizontal, 7)
+                    .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                    .background(.black.opacity(0.6), in: Capsule())
-                    .overlay(Capsule().stroke(Theme.hairline))
+                    .glass(Capsule())
                 }
                 Spacer(minLength: 0)
             }

@@ -23,37 +23,40 @@ struct VerifyFileView: View {
     var body: some View {
         NavigationStack {
             List {
-                if let result {
-                    verdict(result)
-                    if let report = result.report, report.state != .missing {
-                        details(report)
-                    }
-                    Section("Forensics") {
-                        Button {
-                            showInspector = true
-                        } label: {
-                            Label("Open Forensic Inspector", systemImage: "viewfinder")
+                Group {
+                    if let result {
+                        verdict(result)
+                        if let report = result.report, report.state != .missing {
+                            details(report)
                         }
-                    }
-                    Section("File") {
-                        LabeledContent("Name", value: url.lastPathComponent)
-                        LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: result.byteCount, countStyle: .file))
-                        if let sha = result.sha256 {
-                            LabeledContent("SHA-256") {
-                                Text(sha).font(.caption2.monospaced()).textSelection(.enabled).multilineTextAlignment(.trailing)
+                        Section("Forensics") {
+                            Button {
+                                showInspector = true
+                            } label: {
+                                Label("Open Forensic Inspector", systemImage: "viewfinder")
                             }
                         }
-                    }
-                    if let raw = result.report?.rawJSON, !raw.isEmpty {
-                        Section {
-                            DisclosureGroup("Content Credentials (raw)") {
-                                Text(raw).font(.system(size: 10, design: .monospaced)).textSelection(.enabled)
+                        Section("File") {
+                            LabeledContent("Name", value: url.lastPathComponent)
+                            LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: result.byteCount, countStyle: .file))
+                            if let sha = result.sha256 {
+                                LabeledContent("SHA-256") {
+                                    Text(sha).font(.caption2.monospaced()).textSelection(.enabled).multilineTextAlignment(.trailing)
+                                }
                             }
                         }
+                        if let raw = result.report?.rawJSON, !raw.isEmpty {
+                            Section {
+                                DisclosureGroup("Content Credentials (raw)") {
+                                    Text(raw).font(.system(size: 10, design: .monospaced)).textSelection(.enabled)
+                                }
+                            }
+                        }
+                    } else {
+                        HStack { ProgressView(); Text("Reading Content Credentials…").foregroundStyle(.secondary) }
                     }
-                } else {
-                    HStack { ProgressView(); Text("Reading Content Credentials…").foregroundStyle(.secondary) }
                 }
+                .listRowBackground(Theme.surface)
             }
             .scrollContentBackground(.hidden)
             .background(Theme.ground)
@@ -102,11 +105,11 @@ struct VerifyFileView: View {
             }
             if result.report?.declaresGenerativeAI == true {
                 Label("Its own credentials declare AI-generated content.", systemImage: "sparkles")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Theme.attention)
             }
             ForEach(result.report?.failures ?? [], id: \.code) { status in
                 Text("\(status.code)\(status.explanation.map { ": \($0)" } ?? "")")
-                    .font(.caption2.monospaced()).foregroundStyle(.red)
+                    .font(.caption2.monospaced()).foregroundStyle(Theme.live)
             }
         } footer: {
             Text("Content Credentials show who signed a file and what they declared about it, and whether it changed since. They do not show that the scene is real or that the signer told the truth.")
@@ -114,7 +117,7 @@ struct VerifyFileView: View {
     }
 
     private func summary(_ result: Result) -> (String, String, String, Color) {
-        if let error = result.error { return ("Could not read the file", error, "exclamationmark.triangle.fill", .yellow) }
+        if let error = result.error { return ("Could not read the file", error, "exclamationmark.triangle.fill", Theme.attention) }
         guard result.format != nil, let report = result.report else {
             return ("Format not supported", "This kind of file can't carry Content Credentials that this app can read.", "questionmark.circle.fill", .secondary)
         }
@@ -122,13 +125,13 @@ struct VerifyFileView: View {
         case .missing:
             return ("No Content Credentials", "The file carries no C2PA manifest. That proves nothing either way: most platforms strip them.", "minus.circle.fill", .secondary)
         case .invalid:
-            return ("Credentials don't match", "The file was changed after signing, or its manifest is damaged.", "xmark.seal.fill", .red)
+            return ("Credentials don't match", "The file was changed after signing, or its manifest is damaged.", "xmark.seal.fill", Theme.live)
         case .trusted:
-            return ("Intact, trusted signer", "Unchanged since signing, by a signer on a trust list.", "checkmark.seal.fill", .green)
+            return ("Intact, trusted signer", "Unchanged since signing, by a signer on a trust list.", "checkmark.seal.fill", Theme.intact)
         case .valid:
             return report.isOwnCapture(of: model.identity)
-                ? ("Intact: a capture from this phone", "Unchanged since this phone signed it at capture.", "checkmark.seal.fill", .green)
-                : ("Intact, signer not on a trust list", "Unchanged since signing. Who the signer is has not been established.", "checkmark.seal", .green)
+                ? ("Intact: a capture from this phone", "Unchanged since this phone signed it at capture.", "checkmark.seal.fill", Theme.intact)
+                : ("Intact, signer not on a trust list", "Unchanged since signing. Who the signer is has not been established.", "checkmark.seal", Theme.intact)
         }
     }
 

@@ -140,7 +140,6 @@ struct EvidenceDetailView: View {
         Card {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Eyebrow("\(item.kind.rawValue) · \(formatLabel(item))" + (item.derivedFrom != nil ? " · copy" : ""))
                     Theme.dotText(Theme.clockTime(item.createdAt), size: 40)
                         .foregroundStyle(Theme.primary)
                     Text(item.createdAt, format: .dateTime.weekday(.wide).day().month(.wide).year())
@@ -149,7 +148,15 @@ struct EvidenceDetailView: View {
                 // Ahead of the spacer, or the date wraps to share the row with it equally.
                 .layoutPriority(1)
                 Spacer(minLength: 8)
-                StateBadge(state: integrityState, verifying: verifying)
+                VStack(alignment: .trailing, spacing: 6) {
+                    StateBadge(state: integrityState, verifying: verifying)
+                    Text("\(item.kind.rawValue.capitalized) · \(formatLabel(item))" + (item.derivedFrom != nil ? " · copy" : ""))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Theme.secondary)
+                        .padding(.horizontal, 10)
+                        .frame(height: 26)
+                        .pane(Capsule(), fill: Theme.inset, texture: false)
+                }
             }
             Text(integritySummary(item)).font(.footnote).foregroundStyle(Theme.secondary)
             if let report, !report.failures.isEmpty {
@@ -319,8 +326,8 @@ struct EvidenceDetailView: View {
                     .onTapGesture { zoomPhoto = true }
                     .overlay(alignment: .bottomTrailing) {
                         Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            .font(.caption.weight(.semibold)).padding(8)
-                            .background(.black.opacity(0.6), in: Circle()).padding(10)
+                            .font(.caption.weight(.semibold)).foregroundStyle(Theme.primary).padding(9)
+                            .glass(Circle()).padding(10)
                     }
                     .accessibilityAddTraits(.isButton)
                     .accessibilityHint("Opens the photo full screen")

@@ -167,7 +167,7 @@ private struct CaseGraph: View {
                         }.flatMap { distance($0, location, size) < 30 ? $0 : nil }
                     }
                 }
-                .background(Color.black, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .pane(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .padding(.horizontal, 16)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Graph of \(graph.nodes.filter { $0.hasPrefix("i:") }.count) captures linked by \(index.shared.count) shared names, numbers or links. The Shared list holds the same links.")

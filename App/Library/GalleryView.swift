@@ -476,8 +476,9 @@ struct MarkerChips: View {
                     .foregroundStyle(Theme.attention)
                     .padding(.horizontal, 10)
                     .frame(height: 30)
-                    .background(.white.opacity(0.08), in: Capsule())
-                    .contentShape(Capsule())
+                    .glass(Capsule(), interactive: true)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
                 .accessibilityLabel("Marker \(index + 1), at \(CaptureScreen.spoken(time))")
                 .accessibilityHint("Jumps there")
@@ -494,9 +495,8 @@ struct CircleButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.primary)
-                .frame(width: 40, height: 40)
-                .background(.black.opacity(0.5), in: Circle())
-                .overlay(Circle().stroke(Theme.hairline))
+                .frame(width: 44, height: 44)
+                .glass(Circle(), interactive: true)
         }
         .accessibilityLabel(label)
     }
@@ -531,7 +531,7 @@ struct Tag: View {
         .foregroundStyle(Theme.secondary)
         .padding(.horizontal, 9)
         .frame(height: 26)
-        .background(.white.opacity(0.08), in: Capsule())
+        .glass(Capsule())
     }
 }
 

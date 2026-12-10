@@ -23,8 +23,8 @@ struct PINPad: View {
                 HStack(spacing: 14) {
                     ForEach(0..<max(4, pin.count), id: \.self) { index in
                         Circle()
-                            .strokeBorder(.white.opacity(0.6), lineWidth: 1.5)
-                            .background(Circle().fill(index < pin.count ? Color.white : .clear))
+                            .strokeBorder(Theme.secondary, lineWidth: 1.5)
+                            .background(Circle().fill(index < pin.count ? Theme.eye : .clear))
                             .frame(width: 14, height: 14)
                     }
                 }
@@ -124,12 +124,15 @@ struct NewPINView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    SecureField("New PIN (4–12 digits)", text: $first).keyboardType(.numberPad)
-                    SecureField("Repeat PIN", text: $second).keyboardType(.numberPad)
-                } footer: {
-                    if let error { Text(error).foregroundStyle(.red) }
+                Group {
+                    Section {
+                        SecureField("New PIN (4–12 digits)", text: $first).keyboardType(.numberPad)
+                        SecureField("Repeat PIN", text: $second).keyboardType(.numberPad)
+                    } footer: {
+                        if let error { Text(error).foregroundStyle(Theme.live) }
+                    }
                 }
+                .listRowBackground(Theme.surface)
             }
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)

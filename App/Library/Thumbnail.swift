@@ -16,13 +16,13 @@ struct Thumbnail: View {
         // flash empty while the task runs.
         let shown = image ?? item.flatMap { ThumbnailCache.shared.cached($0.id) }
         ZStack {
-            Rectangle().fill(Color(white: 0.14))
+            Rectangle().fill(Theme.inset)
             if let image = shown {
                 Image(uiImage: image).resizable().scaledToFill()
             } else if let item {
-                Image(systemName: Self.symbol(item.kind)).font(.system(size: 18)).foregroundStyle(.white.opacity(0.7))
+                Image(systemName: Self.symbol(item.kind)).font(.system(size: 18)).foregroundStyle(Theme.secondary)
             } else {
-                Image(systemName: "tray").font(.system(size: 18)).foregroundStyle(.white.opacity(0.6))
+                Image(systemName: "tray").font(.system(size: 18)).foregroundStyle(Theme.secondary)
             }
         }
         .task(id: item?.id) {

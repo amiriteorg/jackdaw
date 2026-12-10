@@ -15,10 +15,10 @@ struct HoldToConfirm: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
-                Rectangle().fill(Color.red.opacity(0.85)).frame(width: proxy.size.width * progress)
+                Rectangle().fill(Theme.live.opacity(0.85)).frame(width: proxy.size.width * progress)
                 Text(holding ? "Keep holding…" : title)
                     .font(.body.weight(.semibold))
-                    .foregroundStyle(progress > 0.5 ? .white : .red)
+                    .foregroundStyle(progress > 0.5 ? .white : Theme.live)
                     .frame(maxWidth: .infinity)
             }
         }
