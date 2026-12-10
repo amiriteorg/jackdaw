@@ -13,88 +13,91 @@ struct SettingsView: View {
         @Bindable var settings = model.settings
         NavigationStack {
             Form {
-                Section {
-                    Picker("Photo", selection: $settings.photoFormat) {
-                        ForEach(AppSettings.PhotoFormat.allCases) { Text($0.label).tag($0) }
-                    }
-                    Picker("Video", selection: $settings.videoFormat) {
-                        ForEach(VideoFormat.allCases) { Text($0.label).tag($0) }
-                    }
-                    if settings.videoFormat == .proRes {
-                        Toggle("Apple Log", isOn: $settings.appleLog)
-                    }
-                    if settings.videoFormat != .hevc {
-                        ProVideoStorageRow()
-                    }
-                    Toggle("Volume buttons take the shot", isOn: $settings.volumeShutter)
-                    Toggle("Grid and level", isOn: $settings.showGrid)
-                } header: {
-                    Text("Capture")
-                } footer: {
-                    Text("RAW is the sensor's own data. Stabilization is always off. Formats a camera can't record fall back to JPEG or HEVC, and the file says so.")
-                }
-
-                Section {
-                    Toggle("Show on Lock Screen", isOn: $settings.liveActivity)
-                    Toggle("Dictaphone pre-roll", isOn: $settings.preRoll)
-                } header: {
-                    Text("Recording")
-                } footer: {
-                    Text("Lock Screen: a red dot, the time, and Mark and Stop in the Dynamic Island. Pre-roll: while the dictaphone is open, the last 10 seconds are kept in memory and start the recording when you press Record. The microphone is on meanwhile, and iOS shows that it is.")
-                }
-
-                Section {
-                    Toggle("Record location", isOn: $settings.recordLocation)
-                    Toggle("Environmental sensors", isOn: $settings.recordSensors)
-                    AppIconPicker()
-                } header: {
-                    Text("Privacy")
-                } footer: {
-                    Text("Location (with speed and direction of travel when moving) and environmental sensors (air pressure, compass heading and phone tilt) are signed into each file when turned on and can't be removed later without breaking the signature.")
-                }
-
-                Section("Signing") {
-                    NavigationLink {
-                        SigningIdentityView()
-                    } label: {
-                        LabeledContent("Identity", value: model.settings.subject.commonName)
-                    }
-                    NavigationLink {
-                        TimestampView()
-                    } label: {
-                        LabeledContent("Trusted timestamp", value: settings.useTimestamp ? (URL(string: settings.timestampURL)?.host() ?? "on") : "Off")
-                    }
-                }
-
-                Section {
-                    if model.appLock.isEnabled {
-                        Button("Change PIN") { pinSheet = .set }
-                        Button(model.appLock.hasDuress ? "Change second PIN" : "Set second PIN") { pinSheet = .duress }
-                        Toggle("Clear after \(AppLock.maxFailedAttempts) wrong PINs", isOn: $settings.clearAfterFailedPINs)
-                        if model.appLock.hasDuress {
-                            Button("Remove second PIN", role: .destructive) { Task { await model.appLock.setDuressPIN(nil) } }
+                Group {
+                    Section {
+                        Picker("Photo", selection: $settings.photoFormat) {
+                            ForEach(AppSettings.PhotoFormat.allCases) { Text($0.label).tag($0) }
                         }
-                        Button("Remove PIN", role: .destructive) { model.appLock.removePIN() }
-                    } else {
-                        Button("Set app PIN") { pinSheet = .set }
+                        Picker("Video", selection: $settings.videoFormat) {
+                            ForEach(VideoFormat.allCases) { Text($0.label).tag($0) }
+                        }
+                        if settings.videoFormat == .proRes {
+                            Toggle("Apple Log", isOn: $settings.appleLog)
+                        }
+                        if settings.videoFormat != .hevc {
+                            ProVideoStorageRow()
+                        }
+                        Toggle("Volume buttons take the shot", isOn: $settings.volumeShutter)
+                        Toggle("Grid and level", isOn: $settings.showGrid)
+                    } header: {
+                        Text("Capture")
+                    } footer: {
+                        Text("RAW is the sensor's own data. Stabilization is always off. Formats a camera can't record fall back to JPEG or HEVC, and the file says so.")
                     }
-                    HoldToConfirm(title: "Hold to clear everything") {
-                        Task { wipeReport = await model.panicWipe() }
-                    }
-                    .listRowInsets(EdgeInsets())
-                } header: {
-                    Text("Protection")
-                } footer: {
-                    Text("The PIN guards the library and settings, never the camera. The second PIN opens the app already cleared.")
-                }
 
-                Section("About") {
-                    LabeledContent("Version", value: model.appVersion)
-                    Link(destination: URL(string: "https://contentcredentials.org/verify")!) {
-                        LabeledContent("Verify online", value: "contentcredentials.org")
+                    Section {
+                        Toggle("Show on Lock Screen", isOn: $settings.liveActivity)
+                        Toggle("Dictaphone pre-roll", isOn: $settings.preRoll)
+                    } header: {
+                        Text("Recording")
+                    } footer: {
+                        Text("Lock Screen: a red dot, the time, and Mark and Stop in the Dynamic Island. Pre-roll: while the dictaphone is open, the last 10 seconds are kept in memory and start the recording when you press Record. The microphone is on meanwhile, and iOS shows that it is.")
                     }
-                    NavigationLink("Acknowledgements") { AcknowledgementsView() }
+
+                    Section {
+                        Toggle("Record location", isOn: $settings.recordLocation)
+                        Toggle("Environmental sensors", isOn: $settings.recordSensors)
+                        AppIconPicker()
+                    } header: {
+                        Text("Privacy")
+                    } footer: {
+                        Text("Location (with speed and direction of travel when moving) and environmental sensors (air pressure, compass heading and phone tilt) are signed into each file when turned on and can't be removed later without breaking the signature.")
+                    }
+
+                    Section("Signing") {
+                        NavigationLink {
+                            SigningIdentityView()
+                        } label: {
+                            LabeledContent("Identity", value: model.settings.subject.commonName)
+                        }
+                        NavigationLink {
+                            TimestampView()
+                        } label: {
+                            LabeledContent("Trusted timestamp", value: settings.useTimestamp ? (URL(string: settings.timestampURL)?.host() ?? "on") : "Off")
+                        }
+                    }
+
+                    Section {
+                        if model.appLock.isEnabled {
+                            Button("Change PIN") { pinSheet = .set }
+                            Button(model.appLock.hasDuress ? "Change second PIN" : "Set second PIN") { pinSheet = .duress }
+                            Toggle("Clear after \(AppLock.maxFailedAttempts) wrong PINs", isOn: $settings.clearAfterFailedPINs)
+                            if model.appLock.hasDuress {
+                                Button("Remove second PIN", role: .destructive) { Task { await model.appLock.setDuressPIN(nil) } }
+                            }
+                            Button("Remove PIN", role: .destructive) { model.appLock.removePIN() }
+                        } else {
+                            Button("Set app PIN") { pinSheet = .set }
+                        }
+                        HoldToConfirm(title: "Hold to clear everything") {
+                            Task { wipeReport = await model.panicWipe() }
+                        }
+                        .listRowInsets(EdgeInsets())
+                    } header: {
+                        Text("Protection")
+                    } footer: {
+                        Text("The PIN guards the library and settings, never the camera. The second PIN opens the app already cleared.")
+                    }
+
+                    Section("About") {
+                        LabeledContent("Version", value: model.appVersion)
+                        Link(destination: URL(string: "https://contentcredentials.org/verify")!) {
+                            LabeledContent("Verify online", value: "contentcredentials.org")
+                        }
+                        NavigationLink("Acknowledgements") { AcknowledgementsView() }
+                    }
                 }
+                .listRowBackground(Theme.surface)
             }
             .scrollContentBackground(.hidden)
             .background(Theme.ground)
@@ -135,47 +138,50 @@ private struct SigningIdentityView: View {
     var body: some View {
         @Bindable var settings = model.settings
         Form {
-            Section {
-                field("Name", text: $settings.signerName, prompt: "Jackdaw Field Device")
-                field("Organization", text: $settings.signerOrganization, prompt: "Jackdaw")
-                field("Country", text: $settings.signerCountry, prompt: "ZZ")
-                    .textInputAutocapitalization(.characters)
-                Button {
-                    Task { reissuing = true; await model.reissueCertificate(); reissuing = false }
-                } label: {
-                    HStack {
-                        Text("Reissue certificate")
-                        Spacer()
-                        if reissuing { ProgressView() }
-                    }
-                }
-            } header: {
-                Text("Certificate")
-            } footer: {
-                Text("Travels inside every file you sign. The default names no one. Reissue after changing these.")
-            }
-
-            if let identity = model.identity {
+            Group {
                 Section {
-                    LabeledContent("Stored in", value: identity.isHardwareBacked ? "Secure Enclave" : "Software key")
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Fingerprint").foregroundStyle(Theme.primary)
-                        Text(Self.grouped(identity.fingerprint))
-                            .font(Theme.mono(.footnote))
-                            .foregroundStyle(Theme.secondary)
-                            .textSelection(.enabled)
-                        HashBars(hex: identity.fingerprint, height: 14, color: Theme.secondary)
+                    field("Name", text: $settings.signerName, prompt: "Jackdaw Field Device")
+                    field("Organization", text: $settings.signerOrganization, prompt: "Jackdaw")
+                    field("Country", text: $settings.signerCountry, prompt: "ZZ")
+                        .textInputAutocapitalization(.characters)
+                    Button {
+                        Task { reissuing = true; await model.reissueCertificate(); reissuing = false }
+                    } label: {
+                        HStack {
+                            Text("Reissue certificate")
+                            Spacer()
+                            if reissuing { ProgressView() }
+                        }
                     }
-                    .padding(.vertical, 4)
                 } header: {
-                    Text("Key")
+                    Text("Certificate")
                 } footer: {
-                    Text("The key never leaves this device. Validators show the signer as not on a trust list until a trust-list certificate replaces this self-issued one.")
+                    Text("Travels inside every file you sign. The default names no one. Reissue after changing these.")
+                }
+
+                if let identity = model.identity {
+                    Section {
+                        LabeledContent("Stored in", value: identity.isHardwareBacked ? "Secure Enclave" : "Software key")
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Fingerprint").foregroundStyle(Theme.primary)
+                            Text(Self.grouped(identity.fingerprint))
+                                .font(Theme.mono(.footnote))
+                                .foregroundStyle(Theme.secondary)
+                                .textSelection(.enabled)
+                            HashBars(hex: identity.fingerprint, height: 14, color: Theme.secondary)
+                        }
+                        .padding(.vertical, 4)
+                    } header: {
+                        Text("Key")
+                    } footer: {
+                        Text("The key never leaves this device. Validators show the signer as not on a trust list until a trust-list certificate replaces this self-issued one.")
+                    }
+                }
+                if let error = model.identityError {
+                    Section { Text(error).font(.caption).foregroundStyle(Theme.live) }
                 }
             }
-            if let error = model.identityError {
-                Section { Text(error).font(.caption).foregroundStyle(Theme.live) }
-            }
+            .listRowBackground(Theme.surface)
         }
         .scrollContentBackground(.hidden)
         .background(Theme.ground)
@@ -206,28 +212,31 @@ private struct TimestampView: View {
     var body: some View {
         @Bindable var settings = model.settings
         Form {
-            Section {
-                Toggle("Trusted timestamp", isOn: $settings.useTimestamp)
-                if settings.useTimestamp {
-                    LabeledContent("Server") {
-                        TextField("Server", text: $settings.timestampURL)
-                            .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                            .multilineTextAlignment(.trailing)
-                            .font(Theme.mono(.subheadline))
-                            .foregroundStyle(Theme.secondary)
+            Group {
+                Section {
+                    Toggle("Trusted timestamp", isOn: $settings.useTimestamp)
+                    if settings.useTimestamp {
+                        LabeledContent("Server") {
+                            TextField("Server", text: $settings.timestampURL)
+                                .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                                .multilineTextAlignment(.trailing)
+                                .font(Theme.mono(.subheadline))
+                                .foregroundStyle(Theme.secondary)
+                        }
+                        if TimestampServer.url(settings.timestampURL) == nil {
+                            Text("Only https:// servers are used. Until this is one, captures are signed without a timestamp.")
+                                .font(.footnote)
+                                .foregroundStyle(Theme.attention)
+                        }
+                        if settings.timestampURL != AppSettings.defaultTimestampURL {
+                            Button("Use default (\(TimestampServer.defaultName))") { settings.timestampURL = AppSettings.defaultTimestampURL }
+                        }
                     }
-                    if TimestampServer.url(settings.timestampURL) == nil {
-                        Text("Only https:// servers are used. Until this is one, captures are signed without a timestamp.")
-                            .font(.footnote)
-                            .foregroundStyle(Theme.attention)
-                    }
-                    if settings.timestampURL != AppSettings.defaultTimestampURL {
-                        Button("Use default (\(TimestampServer.defaultName))") { settings.timestampURL = AppSettings.defaultTimestampURL }
-                    }
+                } footer: {
+                    Text("An RFC 3161 server countersigns the moment of signing, proving the file existed then. It receives only a hash, never the media, over an encrypted connection. Offline, captures are signed without it and their history says so.")
                 }
-            } footer: {
-                Text("An RFC 3161 server countersigns the moment of signing, proving the file existed then. It receives only a hash, never the media, over an encrypted connection. Offline, captures are signed without it and their history says so.")
             }
+            .listRowBackground(Theme.surface)
         }
         .scrollContentBackground(.hidden)
         .background(Theme.ground)
@@ -254,13 +263,16 @@ private struct AppIconPicker: View {
 private struct AcknowledgementsView: View {
     var body: some View {
         List {
-            Section {
-                Text("c2pa-rs and c2pa-swift, by the Content Authenticity Initiative. MIT / Apache 2.0.")
-                Text("Doto, by the Doto Project Authors. SIL Open Font License 1.1.")
-                Text("swift-certificates, swift-asn1 and swift-crypto, by Apple. Apache 2.0.")
+            Group {
+                Section {
+                    Text("c2pa-rs and c2pa-swift, by the Content Authenticity Initiative. MIT / Apache 2.0.")
+                    Text("Doto, by the Doto Project Authors. SIL Open Font License 1.1.")
+                    Text("swift-certificates, swift-asn1 and swift-crypto, by Apple. Apache 2.0.")
+                }
+                .font(.footnote)
+                .foregroundStyle(Theme.secondary)
             }
-            .font(.footnote)
-            .foregroundStyle(Theme.secondary)
+            .listRowBackground(Theme.surface)
         }
         .scrollContentBackground(.hidden)
         .background(Theme.ground)

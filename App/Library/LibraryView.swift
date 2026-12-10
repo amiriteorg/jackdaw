@@ -468,7 +468,7 @@ private struct GridCell: View {
                     Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                         .font(.system(size: 20, weight: .semibold))
                         .symbolRenderingMode(.palette)
-                        .foregroundStyle(selected ? Color.black : .white, selected ? Theme.primary : .black.opacity(0.25))
+                        .foregroundStyle(selected ? Theme.onPale : .white, selected ? Theme.eye : .black.opacity(0.25))
                         .shadow(color: .black.opacity(0.4), radius: 2)
                         .padding(5)
                 }
@@ -563,11 +563,13 @@ private struct FolderChips: View {
                 Text(title).lineLimit(1)
             }
             .font(.footnote.weight(.medium))
-            .foregroundStyle(selected ? Color.black : Theme.primary)
+            .foregroundStyle(selected ? Theme.onPale : Theme.primary)
             .padding(.horizontal, 12)
             .frame(height: 30)
-            .background(selected ? Theme.primary : Theme.raised, in: Capsule())
-            .overlay(Capsule().stroke(selected ? .clear : Theme.hairline))
+            .background(selected ? AnyShapeStyle(Theme.eye) : AnyShapeStyle(Theme.inset), in: Capsule())
+            .overlay(Capsule().strokeBorder(selected ? AnyShapeStyle(Color.clear) : AnyShapeStyle(Theme.rim), lineWidth: 1))
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])

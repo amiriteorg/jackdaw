@@ -23,37 +23,40 @@ struct VerifyFileView: View {
     var body: some View {
         NavigationStack {
             List {
-                if let result {
-                    verdict(result)
-                    if let report = result.report, report.state != .missing {
-                        details(report)
-                    }
-                    Section("Forensics") {
-                        Button {
-                            showInspector = true
-                        } label: {
-                            Label("Open Forensic Inspector", systemImage: "viewfinder")
+                Group {
+                    if let result {
+                        verdict(result)
+                        if let report = result.report, report.state != .missing {
+                            details(report)
                         }
-                    }
-                    Section("File") {
-                        LabeledContent("Name", value: url.lastPathComponent)
-                        LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: result.byteCount, countStyle: .file))
-                        if let sha = result.sha256 {
-                            LabeledContent("SHA-256") {
-                                Text(sha).font(.caption2.monospaced()).textSelection(.enabled).multilineTextAlignment(.trailing)
+                        Section("Forensics") {
+                            Button {
+                                showInspector = true
+                            } label: {
+                                Label("Open Forensic Inspector", systemImage: "viewfinder")
                             }
                         }
-                    }
-                    if let raw = result.report?.rawJSON, !raw.isEmpty {
-                        Section {
-                            DisclosureGroup("Content Credentials (raw)") {
-                                Text(raw).font(.system(size: 10, design: .monospaced)).textSelection(.enabled)
+                        Section("File") {
+                            LabeledContent("Name", value: url.lastPathComponent)
+                            LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: result.byteCount, countStyle: .file))
+                            if let sha = result.sha256 {
+                                LabeledContent("SHA-256") {
+                                    Text(sha).font(.caption2.monospaced()).textSelection(.enabled).multilineTextAlignment(.trailing)
+                                }
                             }
                         }
+                        if let raw = result.report?.rawJSON, !raw.isEmpty {
+                            Section {
+                                DisclosureGroup("Content Credentials (raw)") {
+                                    Text(raw).font(.system(size: 10, design: .monospaced)).textSelection(.enabled)
+                                }
+                            }
+                        }
+                    } else {
+                        HStack { ProgressView(); Text("Reading Content Credentials…").foregroundStyle(.secondary) }
                     }
-                } else {
-                    HStack { ProgressView(); Text("Reading Content Credentials…").foregroundStyle(.secondary) }
                 }
+                .listRowBackground(Theme.surface)
             }
             .scrollContentBackground(.hidden)
             .background(Theme.ground)

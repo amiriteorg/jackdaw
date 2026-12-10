@@ -28,47 +28,50 @@ struct EditCopyView: View {
     var body: some View {
         NavigationStack {
             Form {
-                if isAudio {
+                Group {
+                    if isAudio {
+                        Section {
+                            Picker("Edit", selection: $action) {
+                                ForEach(Action.allCases) { Text($0.rawValue).tag($0) }
+                            }
+                            .pickerStyle(.segmented)
+                            .listRowBackground(Color.clear)
+                        }
+                    }
                     Section {
-                        Picker("Edit", selection: $action) {
-                            ForEach(Action.allCases) { Text($0.rawValue).tag($0) }
+                        StretchBar(peaks: peaks, length: length, start: start, end: end,
+                                   muted: action == .mute ? muted : [], keepMode: action == .keep)
+                            .frame(height: 56)
+                            .accessibilityHidden(true)
+                        timeSlider("Start", value: $start, range: 0...length) { end = max(end, min(length, $0 + 0.5)) }
+                        timeSlider("End", value: $end, range: 0...length) { start = min(start, max(0, $0 - 0.5)) }
+                    } footer: {
+                        Text(action == .keep
+                             ? "The copy holds \(CaptureScreen.clock(start))–\(CaptureScreen.clock(end)), \(CaptureScreen.spoken(end - start))."
+                             : "Choose a stretch, add it, and repeat. Muted stretches become silence; the length stays the same.")
+                    }
+                    if action == .mute {
+                        Section("Muted") {
+                            Button("Mute \(CaptureScreen.clock(start))–\(CaptureScreen.clock(end))") {
+                                muted.append(start..<end)
+                            }
+                            .disabled(end - start < 0.1)
+                            ForEach(muted.indices, id: \.self) { index in
+                                Text("\(CaptureScreen.clock(muted[index].lowerBound))–\(CaptureScreen.clock(muted[index].upperBound))")
+                                    .font(Theme.mono(.body))
+                            }
+                            .onDelete { muted.remove(atOffsets: $0) }
                         }
-                        .pickerStyle(.segmented)
-                        .listRowBackground(Color.clear)
+                    }
+                    Section {
+                        Text("The copy is signed as a copy of this \(isAudio ? "recording" : "video"). It names the original only by fingerprint: no location, device or capture details.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    if let error {
+                        Section { Text(error).foregroundStyle(.red) }
                     }
                 }
-                Section {
-                    StretchBar(peaks: peaks, length: length, start: start, end: end,
-                               muted: action == .mute ? muted : [], keepMode: action == .keep)
-                        .frame(height: 56)
-                        .accessibilityHidden(true)
-                    timeSlider("Start", value: $start, range: 0...length) { end = max(end, min(length, $0 + 0.5)) }
-                    timeSlider("End", value: $end, range: 0...length) { start = min(start, max(0, $0 - 0.5)) }
-                } footer: {
-                    Text(action == .keep
-                         ? "The copy holds \(CaptureScreen.clock(start))–\(CaptureScreen.clock(end)), \(CaptureScreen.spoken(end - start))."
-                         : "Choose a stretch, add it, and repeat. Muted stretches become silence; the length stays the same.")
-                }
-                if action == .mute {
-                    Section("Muted") {
-                        Button("Mute \(CaptureScreen.clock(start))–\(CaptureScreen.clock(end))") {
-                            muted.append(start..<end)
-                        }
-                        .disabled(end - start < 0.1)
-                        ForEach(muted.indices, id: \.self) { index in
-                            Text("\(CaptureScreen.clock(muted[index].lowerBound))–\(CaptureScreen.clock(muted[index].upperBound))")
-                                .font(Theme.mono(.body))
-                        }
-                        .onDelete { muted.remove(atOffsets: $0) }
-                    }
-                }
-                Section {
-                    Text("The copy is signed as a copy of this \(isAudio ? "recording" : "video"). It names the original only by fingerprint: no location, device or capture details.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                if let error {
-                    Section { Text(error).foregroundStyle(.red) }
-                }
+                .listRowBackground(Theme.surface)
             }
             .scrollContentBackground(.hidden)
             .background(Theme.ground)
