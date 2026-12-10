@@ -623,7 +623,7 @@ final class JackdawUITests: XCTestCase {
         rows.element(boundBy: rows.count - 1).tap()
         XCTAssertTrue(intactBadge.waitForExistence(timeout: 10))
         // Signed sensor card appears with barometric pressure.
-        let sensorsHeader = app.staticTexts["SENSORS & SOLAR"]
+        let sensorsHeader = app.staticTexts["Sensors & solar"]
         scrollTo(sensorsHeader)
         XCTAssertTrue(app.staticTexts["1013.25 hPa"].exists, "signed barometric pressure missing")
         snap("detail-sensors")
