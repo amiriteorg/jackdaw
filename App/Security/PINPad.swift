@@ -129,7 +129,7 @@ struct NewPINView: View {
                         SecureField("New PIN (4–12 digits)", text: $first).keyboardType(.numberPad)
                         SecureField("Repeat PIN", text: $second).keyboardType(.numberPad)
                     } footer: {
-                        if let error { Text(error).foregroundStyle(.red) }
+                        if let error { Text(error).foregroundStyle(Theme.live) }
                     }
                 }
                 .listRowBackground(Theme.surface)

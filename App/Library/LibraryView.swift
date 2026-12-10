@@ -196,7 +196,7 @@ struct LibraryView: View {
                             Text("\(model.pendingCount) waiting to be signed").font(.subheadline)
                         }
                         if let error = model.lastSigningError {
-                            Text(error).font(.caption).foregroundStyle(.red)
+                            Text(error).font(.caption).foregroundStyle(Theme.live)
                         }
                     } footer: {
                         Text("Signing needs the device unlocked. Captures are kept safely until then.")

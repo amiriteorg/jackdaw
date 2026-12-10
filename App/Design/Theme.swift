@@ -18,8 +18,8 @@ enum Theme {
     static let hairline = Color.white.opacity(0.09)
     static let primary = Color(red: 0.933, green: 0.941, blue: 0.953)       // #EEF0F3 frost
     static let secondary = Color(red: 0.639, green: 0.667, blue: 0.706)     // #A3AAB4 steel
-    /// Dim steel: still 4.5:1 on the lightest pane, so it can carry text.
-    static let tertiary = Color(red: 0.549, green: 0.580, blue: 0.624)      // #8C949F
+    /// Dim steel: still 4.5:1 on the lightest pane, under its sheen, so it can carry text.
+    static let tertiary = Color(red: 0.584, green: 0.616, blue: 0.659)      // #959DA8
     /// The app's tint: ice steel, the light side of the icon's glass.
     static let tint = Color(red: 0.765, green: 0.800, blue: 0.847)          // #C3CCD8
     /// The pale of the icon's eye: the shutter and selected controls.
@@ -39,7 +39,7 @@ enum Theme {
                                                Color(red: 0.102, green: 0.122, blue: 0.149)], // #1A1F26
                                       startPoint: .top, endPoint: .bottom)
     /// The broad soft sheen across the top of the glass.
-    static let sheen = LinearGradient(stops: [.init(color: .white.opacity(0.07), location: 0),
+    static let sheen = LinearGradient(stops: [.init(color: .white.opacity(0.05), location: 0),
                                               .init(color: .white.opacity(0), location: 0.4)],
                                       startPoint: .top, endPoint: .bottom)
     /// The halftone screen inside the icon's glass: 1.5 pt dots on a 4 pt pitch, drawn
@@ -86,8 +86,9 @@ enum Theme {
 }
 
 extension View {
-    /// A steel-glass content pane: the lit body, the sheen across its top, the halftone screen
-    /// inside it fading downward (left out for a pane set into another), and the lit rim.
+    /// A steel-glass content pane: the lit body, the sheen across its top and the halftone
+    /// screen inside it fading downward (both left out for a pane set into another, which
+    /// stays flat so dim text keeps its contrast), and the lit rim.
     func pane<S: InsettableShape>(_ shape: S, fill: LinearGradient = Theme.pane, texture: Bool = true) -> some View {
         background {
             ZStack {
@@ -96,8 +97,8 @@ extension View {
                     shape.fill(Theme.halftone)
                         .opacity(0.05)
                         .mask(LinearGradient(colors: [.white, .clear], startPoint: .top, endPoint: .center))
+                    shape.fill(Theme.sheen)
                 }
-                shape.fill(Theme.sheen)
             }
             .accessibilityHidden(true)
         }

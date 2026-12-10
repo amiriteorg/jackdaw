@@ -68,7 +68,7 @@ struct EditCopyView: View {
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     if let error {
-                        Section { Text(error).foregroundStyle(.red) }
+                        Section { Text(error).foregroundStyle(Theme.live) }
                     }
                 }
                 .listRowBackground(Theme.surface)
