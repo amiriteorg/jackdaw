@@ -1,0 +1,408 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-10T11:39:18.034664+00:00",
+  "title": "Design System: Jackdaw",
+  "extensions": {
+    "colorMeta": {
+      "ground": {
+        "role": "neutral",
+        "displayName": "Night Black",
+        "canonical": "#050608",
+        "tonalRamp": [
+          "#21252B",
+          "#353C4A",
+          "#48546A",
+          "#5F7196",
+          "#8492AE",
+          "#ABB4C4",
+          "#D1D4DC",
+          "#F1F2F4"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Solid Steel",
+        "canonical": "#181C22",
+        "tonalRamp": [
+          "#22252A",
+          "#383E47",
+          "#4D5766",
+          "#66768F",
+          "#8A96A8",
+          "#AFB6C1",
+          "#D2D5DA",
+          "#F1F2F3"
+        ]
+      },
+      "raised": {
+        "role": "neutral",
+        "displayName": "Raised Steel",
+        "canonical": "#20252D",
+        "tonalRamp": [
+          "#23252A",
+          "#383E47",
+          "#4D5666",
+          "#66768F",
+          "#8A96A8",
+          "#AFB6C0",
+          "#D2D5DA",
+          "#F1F2F3"
+        ]
+      },
+      "pane-top": {
+        "role": "neutral",
+        "displayName": "Steel Pane (top)",
+        "canonical": "#222831",
+        "tonalRamp": [
+          "#22252A",
+          "#383E48",
+          "#4C5766",
+          "#657690",
+          "#8996A9",
+          "#AEB6C1",
+          "#D2D5DB",
+          "#F1F2F3"
+        ]
+      },
+      "inset-top": {
+        "role": "neutral",
+        "displayName": "Inset Pane (top)",
+        "canonical": "#272D36",
+        "tonalRamp": [
+          "#23262A",
+          "#393E47",
+          "#4D5765",
+          "#67778E",
+          "#8B96A7",
+          "#AFB6C0",
+          "#D2D5DA",
+          "#F1F2F3"
+        ]
+      },
+      "primary": {
+        "role": "neutral",
+        "displayName": "Frost",
+        "canonical": "#EEF0F3",
+        "tonalRamp": [
+          "#22252A",
+          "#383E47",
+          "#4D5766",
+          "#66768F",
+          "#8A96A8",
+          "#AFB6C1",
+          "#D2D5DA",
+          "#F1F2F3"
+        ]
+      },
+      "secondary": {
+        "role": "neutral",
+        "displayName": "Steel",
+        "canonical": "#A3AAB4",
+        "tonalRamp": [
+          "#242629",
+          "#3B3F44",
+          "#525861",
+          "#6E7887",
+          "#9097A2",
+          "#B2B7BD",
+          "#D4D6D9",
+          "#F2F2F3"
+        ]
+      },
+      "tertiary": {
+        "role": "neutral",
+        "displayName": "Dim Steel",
+        "canonical": "#959DA8",
+        "tonalRamp": [
+          "#242628",
+          "#3C3F44",
+          "#535860",
+          "#707985",
+          "#9198A1",
+          "#B3B7BC",
+          "#D4D6D8",
+          "#F2F2F3"
+        ]
+      },
+      "tint": {
+        "role": "primary",
+        "displayName": "Ice Steel",
+        "canonical": "#C3CCD8",
+        "tonalRamp": [
+          "#22262B",
+          "#363E49",
+          "#4A5769",
+          "#617794",
+          "#8696AC",
+          "#ACB6C3",
+          "#D1D5DB",
+          "#F1F2F3"
+        ]
+      },
+      "eye": {
+        "role": "primary",
+        "displayName": "Eye Pale",
+        "canonical": "#E6E9EE",
+        "tonalRamp": [
+          "#22252A",
+          "#373E48",
+          "#4B5667",
+          "#647591",
+          "#8895AA",
+          "#AEB5C2",
+          "#D2D5DB",
+          "#F1F2F3"
+        ]
+      },
+      "on-pale": {
+        "role": "neutral",
+        "displayName": "On Pale",
+        "canonical": "#0B0D10",
+        "tonalRamp": [
+          "#22252A",
+          "#373E48",
+          "#4C5767",
+          "#647691",
+          "#8896AA",
+          "#AEB6C1",
+          "#D2D5DB",
+          "#F1F2F3"
+        ]
+      },
+      "live": {
+        "role": "state",
+        "displayName": "Live Red",
+        "canonical": "#FF453A",
+        "tonalRamp": [
+          "#3C1310",
+          "#6C1813",
+          "#A21810",
+          "#F21003",
+          "#F3493F",
+          "#EC8983",
+          "#EEC1BE",
+          "#F8EDEC"
+        ]
+      },
+      "intact": {
+        "role": "state",
+        "displayName": "Intact Green",
+        "canonical": "#34C759",
+        "tonalRamp": [
+          "#193320",
+          "#265A33",
+          "#2E8444",
+          "#34C058",
+          "#64CE7F",
+          "#99D6A8",
+          "#C8E4CF",
+          "#EFF6F1"
+        ]
+      },
+      "attention": {
+        "role": "state",
+        "displayName": "Attention Amber",
+        "canonical": "#FFB020",
+        "tonalRamp": [
+          "#3C2D10",
+          "#6C4D13",
+          "#A26F10",
+          "#F29D03",
+          "#F3B33F",
+          "#ECC783",
+          "#EEDDBE",
+          "#F8F4EC"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "clock": {
+        "displayName": "Clock (Doto)",
+        "purpose": "Running times and counters only, via DotClock."
+      },
+      "data": {
+        "displayName": "Data (SF Mono)",
+        "purpose": "Hashes, signed times, keys, sizes: data people compare."
+      },
+      "section-label": {
+        "displayName": "Section label",
+        "purpose": "Sentence-case card heading in Steel, optional trailing qualifier."
+      }
+    },
+    "gradients": [
+      {
+        "name": "pane",
+        "value": "linear #222831 -> #11151A, top to bottom",
+        "purpose": "Steel-glass content pane."
+      },
+      {
+        "name": "inset",
+        "value": "linear #272D36 -> #1A1F26, top to bottom",
+        "purpose": "Pane set inside another; no halftone."
+      },
+      {
+        "name": "sheen",
+        "value": "white 5% at 0 -> 0% at 40%, top to bottom",
+        "purpose": "Soft light across the top of a pane."
+      },
+      {
+        "name": "rim",
+        "value": "1pt stroke, white 22% -> 6% -> 3%, top to bottom",
+        "purpose": "Specular edge on panes, pre-26 glass, thumbnails, secondary pill."
+      },
+      {
+        "name": "palePill",
+        "value": "linear #E6EAEF -> #BCC4CF, top to bottom",
+        "purpose": "Main-action pill."
+      },
+      {
+        "name": "halftone",
+        "value": "1.5pt white dots on a 4pt pitch, 5% opacity, masked to fade out by the vertical centre",
+        "purpose": "The icon's dot screen inside content panes."
+      }
+    ],
+    "materials": [
+      {
+        "name": "glass",
+        "value": "iOS 26: glassEffect(.regular[.tint][.interactive]); earlier: .ultraThinMaterial + optional 35% tint + rim",
+        "purpose": "Controls over the viewfinder, photos and video only."
+      },
+      {
+        "name": "lens-switch-cover",
+        "value": ".ultraThinMaterial + black 15%, fade in 0.06s, out 0.22s ease-out",
+        "purpose": "Hides the frame jump while the camera changes lens."
+      }
+    ],
+    "shadows": [],
+    "motion": [
+      {
+        "name": "press-pill",
+        "value": "easeOut 0.15s; scale 0.98, opacity 0.75",
+        "purpose": "PillButtonStyle pressed state."
+      },
+      {
+        "name": "press-shutter",
+        "value": "scale 0.94; pupil change .snappy(duration: 0.25)",
+        "purpose": "Shutter press and photo/record/stop change."
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Pill",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The main action: pale glass lit from above. One per view.",
+      "html": "<button class=\"ds-pill\">Restart camera</button>",
+      "css": ".ds-pill{font-family:-apple-system,'SF Pro Text',system-ui,sans-serif;font-size:15px;font-weight:600;color:#0B0D10;background:linear-gradient(180deg,#E6EAEF,#BCC4CF);border:1px solid rgba(255,255,255,.5);border-radius:999px;min-height:44px;width:100%;transition:transform .15s ease-out,opacity .15s ease-out}.ds-pill:hover{opacity:.9}.ds-pill:active{transform:scale(.98);opacity:.75}.ds-pill:focus-visible{outline:2px solid #C3CCD8;outline-offset:2px}"
+    },
+    {
+      "name": "Secondary Pill",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Other actions: inset steel glass with a lit rim.",
+      "html": "<button class=\"ds-pill2\">Verify again</button>",
+      "css": ".ds-pill2{font-family:-apple-system,'SF Pro Text',system-ui,sans-serif;font-size:15px;font-weight:600;color:#EEF0F3;background:linear-gradient(180deg,#272D36,#1A1F26);border:1px solid rgba(255,255,255,.12);box-shadow:inset 0 1px 0 rgba(255,255,255,.22);border-radius:999px;min-height:44px;width:100%;transition:transform .15s ease-out,opacity .15s ease-out}.ds-pill2:active{transform:scale(.98);opacity:.75}.ds-pill2:focus-visible{outline:2px solid #C3CCD8;outline-offset:2px}"
+    },
+    {
+      "name": "Card",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "Steel-glass content pane: lit top, sheen, fading halftone, rim. Sentence-case section label.",
+      "html": "<div class=\"ds-card\"><div class=\"ds-card-h\"><span>Capture</span><span>signed</span></div><p>Unchanged since capture.</p></div>",
+      "css": ".ds-card{font-family:-apple-system,'SF Pro Text',system-ui,sans-serif;background:linear-gradient(180deg,rgba(255,255,255,.07) 0%,rgba(255,255,255,0) 40%),radial-gradient(circle,rgba(255,255,255,.05) 0.75px,transparent 0.9px) 0 0/4px 4px,linear-gradient(180deg,#222831,#11151A);border:1px solid;border-image:none;box-shadow:inset 0 1px 0 rgba(255,255,255,.22),inset 0 0 0 1px rgba(255,255,255,.04);border-radius:18px;padding:16px;color:#EEF0F3}.ds-card-h{display:flex;justify-content:space-between;font-size:13px;font-weight:600;color:#A3AAB4;margin-bottom:12px}.ds-card p{margin:0;font-size:15px}"
+    },
+    {
+      "name": "Fact Table",
+      "kind": "custom",
+      "refersTo": "fact-table",
+      "description": "Boarding-pass rows: steel keys, frost values (mono for data), on an inset pane.",
+      "html": "<div class=\"ds-facts\"><div><span>Signed</span><b>2026-12-10T11:32:29Z</b></div><div><span>Size</span><b>298 KB</b></div></div>",
+      "css": ".ds-facts{font-family:-apple-system,'SF Pro Text',system-ui,sans-serif;background:linear-gradient(180deg,rgba(255,255,255,.07),rgba(255,255,255,0) 40%),linear-gradient(180deg,#272D36,#1A1F26);box-shadow:inset 0 1px 0 rgba(255,255,255,.22);border:1px solid rgba(255,255,255,.05);border-radius:12px;font-size:15px}.ds-facts div{display:flex;justify-content:space-between;padding:10px 12px;border-top:1px solid rgba(255,255,255,.09)}.ds-facts div:first-child{border-top:0}.ds-facts span{color:#A3AAB4}.ds-facts b{font-family:ui-monospace,'SF Mono',Menlo,monospace;font-weight:500;color:#EEF0F3}"
+    },
+    {
+      "name": "HUD Tag",
+      "kind": "chip",
+      "refersTo": "hud-tag",
+      "description": "Mono capsules over the viewfinder: glass plain, Eye Pale active, amber/red for state.",
+      "html": "<div class=\"ds-hud\"><span class=\"ds-tag\">JPEG</span><span class=\"ds-tag on\">HEVC</span><span class=\"ds-tag warn\">NO GPS</span></div>",
+      "css": ".ds-hud{display:flex;gap:6px;background:#050608;padding:12px}.ds-tag{font-family:ui-monospace,'SF Mono',Menlo,monospace;font-size:11px;font-weight:600;height:26px;line-height:26px;padding:0 9px;border-radius:999px;color:#EEF0F3;background:rgba(255,255,255,.08);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);border:1px solid rgba(255,255,255,.18)}.ds-tag.on{background:#E6E9EE;color:#0B0D10}.ds-tag.warn{background:#FFB020;color:#000;border-color:transparent}"
+    },
+    {
+      "name": "Shutter",
+      "kind": "custom",
+      "refersTo": "shutter",
+      "description": "The icon's pale ringed eye: glass ring, pale disc, iris ring, pupil (red for video/audio).",
+      "html": "<div class=\"ds-stage\"><button class=\"ds-shutter\" aria-label=\"Take photo\"><i></i></button></div>",
+      "css": ".ds-stage{background:#050608;padding:16px;display:flex;justify-content:center}.ds-shutter{width:80px;height:80px;border-radius:50%;border:4px solid #E6E9EE;background:rgba(255,255,255,.08);display:grid;place-items:center;padding:0;transition:transform .2s}.ds-shutter:active{transform:scale(.94)}.ds-shutter:focus-visible{outline:2px solid #C3CCD8;outline-offset:3px}.ds-shutter i{width:64px;height:64px;border-radius:50%;background:radial-gradient(circle,#0B0D10 0 7px,#E6E9EE 7.5px 18px,rgba(11,13,16,.22) 18.5px 20px,#E6E9EE 20.5px)}"
+    },
+    {
+      "name": "Settings Row",
+      "kind": "custom",
+      "refersTo": "list-row",
+      "description": "Native grouped list row on solid steel; native toggle takes the ice-steel tint.",
+      "html": "<div class=\"ds-list\"><div class=\"ds-row\"><span>Grid and level</span><span class=\"ds-sw on\"></span></div><div class=\"ds-row\"><span>Apple Log</span><span class=\"ds-sw\"></span></div></div>",
+      "css": ".ds-list{font-family:-apple-system,'SF Pro Text',system-ui,sans-serif;background:#050608;padding:12px}.ds-row{display:flex;justify-content:space-between;align-items:center;background:#181C22;color:#EEF0F3;font-size:17px;padding:11px 16px;border-top:1px solid rgba(255,255,255,.09)}.ds-row:first-child{border-radius:12px 12px 0 0;border-top:0}.ds-row:last-child{border-radius:0 0 12px 12px}.ds-sw{width:51px;height:31px;border-radius:999px;background:#39393D;position:relative}.ds-sw:after{content:'';position:absolute;top:2px;left:2px;width:27px;height:27px;border-radius:50%;background:#fff}.ds-sw.on{background:#C3CCD8}.ds-sw.on:after{left:22px}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Glass Instrument",
+    "overview": "Jackdaw is a precise tool laid over the dark, drawn from its icon: a frosted-glass jackdaw on black (`assets/brand/icon-source.png`, prepared by `scripts/brand/prepare-icon.swift`). Two materials do all the work. Content sits on **steel-glass panes**: opaque, lit at the top edge, with a faint halftone dot screen inside. Controls that float over the viewfinder, a photo or a video are **real glass**: Liquid Glass on iOS 26, the system's ultra-thin material before. Everything else is native iOS: grouped lists, toggles, pickers, navigation bars and sheets.\n\nThe palette is cool and nearly colourless: frost-white values over steel keys, an ice-steel tint. Colour appears only to say something is live, intact or needs attention. Type is SF throughout, with SF Mono for data a person might compare or cite, and the Doto dot-matrix face for clocks and counters (the icon's halftone dots).\n\nIt replaced a flat graphite look (grey boxes, white pills) and also refuses any neon-on-black tech costume.",
+    "keyCharacteristics": [
+      "Night-black ground; steel panes lit from the top; real glass only for the control layer.",
+      "Colour reserved for state: red live, green intact, amber attention.",
+      "The main action is a pale glass pill; the shutter is the icon's pale ringed eye.",
+      "Mono for compared data, dot-matrix for clocks, SF for everything else.",
+      "Native controls and grouped lists, restyled only by their row background."
+    ],
+    "rules": [
+      {
+        "name": "The State-Only Colour Rule",
+        "body": "Hue appears only to report state, and the three state colours are fixed by the product (`PRODUCT.md`, Brand Commitments). Red is live or wrong, green is intact, amber needs attention. Nothing decorative is ever coloured; selection is shown with Eye Pale, not a hue.",
+        "section": "colors"
+      },
+      {
+        "name": "The 4.5 Floor Rule",
+        "body": "Text stays at 4.5:1 or better. Computed against the fills (WCAG relative luminance): Dim Steel is 5.41:1 on `pane-top`, 4.65:1 under the pane's sheen (#2D333B, the lightest point any text sits on) and 5.06:1 on `inset-top`; Steel 5.44:1 and Frost 11.2:1 under the sheen; On Pale on the pill's dark end is 11.1:1. Anything dimmer than Dim Steel is not text.",
+        "section": "colors"
+      },
+      {
+        "name": "The Compared-Data Rule",
+        "body": "Mono is only for data people compare: hashes, times, values, sizes. Prose, labels and buttons are SF.",
+        "section": "typography"
+      },
+      {
+        "name": "The Sentence-Case Rule",
+        "body": "Section labels are sentence-case SF in Steel. No uppercase, tracked kickers above titles.",
+        "section": "typography"
+      },
+      {
+        "name": "The Top-Light Rule",
+        "body": "Every pane is lit from the top: lighter fill, sheen and brightest rim at the top edge, fading down. Never invert it, and never light a pane from the side.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Glass-Is-Controls Rule",
+        "body": "Glass is for the control layer floating over the viewfinder, a photo or a video. Content (cards, tables, details) uses the steel pane, never glass.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** take every colour from `Theme`; a new state uses `live`, `intact` or `attention`.",
+      "**Do** put content on `.pane` / `Card` / `FactTable`, and controls over media on `.glass`.",
+      "**Do** give each view at most one pale pill, for its main action.",
+      "**Do** set SF Mono for hashes, times, keys and sizes, and Doto via `DotClock` for running clocks.",
+      "**Do** keep native lists, toggles and pickers native, styled only by `listRowBackground(Theme.surface)` and the tint.",
+      "**Do** check new text against the lightest pane (`inset-top`) for 4.5:1."
+    ],
+    "donts": [
+      "**Don't** use a hue for decoration, selection or branding; selection is Eye Pale.",
+      "**Don't** use system `.red`, `.green`, `.orange`, `.yellow` or `.blue`; they are not the fixed state colours.",
+      "**Don't** put glass behind content, or a steel pane over the viewfinder.",
+      "**Don't** light a pane from below or add drop shadows.",
+      "**Don't** set prose, labels or buttons in mono.",
+      "**Don't** write uppercase or tracked section labels above titles.",
+      "**Don't** replace native controls with custom look-alikes."
+    ]
+  }
+}
