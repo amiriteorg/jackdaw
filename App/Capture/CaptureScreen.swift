@@ -77,8 +77,9 @@ struct CaptureScreen: View {
                 if let toast {
                     Text(toast)
                         .font(.footnote.monospacedDigit().weight(.medium))
-                        .padding(.horizontal, 12).padding(.vertical, 7)
-                        .background(.black.opacity(0.7), in: Capsule())
+                        .foregroundStyle(Theme.primary)
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .glass(Capsule())
                         .transition(.opacity)
                         .padding(.bottom, 10)
                 }
@@ -261,9 +262,9 @@ struct CaptureScreen: View {
                     Image(systemName: "slider.horizontal.3")
                         .upright(orientation)
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: HUDTag.height + 4, height: HUDTag.height + 4)
-                        .background(.black.opacity(0.55), in: Circle())
+                        .foregroundStyle(Theme.primary)
+                        .frame(width: HUDTag.height + 6, height: HUDTag.height + 6)
+                        .glass(Circle(), interactive: true)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -651,26 +652,32 @@ struct HUDTag: View {
             if let trailing { Image(systemName: trailing).font(.system(size: 8, weight: .bold)).opacity(0.7).accessibilityHidden(true) }
         }
         .lineLimit(1)
-        .padding(.horizontal, 7)
+        .padding(.horizontal, 9)
         .frame(height: Self.height)
         .foregroundStyle(foreground)
-        .background(background, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+        .modifier(Backing(tone: tone))
     }
 
     private var foreground: Color {
         switch tone {
-        case .plain: .white
-        case .dim: .white.opacity(0.45)
-        case .accent, .attention, .warning: .black
+        case .plain: Theme.primary
+        case .dim: Theme.secondary
+        case .accent: Theme.onPale
+        case .attention, .warning: .black
         }
     }
 
-    private var background: Color {
-        switch tone {
-        case .plain, .dim: .black.opacity(0.55)
-        case .accent: Theme.primary
-        case .attention: Theme.attention
-        case .warning: Theme.live
+    /// Glass over the viewfinder; the pale of the eye for an active setting; state colours
+    /// only for states.
+    private struct Backing: ViewModifier {
+        let tone: Tone
+        func body(content: Content) -> some View {
+            switch tone {
+            case .plain, .dim: content.glass(Capsule())
+            case .accent: content.background(Theme.eye, in: Capsule())
+            case .attention: content.background(Theme.attention, in: Capsule())
+            case .warning: content.background(Theme.live, in: Capsule())
+            }
         }
     }
 }
@@ -687,15 +694,13 @@ private struct CameraStalled: View {
             Text(reason.map { "The camera is \($0)." } ?? "iOS stopped the camera. Recordings and photos already taken are safe.")
                 .font(.footnote).foregroundStyle(Theme.secondary).multilineTextAlignment(.center)
             Button("Restart camera", action: restart)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.black)
-                .padding(.horizontal, 20).frame(height: 44)
-                .background(Theme.primary, in: Capsule())
+                .buttonStyle(PillButtonStyle())
+                .frame(maxWidth: 200)
         }
         .foregroundStyle(Theme.primary)
         .padding(24)
         .frame(maxWidth: 300)
-        .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .glass(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
     }
 }
 
@@ -716,9 +721,10 @@ private struct RecordingClock: View {
                 Circle().fill(Theme.live).frame(width: 8, height: 8)
                 Theme.dotText(CaptureScreen.clock(context.date.timeIntervalSince(since)), size: 20)
             }
-            .padding(.horizontal, 8)
+            .foregroundStyle(Theme.primary)
+            .padding(.horizontal, 10)
             .frame(height: HUDTag.height)
-            .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .glass(Capsule())
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Recording")
             .accessibilityValue(CaptureScreen.spoken(context.date.timeIntervalSince(since)))
@@ -770,7 +776,7 @@ private struct LevelBar: View {
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
                 Rectangle().fill(.white.opacity(0.18))
-                Rectangle().fill(level > 0.92 ? Color.red : level > 0.75 ? .yellow : .green)
+                Rectangle().fill(level > 0.92 ? Theme.live : level > 0.75 ? Theme.attention : Theme.intact)
                     .frame(width: proxy.size.width * CGFloat(level))
             }
         }
@@ -830,9 +836,9 @@ private struct ZoomStops: View {
                 Button { select(stop) } label: {
                     Text(on ? ZoomPlanner.label(zoom) + "×" : ZoomPlanner.label(stop))
                         .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(on ? Color.black : Theme.primary)
+                        .foregroundStyle(on ? Theme.onPale : Theme.primary)
                         .frame(width: 40, height: 40)
-                        .background(on ? Theme.primary : Color.black.opacity(0.55), in: Circle())
+                        .modifier(StopBacking(on: on))
                         .upright(orientation)
                         .frame(width: 44, height: 44)
                 }
@@ -844,6 +850,14 @@ private struct ZoomStops: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Zoom")
         .sensoryFeedback(.selection, trigger: stops.last { $0 <= zoom * 1.002 })
+    }
+
+    /// The stop in use is the pale of the eye; the others are glass.
+    private struct StopBacking: ViewModifier {
+        let on: Bool
+        func body(content: Content) -> some View {
+            if on { content.background(Theme.eye, in: Circle()) } else { content.glass(Circle(), interactive: true) }
+        }
     }
 
     static func describe(_ stop: Double, lenses: [CameraController.Lens]) -> String {
@@ -874,6 +888,8 @@ private struct ModePicker: View {
                 .accessibilityAddTraits(candidate == mode ? .isSelected : [])
             }
         }
+        .padding(.horizontal, 6)
+        .glass(Capsule())
         .gesture(DragGesture(minimumDistance: 30).onEnded { value in
             let all = CaptureMode.allCases
             guard let index = all.firstIndex(of: mode) else { return }
@@ -891,13 +907,21 @@ private struct ShutterButton: View {
     var body: some View {
         Button(action: action) {
             ZStack {
-                Circle().stroke(.white, lineWidth: 4).frame(width: 78, height: 78)
+                // The icon's pale ringed eye: a glass ring, the pale eye, a dark iris ring and
+                // the pupil. Video and audio have a red pupil; recording, it becomes stop.
+                Circle().strokeBorder(Theme.eye, lineWidth: 4).frame(width: 80, height: 80)
+                    .glass(Circle())
+                Circle().fill(Theme.eye).frame(width: 64, height: 64)
+                    .overlay(Circle().strokeBorder(Theme.onPale.opacity(0.22), lineWidth: 1.5).padding(13))
                 if recording {
-                    RoundedRectangle(cornerRadius: 6).fill(.red).frame(width: 30, height: 30)
+                    RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.live).frame(width: 28, height: 28)
+                } else if mode == .photo {
+                    Circle().fill(Theme.onPale).frame(width: 14, height: 14)
                 } else {
-                    Circle().fill(mode == .photo ? Color.white : Color.red).frame(width: 64, height: 64)
+                    Circle().fill(Theme.live).frame(width: 30, height: 30)
                 }
             }
+            .animation(.snappy(duration: 0.25), value: recording)
             .contentShape(Circle())
         }
         .buttonStyle(ShutterPress())
@@ -923,9 +947,9 @@ private struct RoundTool: View {
                 Image(systemName: symbol).font(.system(size: 18, weight: .semibold))
                 Text(caption).font(.system(size: 9, weight: .bold, design: .monospaced))
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(Theme.primary)
             .frame(width: 60, height: 60)
-            .background(.white.opacity(0.14), in: Circle())
+            .glass(Circle(), interactive: true)
         }
         .accessibilityLabel(label)
     }
@@ -942,13 +966,13 @@ private struct LibraryButton: View {
                 Thumbnail(item: latest)
                     .frame(width: 52, height: 52)
                     .clipShape(RoundedRectangle(cornerRadius: 6))
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(.white.opacity(0.35), lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.rim, lineWidth: 1))
                 if pending > 0 {
                     Text("\(pending)")
                         .font(.system(size: 11, weight: .bold, design: .monospaced))
-                        .foregroundStyle(.black)
+                        .foregroundStyle(Theme.onPale)
                         .padding(.horizontal, 5).frame(minWidth: 20, minHeight: 20)
-                        .background(Theme.primary, in: Capsule())
+                        .background(Theme.eye, in: Capsule())
                         .offset(x: 7, y: -7)
                 }
             }
