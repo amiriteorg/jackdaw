@@ -5,6 +5,7 @@ struct JackdawApp: App {
     @State private var model: AppModel
     @State private var router = CaptureRouter.shared
     @Environment(\.scenePhase) private var scenePhase
+    @State private var showIntro = false
 
     init() {
         // Create the router now: @State builds an Observable lazily, and the controls'
@@ -31,7 +32,17 @@ struct JackdawApp: App {
                 // iOS saves a picture of the screen for the app switcher, on disk. Cover the
                 // content whenever the app isn't active so captures never end up in it.
                 .overlay { if scenePhase != .active { PrivacyCover() } }
-                .task { await model.start() }
+                .task {
+                    await model.start()
+                    // Once, on a first launch the person opened themselves: not over a
+                    // recording started from a control, and not in UI tests.
+                    let testing = ProcessInfo.processInfo.arguments.contains("-JackdawUITestReset")
+                        && !ProcessInfo.processInfo.arguments.contains("-JackdawShowIntro")
+                    if !testing, !UserDefaults.standard.bool(forKey: IntroView.seenKey), model.items.isEmpty, !router.isRecording {
+                        showIntro = true
+                    }
+                }
+                .sheet(isPresented: $showIntro) { IntroView().preferredColorScheme(.dark) }
                 .onOpenURL { url in
                     guard url.isFileURL else { return }
                     router.verifyURL = (try? ReceivedFile(copying: url).url) ?? url

@@ -85,7 +85,11 @@ struct LibraryView: View {
                     ContentUnavailableView {
                         Label("Nothing here yet", systemImage: "camera.aperture")
                     } description: {
-                        Text("Photos, video and recordings appear here, signed when taken.")
+                        Text("Photos, video and recordings appear here, signed when taken. To check a file someone sent you, use Verify a file.")
+                    } actions: {
+                        Button("Take a photo") { dismiss() }
+                            .buttonStyle(PillButtonStyle())
+                            .frame(maxWidth: 220)
                     }
                 } else if visible.isEmpty && !model.items.isEmpty {
                     ContentUnavailableView.search(text: query)

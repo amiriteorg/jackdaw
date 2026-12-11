@@ -95,11 +95,15 @@ struct EvidenceDetailView: View {
                             Label("Share clean copy", systemImage: "eye.slash")
                         }
                         .disabled(makingClean)
-                        Button { shareOriginal = model.mediaURL(for: item) } label: {
-                            Label("Share original file", systemImage: "doc")
-                        }
-                        Button { Task { await export(item) } } label: {
-                            Label("Export signed copy (zip)", systemImage: "archivebox")
+                        Section {
+                            Button { shareOriginal = model.mediaURL(for: item) } label: {
+                                Label("Share original file", systemImage: "doc")
+                            }
+                            Button { Task { await export(item) } } label: {
+                                Label("Export signed copy (zip)", systemImage: "archivebox")
+                            }
+                        } header: {
+                            Text("Send these as files (AirDrop, Files, Mail). Messaging and social apps often re-encode media and drop its credentials.")
                         }
                         if item.kind == .photo {
                             Divider()
