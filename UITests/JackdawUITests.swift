@@ -704,6 +704,39 @@ final class JackdawUITests: XCTestCase {
         snap("after-ten-wrong-pins")
     }
 
+    /// A keychain that can't be read (before the first unlock after a restart, say) is not a
+    /// keychain without a PIN: the library stays locked, and the PIN survives.
+    func testUnreadableKeychainKeepsTheLibraryLocked() {
+        app.buttons["Settings"].tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        let setPIN = app.buttons["Set app PIN"]
+        scrollTo(setPIN)
+        setPIN.tap()
+        enterNewPIN("4821")
+        app.buttons["Done"].tap()
+
+        app.terminate()
+        app.launchArguments = ["-JackdawKeychainUnreadable"]
+        app.launch()
+        XCTAssertTrue(libraryButton.waitForExistence(timeout: 10))
+        Thread.sleep(forTimeInterval: 1)
+        libraryButton.tap()
+        XCTAssertTrue(app.staticTexts["Enter PIN"].waitForExistence(timeout: 5), "the library opened without a PIN while the keychain couldn't be read")
+        snap("keychain-unreadable")
+        app.buttons["Cancel"].tap()
+
+        app.terminate()
+        app.launchArguments = []
+        app.launch()
+        XCTAssertTrue(libraryButton.waitForExistence(timeout: 10))
+        Thread.sleep(forTimeInterval: 1)
+        libraryButton.tap()
+        XCTAssertTrue(app.staticTexts["Enter PIN"].waitForExistence(timeout: 5), "the PIN was lost")
+        app.typeText("4821")
+        app.buttons["Unlock"].tap()
+        XCTAssertTrue(app.navigationBars["Library"].waitForExistence(timeout: 10), "the PIN no longer unlocks")
+    }
+
     func testLibraryLocksAgainWhenClosed() {
         app.buttons["Settings"].tap()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
