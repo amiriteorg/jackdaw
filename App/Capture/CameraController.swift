@@ -363,10 +363,13 @@ final class CameraController {
         isRecording = true
         recordingStarted = nil
         startMetering()
-        worker.startRecording(to: url, angle: captureAngle, started: { [weak self] started in
+        worker.startRecording(to: url, angle: captureAngle, started: { [weak self] started, codec, log in
             Task { @MainActor in
                 guard let self, self.isRecording else { return }
                 self.recordingStarted = started
+                // A fallback just before the start may have changed the format: show what records.
+                self.videoCodecLabel = codec
+                self.logActive = log
             }
         }) { [weak self] result in
             Task { @MainActor in
@@ -437,7 +440,8 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
     private var audioInput: AVCaptureDeviceInput?
     private var photoHandlers: [Int64: PhotoHandler] = [:]
     private var movieHandler: ((Result<(TimeInterval, [String: String]), Error>) -> Void)?
-    private var movieStarted: (@Sendable (Date) -> Void)?
+    /// Hears when the first frame was captured, and the codec and log state recording.
+    private var movieStarted: (@Sendable (Date, String, Bool) -> Void)?
     private var movieSettings: [String: String] = [:]
     private var configuredForVideo: Bool?
     /// The session this worker configures; set on first configure.
@@ -775,7 +779,49 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
 
     // MARK: Focus and exposure
 
+    /// Focus and exposure as the user set them: the point last tapped, whether it is held,
+    /// and the compensation. A rebuild for a fallback puts them back.
+    struct HeldFocus {
+        var point: CGPoint?
+        var locked = false
+        var bias: Float = 0
+        var lensPosition: Float = 0
+    }
+    private var userFocus = HeldFocus()
+
+    private func heldFocus(_ device: AVCaptureDevice) -> HeldFocus {
+        var held = userFocus
+        held.lensPosition = device.lensPosition
+        return held
+    }
+
+    /// Puts back focus and exposure after the pipeline was rebuilt under them.
+    private func restoreFocus(_ held: HeldFocus) {
+        guard let device = videoInput?.device, held.point != nil || held.bias != 0,
+              (try? device.lockForConfiguration()) != nil else { return }
+        if let point = held.point {
+            if device.isFocusPointOfInterestSupported { device.focusPointOfInterest = point }
+            if device.isExposurePointOfInterestSupported { device.exposurePointOfInterest = point }
+            if held.locked {
+                // The lens stays where the user locked it; exposure meters once there and holds.
+                if device.isLockingFocusWithCustomLensPositionSupported {
+                    device.setFocusModeLocked(lensPosition: held.lensPosition)
+                } else if device.isFocusModeSupported(.autoFocus) {
+                    device.focusMode = .autoFocus
+                }
+                if device.isExposureModeSupported(.autoExpose) { device.exposureMode = .autoExpose }
+            } else {
+                if device.isFocusModeSupported(.continuousAutoFocus) { device.focusMode = .continuousAutoFocus }
+                if device.isExposureModeSupported(.continuousAutoExposure) { device.exposureMode = .continuousAutoExposure }
+            }
+        }
+        device.setExposureTargetBias(min(max(held.bias, device.minExposureTargetBias), device.maxExposureTargetBias))
+        device.unlockForConfiguration()
+        userFocus = held
+    }
+
     private func resetFocus(_ device: AVCaptureDevice) {
+        userFocus = HeldFocus()
         guard (try? device.lockForConfiguration()) != nil else { return }
         if device.isFocusModeSupported(.continuousAutoFocus) { device.focusMode = .continuousAutoFocus }
         if device.isExposureModeSupported(.continuousAutoExposure) { device.exposureMode = .continuousAutoExposure }
@@ -785,6 +831,7 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
 
     func releaseFocus() {
         queue.async {
+            self.userFocus = HeldFocus()
             guard let device = self.videoInput?.device else { return }
             if (try? device.lockForConfiguration()) != nil {
                 if device.isFocusPointOfInterestSupported { device.focusPointOfInterest = CGPoint(x: 0.5, y: 0.5) }
@@ -797,6 +844,7 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
 
     func focus(at point: CGPoint, lock: Bool) {
         queue.async {
+            self.userFocus = HeldFocus(point: point, locked: lock)
             guard let device = self.videoInput?.device, (try? device.lockForConfiguration()) != nil else { return }
             if device.isFocusPointOfInterestSupported { device.focusPointOfInterest = point }
             if device.isExposurePointOfInterestSupported { device.exposurePointOfInterest = point }
@@ -813,6 +861,7 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
 
     func setExposureBias(_ bias: Float) {
         queue.async {
+            self.userFocus.bias = bias
             guard let device = self.videoInput?.device, (try? device.lockForConfiguration()) != nil else { return }
             device.setExposureTargetBias(bias)
             device.unlockForConfiguration()
@@ -960,50 +1009,21 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
         }
     }
 
-    /// `started` hears when the first frame written was captured.
-    func startRecording(to url: URL, angle: CGFloat, started: @escaping @Sendable (Date) -> Void,
+    /// `started` hears when the first frame written was captured, and the codec and whether
+    /// it is Apple Log, which a fallback may have changed.
+    func startRecording(to url: URL, angle: CGFloat, started: @escaping @Sendable (Date, String, Bool) -> Void,
                         completion: @escaping @Sendable (Result<(TimeInterval, [String: String]), Error>) -> Void) {
         queue.async {
             self.movieHandler = completion
             self.movieStarted = started
-            var described = self.describe(self.videoInput?.device)
-            described["orientation"] = self.orient(self.movieOutput.connection(with: .video), angle: angle)
-            described["stabilization"] = "off"
-            described["codec"] = self.codecLabel
-            if let device = self.videoInput?.device {
-                switch Self.fourCC(device.activeFormat) {
-                case "btp2": described["sampling"] = "Bayer RAW (sensor data)"
-                case "x422": described["sampling"] = "10-bit 4:2:2"
-                case "x420": described["sampling"] = "10-bit 4:2:0"
-                default: described["sampling"] = "8-bit 4:2:0"
-                }
-                switch device.activeColorSpace {
-                case _ where Self.isLog(device.activeColorSpace): described["color"] = "Apple Log (ungraded)"
-                case .HLG_BT2020: described["color"] = "HLG BT.2020 (HDR)"
-                case .P3_D65: described["color"] = "Display P3"
-                default: described["color"] = "Rec.709 / sRGB"
-                }
-            }
-            described["audio"] = "AAC 48 kHz (system default for movie files)"
-            if let note = self.fallbackNote { described["format_fallback"] = note }
-            if let format = self.videoInput?.device.activeFormat {
-                let dims = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
-                described["resolution"] = "\(dims.width)x\(dims.height)"
-            }
-            self.movieSettings = described
+            _ = self.orient(self.movieOutput.connection(with: .video), angle: angle)
+            self.movieSettings = self.describeMovie(angle: angle)
             // ProRes on Pro Video Storage fails mid-recording (and loses the file) when the
             // reserved space isn't set up or is nearly used. Check first; record HEVC if so.
 #if compiler(>=6.4)  // Pro Video Storage API: iOS 27 SDK (Xcode 27)
-            if #available(iOS 27.0, *), self.movieOutput.usesProVideoStorage, let reason = Self.proStorageProblem(),
-               let session = self.session, let camera = self.videoInput?.device {
-                self.fallbackNote = "ProRes needs Pro Video Storage (\(reason)); recorded HEVC"
+            if #available(iOS 27.0, *), self.movieOutput.usesProVideoStorage, let reason = Self.proStorageProblem() {
                 DispatchQueue.main.async { CameraController.proStorageNeeded = true }
-                _ = self.configureOnQueue(session: session, forVideo: true, video: .hevc, appleLog: false, lensID: camera.uniqueID, force: true)
-                self.waitForStream()
-                described["codec"] = self.codecLabel
-                described["sampling"] = "8-bit 4:2:0"
-                described["format_fallback"] = self.fallbackNote
-                self.movieSettings = described
+                self.fallBackToHEVC(note: "ProRes needs Pro Video Storage (\(reason)); recorded HEVC", angle: angle)
             }
 #endif
             // startRecording throws (and takes the app down) when the output has no live
@@ -1020,7 +1040,7 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
                       "busy", storage.busyReasons, "outputSupports", self.movieOutput.isProVideoStorageSupported, "uses", self.movieOutput.usesProVideoStorage)
             }
 #endif
-            print("JACKDAW-REC", described, "running:", self.session?.isRunning ?? false,
+            print("JACKDAW-REC", self.movieSettings, "running:", self.session?.isRunning ?? false,
                   "active:", connection?.isActive ?? false, "enabled:", connection?.isEnabled ?? false,
                   "codecs:", self.movieOutput.availableVideoCodecTypes.map(\.rawValue))
             #endif
@@ -1034,25 +1054,61 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
                 print("JACKDAW-EXCEPTION", exception.name.rawValue, exception.reason ?? "")
                 #endif
                 // Fall back to HEVC once, so the moment is still recorded.
-                if let session = self.session, let camera = self.videoInput?.device,
-                   self.configuredOptions?.video != .hevc {
+                if self.configuredOptions?.video != .hevc {
                     let needsStorage = (exception.reason ?? "").contains("Pro Video Storage")
-                    self.fallbackNote = needsStorage
-                        ? "ProRes needs Pro Video Storage (Settings › Camera); recorded HEVC"
-                        : "recording in \(self.configuredOptions?.video.label ?? "the chosen format") failed to start; recorded HEVC"
                     DispatchQueue.main.async { CameraController.proStorageNeeded = needsStorage }
-                    _ = self.configureOnQueue(session: session, forVideo: true, video: .hevc, appleLog: false, lensID: camera.uniqueID, force: true)
-                    self.waitForStream()
-                    _ = self.orient(self.movieOutput.connection(with: .video), angle: angle)
-                    self.applyZoom()
-                    self.movieSettings["codec"] = self.codecLabel
-                    self.movieSettings["format_fallback"] = self.fallbackNote
+                    self.fallBackToHEVC(note: needsStorage
+                        ? "ProRes needs Pro Video Storage (Settings › Camera); recorded HEVC"
+                        : "recording in \(self.configuredOptions?.video.label ?? "the chosen format") failed to start; recorded HEVC",
+                        angle: angle)
                     if JDCatchException({ self.movieOutput.startRecording(to: url, recordingDelegate: self) }) == nil { return }
                 }
                 self.movieHandler = nil
                 completion(.failure(CameraError.notStreaming))
             }
         }
+    }
+
+    /// Rebuilds the pipeline for HEVC just before a recording, as the user had it: the
+    /// same lens, zoom, orientation, focus or exposure lock and compensation. The settings
+    /// signed with the recording are described again from the new pipeline.
+    private func fallBackToHEVC(note: String, angle: CGFloat) {
+        guard let session, let camera = videoInput?.device else { return }
+        fallbackNote = note
+        let held = heldFocus(camera)
+        _ = configureOnQueue(session: session, forVideo: true, video: .hevc, appleLog: false, lensID: camera.uniqueID, force: true)
+        waitForStream()
+        restoreFocus(held)
+        _ = orient(movieOutput.connection(with: .video), angle: angle)
+        applyZoom()
+        movieSettings = describeMovie(angle: angle)
+    }
+
+    /// The settings signed with a recording, read from the pipeline as it is now.
+    private func describeMovie(angle: CGFloat) -> [String: String] {
+        var described = describe(videoInput?.device)
+        described["orientation"] = angle == 0 || angle == 180 ? "landscape" : "portrait"
+        described["stabilization"] = "off"
+        described["codec"] = codecLabel
+        if let device = videoInput?.device {
+            switch Self.fourCC(device.activeFormat) {
+            case "btp2": described["sampling"] = "Bayer RAW (sensor data)"
+            case "x422": described["sampling"] = "10-bit 4:2:2"
+            case "x420": described["sampling"] = "10-bit 4:2:0"
+            default: described["sampling"] = "8-bit 4:2:0"
+            }
+            switch device.activeColorSpace {
+            case _ where Self.isLog(device.activeColorSpace): described["color"] = "Apple Log (ungraded)"
+            case .HLG_BT2020: described["color"] = "HLG BT.2020 (HDR)"
+            case .P3_D65: described["color"] = "Display P3"
+            default: described["color"] = "Rec.709 / sRGB"
+            }
+            let dims = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
+            described["resolution"] = "\(dims.width)x\(dims.height)"
+        }
+        described["audio"] = "AAC 48 kHz (system default for movie files)"
+        if let note = fallbackNote { described["format_fallback"] = note }
+        return described
     }
 
     func stopRecording() {
@@ -1072,7 +1128,8 @@ extension CameraWorker: AVCaptureFileOutputRecordingDelegate {
                 let lag = (hostNow - CMSyncConvertTime(startPTS, from: clock, to: CMClockGetHostTimeClock())).seconds
                 if lag.isFinite, (0..<2).contains(lag) { started = told.addingTimeInterval(-lag) }
             }
-            self.movieStarted?(started)
+            let log = self.videoInput.map { Self.isLog($0.device.activeColorSpace) } ?? false
+            self.movieStarted?(started, self.codecLabel, log)
             self.movieStarted = nil
         }
     }
