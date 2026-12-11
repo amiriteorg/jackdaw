@@ -36,6 +36,8 @@ final class CameraController {
 
     private(set) var state: State = .idle
     private(set) var isRecording = false
+    /// When the first frame of the recording under way was captured; nil until the movie
+    /// output has started writing, so the clock and markers count from the file's start.
     private(set) var recordingStarted: Date?
     private(set) var rawSupported = false
     /// The camera in use can take a Bayer RAW photo now. False on the multi-lens camera
@@ -359,9 +361,14 @@ final class CameraController {
         // The virtual camera holds its current lens for the take (the movie output enforces it).
         recordingLensIndex = virtualZoom.map { $0.lensIndex(forDevice: $0.deviceZoom(for: zoom)) }
         isRecording = true
-        recordingStarted = Date()
+        recordingStarted = nil
         startMetering()
-        worker.startRecording(to: url, angle: captureAngle) { [weak self] result in
+        worker.startRecording(to: url, angle: captureAngle, started: { [weak self] started in
+            Task { @MainActor in
+                guard let self, self.isRecording else { return }
+                self.recordingStarted = started
+            }
+        }) { [weak self] result in
             Task { @MainActor in
                 self?.isRecording = false
                 self?.recordingLensIndex = nil
@@ -430,6 +437,7 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
     private var audioInput: AVCaptureDeviceInput?
     private var photoHandlers: [Int64: PhotoHandler] = [:]
     private var movieHandler: ((Result<(TimeInterval, [String: String]), Error>) -> Void)?
+    private var movieStarted: (@Sendable (Date) -> Void)?
     private var movieSettings: [String: String] = [:]
     private var configuredForVideo: Bool?
     /// The session this worker configures; set on first configure.
@@ -952,9 +960,12 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
         }
     }
 
-    func startRecording(to url: URL, angle: CGFloat, completion: @escaping @Sendable (Result<(TimeInterval, [String: String]), Error>) -> Void) {
+    /// `started` hears when the first frame written was captured.
+    func startRecording(to url: URL, angle: CGFloat, started: @escaping @Sendable (Date) -> Void,
+                        completion: @escaping @Sendable (Result<(TimeInterval, [String: String]), Error>) -> Void) {
         queue.async {
             self.movieHandler = completion
+            self.movieStarted = started
             var described = self.describe(self.videoInput?.device)
             described["orientation"] = self.orient(self.movieOutput.connection(with: .video), angle: angle)
             described["stabilization"] = "off"
@@ -1050,11 +1061,28 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
 }
 
 extension CameraWorker: AVCaptureFileOutputRecordingDelegate {
+    func fileOutput(_ output: AVCaptureFileOutput, didStartRecordingTo fileURL: URL, startPTS: CMTime,
+                    from connections: [AVCaptureConnection]) {
+        let told = Date()
+        let hostNow = CMClockGetTime(CMClockGetHostTimeClock())
+        queue.async {
+            // The first frame was captured a little before this call: count from it.
+            var started = told
+            if startPTS.isValid, let clock = self.session?.synchronizationClock {
+                let lag = (hostNow - CMSyncConvertTime(startPTS, from: clock, to: CMClockGetHostTimeClock())).seconds
+                if lag.isFinite, (0..<2).contains(lag) { started = told.addingTimeInterval(-lag) }
+            }
+            self.movieStarted?(started)
+            self.movieStarted = nil
+        }
+    }
+
     func fileOutput(_ output: AVCaptureFileOutput, didFinishRecordingTo url: URL, from connections: [AVCaptureConnection], error: Error?) {
         let duration = output.recordedDuration.seconds
         queue.async {
             let handler = self.movieHandler
             self.movieHandler = nil
+            self.movieStarted = nil
             // A recording stopped by an interruption still finishes successfully.
             let finished = (error as NSError?)?.userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool
 #if compiler(>=6.4)  // Pro Video Storage API: iOS 27 SDK (Xcode 27)
