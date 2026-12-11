@@ -407,6 +407,31 @@ final class JackdawUITests: XCTestCase {
         snap("recovered-history")
     }
 
+    func testRecordingCutOffByAMediaServicesResetIsKeptAndSaysSo() {
+        // iOS resets its media services mid-recording (`-JackdawUITestMediaReset` posts the
+        // notice 2 s in): the recorder is gone, so the recording must end, not show as running.
+        app.terminate()
+        app.launchArguments = ["-JackdawUITestReset", "-JackdawUITestMediaReset"]
+        app.launch()
+        app.buttons["AUDIO"].tap()
+        app.buttons["Record"].tap()
+        app.tap()
+        XCTAssertTrue(app.buttons["Stop"].waitForExistence(timeout: 10), "recording did not start")
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 10), "the recording did not end when media services were reset")
+        snap("media-reset-alert")
+        alert.buttons.firstMatch.tap()
+        XCTAssertTrue(app.buttons["Record"].waitForExistence(timeout: 5), "the dictaphone still shows as recording")
+
+        openLibrary()
+        waitForSignedItem().tap()
+        XCTAssertTrue(intactBadge.waitForExistence(timeout: 10), "the partial recording did not verify")
+        let ended = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'recording stopped early'")).firstMatch
+        for _ in 0..<8 where !ended.exists { app.swipeUp() }
+        snap("media-reset-detail")
+        XCTAssertTrue(ended.exists, "the file does not say how it ended")
+    }
+
     func testDictaphoneStartedAtLaunchIsNotTakenForAnInterruptedOne() {
         // Siri's "Start recording" on a cold launch: the recording starts while launch
         // recovery looks for recordings the last run left behind, in the same folder.
