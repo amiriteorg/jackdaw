@@ -16,6 +16,9 @@ final class AppModel {
     private(set) var lastSigningError: String?
     /// Counts wipes, so a signing pass that was running when one happened can tell.
     private var wipes = 0
+    /// Names of files and folders in tmp that a copy or export is still writing; clean-up
+    /// leaves them alone.
+    @ObservationIgnored private var temporaryInUse: Set<String> = []
     /// Names, numbers and links found across the library, and which captures share them.
     /// Built on the device from titles, notes, transcripts and text read from photos.
     private(set) var caseIndex: CaseIndex?
@@ -331,6 +334,8 @@ final class AppModel {
                           regions: Int = 0, method: String = ManifestFactory.DerivedMethod.cover, details: [String: String] = [:],
                           render: @escaping @Sendable () async throws -> TimeInterval?) async throws -> EvidenceItem {
         let wipesBefore = wipes
+        temporaryInUse.insert(rendered.lastPathComponent)
+        defer { temporaryInUse.remove(rendered.lastPathComponent) }
         if identity == nil { await loadIdentity() }
         guard let identity else { throw CocoaError(.featureUnsupported) }
         let ingestor = EvidenceIngestor(
@@ -385,7 +390,8 @@ final class AppModel {
         let fm = FileManager.default
         let tmp = fm.temporaryDirectory
         let entries = (try? fm.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil)) ?? []
-        for entry in entries where ["export-", "received", "verification-"].contains(where: entry.lastPathComponent.hasPrefix) {
+        for entry in entries where ["export-", "received", "verification-"].contains(where: entry.lastPathComponent.hasPrefix)
+            && !temporaryInUse.contains(entry.lastPathComponent) {
             try? fm.removeItem(at: entry)
         }
     }
@@ -395,6 +401,8 @@ final class AppModel {
         guard let identity else { throw CocoaError(.featureUnsupported) }
         let exporter = EvidenceBundleExporter(store: store, signerChainPEM: identity.certificateChainPEM, appVersion: appVersion)
         let work = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(UUID().uuidString)", isDirectory: true)
+        temporaryInUse.insert(work.lastPathComponent)
+        defer { temporaryInUse.remove(work.lastPathComponent) }
         do {
             let folder = try await exporter.makeBundle(items: items, in: work)
             try throwIfWiped(since: wipesBefore)
