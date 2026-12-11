@@ -432,6 +432,10 @@ final class JackdawUITests: XCTestCase {
         for _ in 0..<8 where !ended.exists { app.swipeUp() }
         snap("media-reset-detail")
         XCTAssertTrue(ended.exists, "the file does not say how it ended")
+        // And it keeps the settings it was recorded with, not only how it ended.
+        let encoding = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'linear PCM'")).firstMatch
+        for _ in 0..<4 where !encoding.exists { app.swipeDown() }
+        XCTAssertTrue(encoding.exists, "the partial recording lost its capture settings")
     }
 
     func testDictaphoneStartedAtLaunchIsNotTakenForAnInterruptedOne() {

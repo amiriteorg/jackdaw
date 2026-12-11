@@ -517,7 +517,7 @@ struct CaptureScreen: View {
             error = failure.localizedDescription
             return
         }
-        var settings = ["ended": "recording stopped early: \(failure.localizedDescription)"]
+        var settings = RecordingEndedEarly.partialSettings(after: failure)
         var duration: TimeInterval?
         if format == .wav, let seconds = try? RecordingRecovery.repairWAV(at: url) {
             duration = seconds

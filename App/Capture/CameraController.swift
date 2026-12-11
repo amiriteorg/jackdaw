@@ -1055,7 +1055,8 @@ extension CameraWorker: AVCaptureFileOutputRecordingDelegate {
             }
 #endif
             if let error, finished != true {
-                handler?(.failure(error))
+                // With the settings it was recorded with, so a partial is signed with them.
+                handler?(.failure(RecordingEndedEarly(reason: error.localizedDescription, settings: self.movieSettings)))
             } else {
                 handler?(.success((duration, self.movieSettings)))
             }

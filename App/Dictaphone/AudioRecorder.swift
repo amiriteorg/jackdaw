@@ -262,7 +262,9 @@ final class AudioRecorder: NSObject {
         if successfully, let url {
             completion?(.success((url, duration, settingsDescription)))
         } else {
-            completion?(.failure(error ?? RecorderError.stoppedEarly))
+            // With the settings it was recorded with, so a partial is signed with them.
+            let reason = (error ?? RecorderError.stoppedEarly).localizedDescription
+            completion?(.failure(RecordingEndedEarly(reason: reason, settings: settingsDescription)))
         }
     }
 

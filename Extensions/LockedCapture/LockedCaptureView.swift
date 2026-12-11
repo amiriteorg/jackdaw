@@ -87,7 +87,7 @@ struct LockedCaptureView: View {
                     let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
                     if size > 0 {
                         save(kind: .video, format: .quickTime, url: url, at: capturedAt, duration: nil,
-                             settings: ["ended": "recording stopped early: \(failure.localizedDescription)"])
+                             settings: RecordingEndedEarly.partialSettings(after: failure))
                     }
                     error = failure.localizedDescription
                 }
