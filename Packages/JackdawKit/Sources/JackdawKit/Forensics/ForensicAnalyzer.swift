@@ -328,7 +328,15 @@ public enum ForensicAnalyzer {
             throw AnalysisError.unreadableImage
         }
         guard (CGImageSourceGetType(source) as String?) == UTType.jpeg.identifier else { throw AnalysisError.notJPEG }
-        let orientation = (CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any])?[kCGImagePropertyOrientation as String] as? UInt32 ?? 1
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any] ?? [:]
+        let orientation = properties[kCGImagePropertyOrientation as String] as? UInt32 ?? 1
+        // The size from the header, before anything is decoded: a huge image is refused
+        // without being held in memory first.
+        let storedWidth = properties[kCGImagePropertyPixelWidth as String] as? Int ?? 0
+        let storedHeight = properties[kCGImagePropertyPixelHeight as String] as? Int ?? 0
+        guard storedWidth > 0, storedHeight > 0 else { throw AnalysisError.unreadableImage }
+        guard storedWidth.multipliedReportingOverflow(by: storedHeight).partialValue <= maxAnalysisPixels,
+              !storedWidth.multipliedReportingOverflow(by: storedHeight).overflow else { throw AnalysisError.tooLarge }
         guard let original = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else {
             throw AnalysisError.unreadableImage
         }
