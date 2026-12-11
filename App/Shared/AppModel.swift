@@ -194,7 +194,7 @@ final class AppModel {
         markers: [TimeInterval] = [],
         environment: EnvironmentalContext? = nil
     ) -> CaptureContext {
-        CaptureContext(
+        var context = CaptureContext(
             capturedAt: date,
             location: location,
             deviceModel: DeviceInfo.modelIdentifier,
@@ -205,6 +205,9 @@ final class AppModel {
             markers: markers.isEmpty ? nil : markers,
             environment: environment
         )
+        let folder = settings.captureFolder.trimmingCharacters(in: .whitespacesAndNewlines)
+        context.folder = folder.isEmpty ? nil : folder
+        return context
     }
 
     func newScratchURL(extension ext: String) -> URL {

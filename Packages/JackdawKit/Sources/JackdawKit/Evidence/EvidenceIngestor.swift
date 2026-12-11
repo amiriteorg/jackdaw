@@ -76,6 +76,7 @@ public struct EvidenceIngestor: Sendable {
                     manifestLabel: report?.activeManifestLabel
                 ),
                 title: title,
+                folder: signingContext.folder.flatMap { $0.isEmpty ? nil : $0 },
                 custody: custody
             )
             try await store.save(item)

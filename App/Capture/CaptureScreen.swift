@@ -255,6 +255,7 @@ struct CaptureScreen: View {
             } else {
                 specTags
             }
+            if !model.settings.captureFolder.isEmpty { folderTag }
             Spacer(minLength: 4)
             if let storage = StorageEstimate.label(mode: mode, raw: rawActive, video: model.settings.videoFormat) {
                 HUDTag(storage.replacingOccurrences(of: "≈ ", with: ""), symbol: mode == .photo ? "photo.stack" : "internaldrive",
@@ -284,6 +285,24 @@ struct CaptureScreen: View {
     }
 
     private var rawActive: Bool { model.settings.photoFormat == .raw && camera.rawSupported }
+
+    /// Where new captures are filed, while a folder is chosen; a tap changes or stops it.
+    private var folderTag: some View {
+        @Bindable var settings = model.settings
+        return Menu {
+            Picker("File new captures in", selection: $settings.captureFolder) {
+                Text("No folder").tag("")
+                ForEach(model.folders.contains(settings.captureFolder) ? model.folders : model.folders + [settings.captureFolder], id: \.self) {
+                    Text($0).tag($0)
+                }
+            }
+        } label: {
+            QuickTag(HUDTag(settings.captureFolder, symbol: "folder", trailing: "chevron.down"))
+                .frame(maxWidth: 120)
+        }
+        .disabled(busy)
+        .accessibilityLabel("Filing new captures in \(settings.captureFolder)")
+    }
 
     /// The state of the capture, each tag a control: format, location, focus lock and
     /// exposure change in a tap or two without leaving the viewfinder (or entering the PIN).
@@ -457,6 +476,7 @@ struct CaptureScreen: View {
 
     private func show(toast text: String) {
         withAnimation(.easeOut(duration: 0.12)) { toast = text }
+        AccessibilityNotification.Announcement(text.replacingOccurrences(of: " · ", with: ", ")).post()
         Task {
             try? await Task.sleep(for: .seconds(1.6))
             withAnimation(.easeIn(duration: 0.2)) { if toast == text { toast = nil } }
@@ -470,8 +490,10 @@ struct CaptureScreen: View {
         let raw = model.settings.photoFormat == .raw
         let url = model.newScratchURL(extension: raw && camera.rawSupported ? "dng" : "jpg")
         UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
-        flash = true
-        Task { try? await Task.sleep(for: .milliseconds(70)); flash = false }
+        if model.settings.screenFlash, !UIAccessibility.isReduceMotionEnabled, !UIAccessibility.prefersCrossFadeTransitions {
+            flash = true
+            Task { try? await Task.sleep(for: .milliseconds(70)); flash = false }
+        }
 
         camera.capturePhoto(raw: raw, to: url) { result in
             if case .failure(let failure) = result, case CameraError.notStreaming = failure, !retried {
@@ -485,7 +507,8 @@ struct CaptureScreen: View {
             switch result {
             case .success(let (file, format, settings)):
                 submit(file, kind: .photo, format: format,
-                       context: model.captureContext(at: capturedAt, location: fix, settings: settings, environment: env))
+                       context: model.captureContext(at: capturedAt, location: fix, settings: settings, environment: env),
+                       saved: "Photo saved · signing")
             case .failure(let failure):
                 #if DEBUG
                 print("JACKDAW-ERROR", failure)
@@ -693,6 +716,12 @@ struct HUDTag: View {
         .frame(height: Self.height)
         .foregroundStyle(foreground)
         .modifier(Backing(tone: tone))
+        // The viewfinder keeps a fixed size; at large text sizes a long press shows the tag
+        // enlarged, as the system's Camera does.
+        .accessibilityShowsLargeContentViewer {
+            if let symbol { Image(systemName: symbol) }
+            Text(text)
+        }
     }
 
     private var foreground: Color {
@@ -923,6 +952,7 @@ private struct ModePicker: View {
                     .frame(minWidth: 72, minHeight: 44)
                 }
                 .accessibilityAddTraits(candidate == mode ? .isSelected : [])
+                .accessibilityShowsLargeContentViewer { Text(candidate.label) }
             }
         }
         .padding(.horizontal, 6)
@@ -989,6 +1019,10 @@ private struct RoundTool: View {
             .glass(Circle(), interactive: true)
         }
         .accessibilityLabel(label)
+        .accessibilityShowsLargeContentViewer {
+            Image(systemName: symbol)
+            Text(label)
+        }
     }
 }
 

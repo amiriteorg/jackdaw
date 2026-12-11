@@ -39,6 +39,19 @@ struct EvidenceFlowTests {
         #expect(try await store.all().count == 1)
     }
 
+    @Test("A capture made with a folder chosen is filed there, and the folder name isn't signed into it")
+    func captureIntoFolder() async throws {
+        let raw = dir.appendingPathComponent("capture-folder.wav")
+        try Fixtures.wav(at: raw)
+        var context = CaptureContext(capturedAt: Date(), deviceModel: "Test", systemVersion: "1", appVersion: "0.1.0", duration: 1)
+        context.folder = "Flat 3 move-in"
+        let item = try await ingestor.ingest(unsignedFile: raw, kind: .audio, format: .wav, context: context)
+        #expect(item.folder == "Flat 3 move-in")
+        let report = try ProvenanceVerifier.verify(fileAt: store.mediaURL(for: item), mimeType: item.mimeType)
+        #expect(report.isIntact)
+        #expect(!report.rawJSON.contains("Flat 3"))
+    }
+
     @Test("Export bundle has a checkable SHA256SUMS and logs the export")
     func export() async throws {
         let item = try await capture()

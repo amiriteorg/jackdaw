@@ -19,7 +19,7 @@ final class AppSettings {
     /// in iCloud and computer backups.
     private let identifyingFile: URL
     private var identifying: [String: String]
-    static let identifyingKeys = ["timestampURL", "signerName", "signerOrganization", "signerCountry"]
+    static let identifyingKeys = ["timestampURL", "signerName", "signerOrganization", "signerCountry", "captureFolder"]
 
     var photoFormat: PhotoFormat { didSet { defaults.set(photoFormat.rawValue, forKey: "photoFormat") } }
     var videoFormat: VideoFormat { didSet { defaults.set(videoFormat.rawValue, forKey: "videoFormat") } }
@@ -44,6 +44,12 @@ final class AppSettings {
     var signerName: String { didSet { storeIdentifying(signerName, "signerName") } }
     var signerOrganization: String { didSet { storeIdentifying(signerOrganization, "signerOrganization") } }
     var signerCountry: String { didSet { storeIdentifying(signerCountry, "signerCountry") } }
+    /// The library folder new captures are filed under; empty for none. Folder names can be
+    /// telling, so this is kept with the identifying settings, out of backups.
+    var captureFolder: String { didSet { storeIdentifying(captureFolder, "captureFolder") } }
+    /// A brief white flash on the screen when a photo is taken. Off for discretion: it
+    /// lights the face of whoever holds the phone.
+    var screenFlash: Bool { didSet { defaults.set(screenFlash, forKey: "screenFlash") } }
 
     static let defaultTimestampURL = TimestampServer.defaultURL
 
@@ -90,17 +96,21 @@ final class AppSettings {
         signerName = identifying["signerName"] ?? anon.commonName
         signerOrganization = identifying["signerOrganization"] ?? anon.organization
         signerCountry = identifying["signerCountry"] ?? anon.country
+        captureFolder = identifying["captureFolder"] ?? ""
+        screenFlash = defaults.object(forKey: "screenFlash") as? Bool ?? true
         if let storedServer, storedServer != server { storeIdentifying(server, "timestampURL") }
     }
 
     /// Back to the defaults for everything that can identify the journalist: the
-    /// certificate's name, organization and country, and the timestamp server.
+    /// certificate's name, organization and country, the timestamp server, and the folder
+    /// new captures go into.
     func resetIdentifying() {
         let anon = SigningIdentity.SubjectInfo.anonymous
         signerName = anon.commonName
         signerOrganization = anon.organization
         signerCountry = anon.country
         timestampURL = Self.defaultTimestampURL
+        captureFolder = ""
         identifying = [:]
         try? FileManager.default.removeItem(at: identifyingFile)
     }

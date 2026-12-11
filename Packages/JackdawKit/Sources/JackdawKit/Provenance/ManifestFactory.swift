@@ -18,6 +18,9 @@ public struct CaptureContext: Codable, Sendable, Hashable {
     public var environment: EnvironmentalContext?
     /// Optional 5-second raw PCM SHA-256 chunk hashes for WAV audio captures.
     public var audioChunkHashes: [String]?
+    /// The library folder to file the capture under. Kept in the library only: folder
+    /// names are private and never go into the signed manifest.
+    public var folder: String?
 
     public init(
         capturedAt: Date,

@@ -15,6 +15,7 @@ struct SettingsView: View {
             Form {
                 Group {
                     Section {
+                        CaptureFolderPicker()
                         Picker("Photo", selection: $settings.photoFormat) {
                             ForEach(AppSettings.PhotoFormat.allCases) { Text($0.label).tag($0) }
                         }
@@ -29,10 +30,11 @@ struct SettingsView: View {
                         }
                         Toggle("Volume buttons take the shot", isOn: $settings.volumeShutter)
                         Toggle("Grid and level", isOn: $settings.showGrid)
+                        Toggle("Flash the screen on a photo", isOn: $settings.screenFlash)
                     } header: {
                         Text("Capture")
                     } footer: {
-                        Text("RAW is the sensor's own data. Stabilization is always off. Formats a camera can't record fall back to JPEG or HEVC, and the file says so.")
+                        Text("New captures are filed in the folder chosen here; the folder's name stays in the library and is never signed into the file. RAW is the sensor's own data. Stabilization is always off. Formats a camera can't record fall back to JPEG or HEVC, and the file says so.")
                     }
 
                     Section {
@@ -280,5 +282,38 @@ private struct AcknowledgementsView: View {
         .background(Theme.ground)
         .navigationTitle("Acknowledgements")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// The folder new captures are filed under: an existing one, a new name, or none.
+struct CaptureFolderPicker: View {
+    @Environment(AppModel.self) private var model
+    @State private var naming = false
+    @State private var name = ""
+
+    var body: some View {
+        @Bindable var settings = model.settings
+        Picker("File new captures in", selection: $settings.captureFolder) {
+            Text("No folder").tag("")
+            ForEach(choices, id: \.self) { Text($0).tag($0) }
+        }
+        Button("New folder for captures…") { name = ""; naming = true }
+            .alert("New folder", isPresented: $naming) {
+                TextField("Name", text: $name)
+                Button("Use") {
+                    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty { model.settings.captureFolder = trimmed }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("New photos, videos and recordings go into this folder until you change it.")
+            }
+    }
+
+    private var choices: [String] {
+        var folders = model.folders
+        let current = model.settings.captureFolder
+        if !current.isEmpty, !folders.contains(current) { folders.append(current) }
+        return folders
     }
 }

@@ -99,6 +99,47 @@ final class JackdawUITests: XCTestCase {
         snap("detail-lower")
     }
 
+    /// A folder chosen for new captures files them as they are made, and the viewfinder
+    /// shows where they go.
+    func testCapturesGoIntoTheChosenFolder() {
+        app.buttons["Settings"].tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        app.buttons["New folder for captures…"].tap()
+        let name = app.alerts.textFields.firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.typeText("Flat 3")
+        app.alerts.buttons["Use"].tap()
+        app.buttons["Done"].tap()
+        let tag = app.buttons["Filing new captures in Flat 3"]
+        XCTAssertTrue(tag.waitForExistence(timeout: 5), "the viewfinder doesn't show the folder")
+        snap("capture-folder")
+        recordAudio(seconds: 2)
+        openLibrary()
+        _ = waitForSignedItem()
+        let chip = app.buttons["Flat 3"]
+        XCTAssertTrue(chip.waitForExistence(timeout: 5), "the recording wasn't filed in the folder")
+        chip.tap()
+        XCTAssertTrue(waitForSignedItem(timeout: 5).exists, "the folder is empty")
+    }
+
+    /// The first launch explains, once, what happens to a capture; Start goes to the camera.
+    func testFirstLaunchExplainsOnce() {
+        app.terminate()
+        app.launchArguments = ["-JackdawUITestReset", "-JackdawShowIntro"]
+        app.launch()
+        let start = app.buttons["Start"]
+        XCTAssertTrue(start.waitForExistence(timeout: 10), "no first-run screen")
+        XCTAssertTrue(app.staticTexts["Signed when taken"].exists)
+        snap("intro")
+        start.tap()
+        XCTAssertTrue(app.buttons["Take photo"].waitForExistence(timeout: 5), "Start didn't lead to the camera")
+        app.terminate()
+        app.launchArguments = ["-JackdawShowIntro"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Take photo"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Start"].exists, "the first-run screen came back")
+    }
+
     func testGridOpensItems() {
         recordAudio(seconds: 2)
         openLibrary()
