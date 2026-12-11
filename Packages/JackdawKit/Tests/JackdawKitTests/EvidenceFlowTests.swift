@@ -78,6 +78,28 @@ struct EvidenceFlowTests {
         #expect(!SigningIdentity.pemBlocks(pem).contains(current[0]))
     }
 
+    @Test("The export explains itself to someone without the app: key fingerprint, Windows command, a table")
+    func exportForRecipients() async throws {
+        let item = try await capture()
+        let bundle = try await EvidenceBundleExporter(store: store, appVersion: "0.1.0")
+            .makeBundle(items: [item], in: dir.appendingPathComponent("out"))
+        let readme = try String(contentsOf: bundle.appendingPathComponent("README.txt"), encoding: .utf8)
+        // SHA-256 of the signing key's SubjectPublicKeyInfo, as openssl prints it.
+        let spki = Data([0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08,
+                         0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00]) + (identity.publicKeyData ?? Data())
+        let fingerprint = Hashing.sha256Hex(of: spki)
+        #expect(readme.contains(fingerprint))
+        #expect(readme.contains("certutil -hashfile"))
+        let csv = try String(contentsOf: bundle.appendingPathComponent("proof.csv"), encoding: .utf8)
+        let rows = csv.split(separator: "\n")
+        #expect(rows.count == 2)
+        #expect(rows.first?.hasPrefix("folder,file,kind,captured_utc,sha256") == true)
+        #expect(rows.last?.contains(item.sha256) == true)
+        #expect(rows.last?.contains(fingerprint) == true)
+        let sums = try String(contentsOf: bundle.appendingPathComponent("SHA256SUMS"), encoding: .utf8)
+        #expect(sums.contains("proof.csv"))
+    }
+
     @Test("Export refuses a file that changed after capture")
     func exportDetectsChange() async throws {
         let item = try await capture()

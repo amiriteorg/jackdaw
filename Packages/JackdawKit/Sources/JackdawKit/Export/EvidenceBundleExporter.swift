@@ -9,6 +9,7 @@ import Foundation
 ///       signer-chain.pem        the certificate chains that signed the media, read
 ///                               from each file's own signature
 ///       bundle.json             exporter, time, item index
+///       proof.csv               one row per file, for a spreadsheet
 ///       <item>/<signed media>   the original signed file, byte for byte
 ///       <item>/item.json        metadata and custody log
 ///       <item>/content-credentials.json   the C2PA manifest store as read back
@@ -52,6 +53,7 @@ public struct EvidenceBundleExporter: Sendable {
         var sums: [(String, String)] = []
         var index: [[String: String]] = []
         var chains: [[Data]] = []
+        var rows: [[String]] = [Self.csvHeader]
 
         for item in items {
             let source = store.mediaURL(for: item)
@@ -66,6 +68,7 @@ public struct EvidenceBundleExporter: Sendable {
             try fm.copyItem(at: source, to: folder.appendingPathComponent(item.fileName))
             let chain = SignerCertificate.chain(ofFileAt: source, mimeType: item.mimeType)
             if !chain.isEmpty, !chains.contains(chain) { chains.append(chain) }
+            rows.append(Self.csvRow(item, folder: folderName, keyFingerprint: chain.first.flatMap { Self.keyFingerprint(ofCertificate: $0) } ?? ""))
             sums.append((item.sha256, "\(folderName)/\(item.fileName)"))
 
             var exported = item
@@ -133,7 +136,11 @@ public struct EvidenceBundleExporter: Sendable {
         ]
         try write(JSONSerialization.data(withJSONObject: meta, options: [.prettyPrinted, .sortedKeys]),
                   to: bundle, name: "bundle.json", sums: &sums, prefix: nil)
-        try write(Data(Self.readme.utf8), to: bundle, name: "README.txt", sums: &sums, prefix: nil)
+        let csv = rows.map { $0.map(Self.csvField).joined(separator: ",") }.joined(separator: "\n") + "\n"
+        try write(Data(csv.utf8), to: bundle, name: "proof.csv", sums: &sums, prefix: nil)
+        var keys: [String] = []
+        for chain in chains { if let key = chain.first.flatMap { Self.keyFingerprint(ofCertificate: $0) }, !keys.contains(key) { keys.append(key) } }
+        try write(Data(Self.readme(keyFingerprints: keys).utf8), to: bundle, name: "README.txt", sums: &sums, prefix: nil)
 
         let lines = sums.sorted { $0.1 < $1.1 }.map { "\($0.0)  \($0.1)" }.joined(separator: "\n") + "\n"
         try Data(lines.utf8).write(to: bundle.appendingPathComponent("SHA256SUMS"))
@@ -164,32 +171,76 @@ public struct EvidenceBundleExporter: Sendable {
         sums.append((Hashing.sha256Hex(of: data), prefix.map { "\($0)/\(name)" } ?? name))
     }
 
-    static let readme = """
-    JACKDAW SIGNED EXPORT
+    static func readme(keyFingerprints: [String]) -> String {
+        let keys = keyFingerprints.isEmpty
+            ? "       (no signature could be read from the files)"
+            : keyFingerprints.map { "       \($0)" }.joined(separator: "\n")
+        return """
+        JACKDAW SIGNED EXPORT
 
-    Each folder holds one capture: the signed original file, exactly as it left the
-    device, with its Content Credentials (C2PA manifest) embedded in it.
+        Each folder holds one capture: the signed original file, exactly as it left the
+        device, with its Content Credentials (C2PA manifest) embedded in it. proof.csv
+        lists every file in a table that opens in any spreadsheet.
 
-    1. Check that nothing in this bundle changed since export:
+        1. Check that nothing in this bundle was damaged since export:
 
-           shasum -a 256 -c SHA256SUMS
+               shasum -a 256 -c SHA256SUMS                    (macOS, Linux)
+               certutil -hashfile <file> SHA256               (Windows, one file at a time)
 
-    2. Check each media file's Content Credentials. Either upload it to
-       https://contentcredentials.org/verify or run the open-source c2patool:
+           Compare each result with the line for that file in SHA256SUMS. SHA256SUMS is
+           not signed, so it catches damage, not a deliberate change: step 2 does that.
 
-           c2patool <file>
+        2. Check each media file's Content Credentials. Either upload it to
+           https://contentcredentials.org/verify or run the open-source c2patool:
 
-       Any edit to the pixels or audio after capture breaks the signature.
+               c2patool <file>
 
-    3. The signer is a self-signed certificate held in the capturing device's Secure
-       Enclave (signer-chain.pem holds the chains read from the files' own signatures).
-       Validators will report it as "untrusted" because it is not on the C2PA trust
-       list. That says who vouches for the signer, not whether the file was altered:
-       an altered file fails its Content Credentials check in step 2. SHA256SUMS in
-       step 1 is not signed, so on its own it only catches accidental damage.
+           "Valid" means the file is exactly as it was signed. Any edit to the pixels or
+           audio after signing makes the check fail. A file with no credentials at all
+           proves nothing either way: most apps and platforms strip them.
 
-    item.json holds the capture metadata and its history. transcript.txt, where present,
-    is a machine transcript and is not part of the signed recording. recognized-text.txt,
-    where present, is text machine-read from a photo and is not part of the signed photo.
-    """
+        3. Who signed: a self-signed certificate held in the capturing phone's Secure
+           Enclave. Validators report it as "untrusted" because it is not on the C2PA
+           trust list. That says nobody vouches for the signer's identity, not that the
+           file was altered. Files signed by the same phone share its key. The keys
+           that signed the files in this bundle (SHA-256 of the public key):
+
+        \(keys)
+
+           To check: openssl x509 -in signer-chain.pem -pubkey -noout \\
+                       | openssl pkey -pubin -outform DER | shasum -a 256
+
+        item.json holds the capture metadata and its history. transcript.txt, where present,
+        is a machine transcript and is not part of the signed recording. recognized-text.txt,
+        where present, is text machine-read from a photo and is not part of the signed photo.
+        """
+    }
+
+    static let csvHeader = ["folder", "file", "kind", "captured_utc", "sha256", "sequence", "previous_sha256",
+                            "copy_of_sha256", "edit", "signed_utc", "timestamped", "latitude", "longitude", "signing_key_sha256"]
+
+    static func csvRow(_ item: EvidenceItem, folder: String, keyFingerprint: String) -> [String] {
+        [folder, item.fileName, item.kind.rawValue, item.createdAt.formatted(.iso8601), item.sha256,
+         item.sequence.map { String($0.number) } ?? "", item.sequence?.previousSHA256 ?? "",
+         item.derivedFrom?.sourceSHA256 ?? "", item.derivedFrom?.edit ?? "",
+         item.signature.signedAt.formatted(.iso8601), item.signature.timestamped ? "yes" : "no",
+         item.location.map { String($0.latitude) } ?? "", item.location.map { String($0.longitude) } ?? "",
+         keyFingerprint]
+    }
+
+    /// A CSV field, quoted when it needs to be, and never read as a formula by a spreadsheet.
+    static func csvField(_ value: String) -> String {
+        var text = value
+        if let first = text.first, "=+-@".contains(first) { text = "'" + text }
+        guard text.contains(where: { ",\"\n\r".contains($0) }) else { return text }
+        return "\"" + text.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+    }
+
+    /// SHA-256 of a certificate's SubjectPublicKeyInfo (P-256), as openssl computes it.
+    static func keyFingerprint(ofCertificate der: Data) -> String? {
+        guard let point = SignerCertificate.publicKey(ofCertificate: der), point.count == 65 else { return nil }
+        let prefix: [UInt8] = [0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08,
+                               0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00]
+        return Hashing.sha256Hex(of: Data(prefix) + point)
+    }
 }
