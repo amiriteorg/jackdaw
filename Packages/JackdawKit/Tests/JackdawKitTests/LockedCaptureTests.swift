@@ -52,11 +52,11 @@ struct LockedCaptureTests {
         let inbox = try CaptureInbox(root: dir.appendingPathComponent("inbox"))
 
         let old = session.appendingPathComponent("video-1.mov")
-        try Data(repeating: 7, count: 4096).write(to: old)
+        try Self.movieBytes.write(to: old)
         let written = Date().addingTimeInterval(-120)
         try FileManager.default.setAttributes([.modificationDate: written, .creationDate: written], ofItemAtPath: old.path)
         // Just written: may still be in use, so it waits for the next pass.
-        try Data(repeating: 8, count: 4096).write(to: session.appendingPathComponent("video-2.mov"))
+        try Self.movieBytes.write(to: session.appendingPathComponent("video-2.mov"))
         try Data().write(to: session.appendingPathComponent("empty.jpg"))
         try Data("x".utf8).write(to: session.appendingPathComponent("notes.txt"))
 
@@ -70,5 +70,51 @@ struct LockedCaptureTests {
         #expect(abs(pending[0].context.capturedAt.timeIntervalSince(written)) < 2)
         let left = Set(try FileManager.default.contentsOfDirectory(atPath: session.path))
         #expect(left == ["video-2.mov", "empty.jpg", "notes.txt"])
+    }
+
+    /// The start of a QuickTime movie as the camera writes it (an `ftyp` box), then filler.
+    static let movieBytes = Data([0, 0, 0, 20]) + Data("ftypqt  ".utf8) + Data([0, 0, 0, 0]) + Data("qt  ".utf8)
+        + Data(repeating: 7, count: 4096)
+
+    @Test("A file without a record is imported as what its bytes are, not what its name says")
+    func orphanFormatFromContent() async throws {
+        let dir = try Fixtures.tempDirectory()
+        let session = dir.appendingPathComponent("session")
+        try FileManager.default.createDirectory(at: session, withIntermediateDirectories: true)
+        let inbox = try CaptureInbox(root: dir.appendingPathComponent("inbox"))
+        let written = Date().addingTimeInterval(-120)
+
+        // A JPEG saved under a RAW name, as the lock-screen camera did on the multi-lens camera.
+        let misnamed = session.appendingPathComponent("photo-1.dng")
+        try Fixtures.image(type: .jpeg, at: misnamed)
+        // Bytes that are no capture format at all are left alone, whatever the name.
+        let junk = session.appendingPathComponent("photo-2.jpg")
+        try Data(repeating: 1, count: 512).write(to: junk)
+        for file in [misnamed, junk] {
+            try FileManager.default.setAttributes([.modificationDate: written], ofItemAtPath: file.path)
+        }
+
+        let imported = await LockedCaptureImporter.importAll(from: session, into: inbox)
+        #expect(imported.map(\.fileName) == ["photo-1.dng"])
+        let pending = await inbox.pending()
+        #expect(pending.count == 1)
+        #expect(pending.first?.kind == .photo)
+        #expect(pending.first?.format == .jpeg)
+        #expect(FileManager.default.fileExists(atPath: junk.path))
+    }
+
+    @Test("Capture formats are told apart by their first bytes")
+    func sniffing() throws {
+        let dir = try Fixtures.tempDirectory()
+        let wav = dir.appendingPathComponent("a.wav"), jpeg = dir.appendingPathComponent("b.bin"), tiff = dir.appendingPathComponent("c.bin")
+        try Fixtures.wav(at: wav)
+        try Fixtures.image(type: .jpeg, at: jpeg)
+        try Fixtures.image(type: .tiff, at: tiff)
+        #expect(MediaFormat.sniff(fileAt: wav)?.format == .wav)
+        #expect(MediaFormat.sniff(fileAt: jpeg)?.format == .jpeg)
+        #expect(MediaFormat.sniff(fileAt: tiff)?.format == .dng)
+        #expect(MediaFormat.sniff(Self.movieBytes)?.format == .quickTime)
+        #expect(MediaFormat.sniff(Data("{\"kind\":\"photo\"}".utf8)) == nil)
+        #expect(MediaFormat.sniff(Data([0xFF])) == nil)
     }
 }

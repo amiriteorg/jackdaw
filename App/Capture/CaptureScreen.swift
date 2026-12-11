@@ -466,8 +466,8 @@ struct CaptureScreen: View {
                 return
             }
             switch result {
-            case .success(let (format, settings)):
-                submit(url, kind: .photo, format: format,
+            case .success(let (file, format, settings)):
+                submit(file, kind: .photo, format: format,
                        context: model.captureContext(at: capturedAt, location: fix, settings: settings, environment: env))
             case .failure(let failure):
                 #if DEBUG

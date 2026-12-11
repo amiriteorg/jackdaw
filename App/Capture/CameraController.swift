@@ -38,6 +38,9 @@ final class CameraController {
     private(set) var isRecording = false
     private(set) var recordingStarted: Date?
     private(set) var rawSupported = false
+    /// The camera in use can take a Bayer RAW photo now. False on the multi-lens camera
+    /// (JPEG photos), even where `rawSupported` says a physical lens could.
+    private(set) var rawAvailable = false
     private(set) var videoCodecLabel = ""
     /// Set when ProRes could not start because Pro Video Storage isn't set up; Settings shows it.
     nonisolated(unsafe) static var proStorageNeeded = false
@@ -295,6 +298,7 @@ final class CameraController {
             state = .unavailable(message)
         case .success(let info):
             rawSupported = info.rawSupported
+            rawAvailable = info.rawAvailable
             videoCodecLabel = info.codec
             logActive = info.logActive
             lenses = info.lenses
@@ -334,9 +338,10 @@ final class CameraController {
         worker.setExposureBias(clamped)
     }
 
-    /// Takes a photo. `completion` gets the unsigned file's format and a description of the
-    /// capture settings, or an error.
-    func capturePhoto(raw: Bool, to url: URL, completion: @escaping @MainActor @Sendable (Result<(MediaFormat, [String: String]), Error>) -> Void) {
+    /// Takes a photo. `completion` gets the unsigned file (named for the format actually
+    /// captured, which may not be the extension of `url`), its format and a description of
+    /// the capture settings, or an error.
+    func capturePhoto(raw: Bool, to url: URL, completion: @escaping @MainActor @Sendable (Result<(URL, MediaFormat, [String: String]), Error>) -> Void) {
         worker.capturePhoto(raw: raw, to: url, angle: captureAngle) { result in
             Task { @MainActor in completion(result) }
         }
@@ -399,6 +404,7 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
     // @unchecked: every mutable property is touched only on `queue`.
     struct Info: Sendable {
         var rawSupported: Bool
+        var rawAvailable: Bool
         var codec: String
         var lenses: [CameraController.Lens]
         var lensID: String
@@ -709,6 +715,7 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
         // one has been used, and assumed until then (a RAW request falls back to JPEG).
         if virtual == nil, configuredForVideo == false { physicalRaw = rawFormat != nil }
         return Info(rawSupported: physicalRaw ?? true,
+                    rawAvailable: configuredForVideo == false && virtual == nil && rawFormat != nil,
                     codec: codecLabel, lenses: lensInfo(devices), lensID: lensID,
                     biasRange: current.minExposureTargetBias...current.maxExposureTargetBias,
                     logActive: configuredForVideo == true && Self.isLog(current.activeColorSpace),
@@ -898,7 +905,7 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
         return out
     }
 
-    func capturePhoto(raw: Bool, to url: URL, angle: CGFloat, completion: @escaping @Sendable (Result<(MediaFormat, [String: String]), Error>) -> Void) {
+    func capturePhoto(raw: Bool, to url: URL, angle: CGFloat, completion: @escaping @Sendable (Result<(URL, MediaFormat, [String: String]), Error>) -> Void) {
         queue.async {
             let settings: AVCapturePhotoSettings
             var described = self.describe(self.videoInput?.device)
@@ -922,7 +929,9 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
                 settings.isAutoContentAwareDistortionCorrectionEnabled = false
                 described["distortion_correction"] = "off"
             }
-            let handler = PhotoHandler(url: url, format: format, settings: described) { id, result in
+            // The name follows what is captured: RAW asked for on a camera without it is JPEG.
+            let file = url.deletingPathExtension().appendingPathExtension(format.fileExtension)
+            let handler = PhotoHandler(url: file, format: format, settings: described) { id, result in
                 self.queue.async { self.photoHandlers[id] = nil }
                 completion(result)
             }
@@ -1058,11 +1067,11 @@ private final class PhotoHandler: NSObject, AVCapturePhotoCaptureDelegate, @unch
     let url: URL
     let format: MediaFormat
     let settings: [String: String]
-    let completion: @Sendable (Int64, Result<(MediaFormat, [String: String]), Error>) -> Void
-    private var result: Result<(MediaFormat, [String: String]), Error>?
+    let completion: @Sendable (Int64, Result<(URL, MediaFormat, [String: String]), Error>) -> Void
+    private var result: Result<(URL, MediaFormat, [String: String]), Error>?
 
     init(url: URL, format: MediaFormat, settings: [String: String],
-         completion: @escaping @Sendable (Int64, Result<(MediaFormat, [String: String]), Error>) -> Void) {
+         completion: @escaping @Sendable (Int64, Result<(URL, MediaFormat, [String: String]), Error>) -> Void) {
         self.url = url
         self.format = format
         self.settings = settings
@@ -1077,7 +1086,7 @@ private final class PhotoHandler: NSObject, AVCapturePhotoCaptureDelegate, @unch
         }
         do {
             try data.write(to: url, options: .atomic)
-            result = .success((format, settings))
+            result = .success((url, format, settings))
         } catch {
             result = .failure(error)
         }
