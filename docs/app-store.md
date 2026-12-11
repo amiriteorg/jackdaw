@@ -65,12 +65,15 @@ Open source (MIT): github.com/amiriteorg/jackdaw
 Version 1.4
 • A new icon and a new look: frosted glass, with the shutter as the jackdaw's eye
 • Smoother zoom from one lens to the next
+• Choose a folder and new captures are filed in it as you take them
+• Cover areas in black, blur or pixelate; blurred and pixelated text can't be read back
+• Exports explain themselves to whoever receives them, with a table of every file and the key that signed it
 • The level works in landscape too, and has a flat mode for shots from above
-• Cover areas in black, blur or pixelate, with a true preview; blur and pixelate can't be undone
-• Verify works fully offline, and a file that can't be read says so instead of showing it as altered
-• "A capture from this phone" appears only when this phone's own certificate signed it
-• The location tag shows what will be recorded: off, not allowed, searching or on
+• Verify works fully offline, and "a capture from this phone" now checks the key that signed it
+• A capture that changed before it was signed is no longer shown as intact
+• The screen flash on a photo can be turned off
 • The trusted timestamp is now requested over HTTPS
+• Fixes for recordings cut short, interrupted or recovered, the PIN, and settings kept out of backups
 
 ## Keywords
 
