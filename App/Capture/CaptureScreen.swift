@@ -38,6 +38,8 @@ struct CaptureScreen: View {
     @State private var showManual = false
     @State private var manualControl: ManualPanel.Control?
     @State private var focusing = false
+    /// The photo just taken, shown beside the shutter at once, before it is signed.
+    @State private var lastShot: UIImage?
 
     enum Gate: String, Identifiable { case library, settings; var id: String { rawValue } }
 
@@ -215,6 +217,17 @@ struct CaptureScreen: View {
     private var preRollWanted: Bool {
         guard model.settings.preRoll, mode == .audio, !busy else { return false }
         return !showLibrary && !showSettings && pinFor == nil && scenePhase == .active
+    }
+
+    /// A thumbnail of a photo file, from the preview the file carries (JPEG and DNG both do).
+    nonisolated static func preview(of file: URL) -> UIImage? {
+        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageIfAbsent: true,
+                  kCGImageSourceCreateThumbnailWithTransform: true,
+                  kCGImageSourceThumbnailMaxPixelSize: 160
+              ] as CFDictionary) else { return nil }
+        return UIImage(cgImage: image)
     }
 
     // MARK: - Viewfinder
@@ -479,8 +492,12 @@ struct CaptureScreen: View {
         if busy && mode != .photo {
             RoundTool(symbol: "flag.fill", label: "Mark", caption: "MARK") { dropMarker() }.upright(orientation)
         } else {
-            LibraryButton(latest: model.appLock.needsPIN ? nil : model.items.first, pending: model.pendingCount) { open(.library) }
+            LibraryButton(latest: model.appLock.needsPIN ? nil : model.items.first,
+                          shot: model.appLock.needsPIN ? nil : lastShot,
+                          pending: model.pendingCount) { open(.library) }
                 .upright(orientation)
+                // Once the photo is signed, the library's own thumbnail takes over.
+                .onChange(of: model.items.first?.id) { _, _ in lastShot = nil }
         }
     }
 
@@ -588,9 +605,14 @@ struct CaptureScreen: View {
             }
             switch result {
             case .success(let (file, format, settings)):
-                submit(file, kind: .photo, format: format,
-                       context: model.captureContext(at: capturedAt, location: fix, settings: settings, environment: env),
-                       saved: "Photo saved · signing")
+                let context = model.captureContext(at: capturedAt, location: fix, settings: settings, environment: env)
+                Task {
+                    // A small preview from the file's own embedded thumbnail: a few
+                    // milliseconds, off the main thread, before the file moves to the queue.
+                    let preview = await Task.detached(priority: .userInitiated) { Self.preview(of: file) }.value
+                    withAnimation(.snappy(duration: 0.25)) { lastShot = preview }
+                    submit(file, kind: .photo, format: format, context: context, saved: "Photo saved · signing")
+                }
             case .failure(let failure):
                 #if DEBUG
                 print("JACKDAW-ERROR", failure)
@@ -660,6 +682,7 @@ struct CaptureScreen: View {
                         saved: String? = nil, onQueued: (() -> Void)? = nil) {
         model.submit(file: url, kind: kind, format: format, context: context) { failure in
             if let failure {
+                lastShot = nil
                 errorTitle = "Not queued for signing"
                 error = "Saving it to the signing queue failed (\(failure.localizedDescription)). The capture is kept on this iPhone and Jackdaw will try again."
             } else if let onQueued {
@@ -1152,13 +1175,22 @@ private struct RoundBacking: ViewModifier {
 
 private struct LibraryButton: View {
     let latest: EvidenceItem?
+    /// The photo just taken, before it is signed.
+    var shot: UIImage?
     let pending: Int
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             ZStack(alignment: .topTrailing) {
-                Thumbnail(item: latest)
+                Group {
+                    if let shot {
+                        Image(uiImage: shot).resizable().scaledToFill()
+                            .transition(.scale(scale: 0.6).combined(with: .opacity))
+                    } else {
+                        Thumbnail(item: latest)
+                    }
+                }
                     .frame(width: 52, height: 52)
                     .clipShape(RoundedRectangle(cornerRadius: 6))
                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.rim, lineWidth: 1))
