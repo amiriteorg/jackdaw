@@ -76,8 +76,15 @@ public actor CaptureInbox {
                 try? FileManager.default.removeItem(at: entryURL(entry.id))
                 continue
             }
+            // Already signed under this entry's id: the app stopped before cleaning up.
+            if (try? await ingestor.store.item(id: entry.id)) != nil {
+                try? FileManager.default.removeItem(at: media)
+                try? FileManager.default.removeItem(at: entryURL(entry.id))
+                continue
+            }
             do {
-                let item = try await ingestor.ingest(unsignedFile: media, kind: entry.kind, format: entry.format, context: entry.context)
+                let item = try await ingestor.ingest(unsignedFile: media, kind: entry.kind, format: entry.format,
+                                                     context: entry.context, id: entry.id)
                 try? FileManager.default.removeItem(at: entryURL(entry.id))
                 signed.append(item)
                 await afterEach?(item)

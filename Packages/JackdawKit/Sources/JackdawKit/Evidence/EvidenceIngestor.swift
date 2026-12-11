@@ -13,8 +13,10 @@ public struct EvidenceIngestor: Sendable {
         self.signer = signer
     }
 
-    public func ingest(unsignedFile: URL, kind: EvidenceItem.Kind, format: MediaFormat, context: CaptureContext) async throws -> EvidenceItem {
-        let id = UUID()
+    /// `id` is the queue entry's id when signing from the inbox, so a capture signed just
+    /// before the app stopped is recognised and not signed again.
+    public func ingest(unsignedFile: URL, kind: EvidenceItem.Kind, format: MediaFormat, context: CaptureContext,
+                       id: UUID = UUID()) async throws -> EvidenceItem {
         let stamp = context.capturedAt.formatted(
             Date.VerbatimFormatStyle(
                 format: "\(year: .defaultDigits)\(month: .twoDigits)\(day: .twoDigits)-\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased))\(minute: .twoDigits)\(second: .twoDigits)",
