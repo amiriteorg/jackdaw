@@ -626,6 +626,18 @@ final class JackdawUITests: XCTestCase {
         let text = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '4471'")).firstMatch
         XCTAssertTrue(text.waitForExistence(timeout: 120), "no text read from the photo")
         snap("text-in-photo")
+
+        // The library's search finds the photo by the text read from it.
+        app.navigationBars.buttons["Library"].tap()
+        app.buttons["All"].tap()
+        let search = app.searchFields.firstMatch
+        if !search.waitForExistence(timeout: 2) { app.swipeDown() }
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("4471")
+        let rows = app.buttons.matching(NSPredicate(format: "label CONTAINS ' KB' OR label CONTAINS ' MB'"))
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5), "search did not find the photo by its text")
+        snap("search-photo-text")
     }
 
     func testControlsStayUsableWithThePhoneOnItsSide() {

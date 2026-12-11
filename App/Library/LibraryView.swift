@@ -46,7 +46,8 @@ struct LibraryView: View {
     static func matches(_ item: EvidenceItem, _ query: String) -> Bool {
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return true }
-        return [item.title, item.notes, item.transcript?.text ?? "", item.sha256, item.folder ?? ""]
+        // caseText: title, notes, transcript and text read from a photo.
+        return [item.caseText, item.sha256, item.folder ?? ""]
             .contains { $0.localizedCaseInsensitiveContains(q) }
     }
 
