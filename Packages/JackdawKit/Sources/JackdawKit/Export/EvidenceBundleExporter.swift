@@ -24,6 +24,20 @@ public struct EvidenceBundleExporter: Sendable {
         self.appVersion = appVersion
     }
 
+    /// The item's record as exported. A copy's record leaves out the original's folder and
+    /// record id, keeping only its fingerprint.
+    func itemJSON(_ item: EvidenceItem) throws -> Data {
+        let data = try JSONCoding.encoder().encode(item)
+        guard item.derivedFrom != nil,
+              var object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return data }
+        object.removeValue(forKey: "folder")
+        if var derived = object["derivedFrom"] as? [String: Any] {
+            derived.removeValue(forKey: "sourceID")
+            object["derivedFrom"] = derived
+        }
+        return try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+    }
+
     /// Writes the bundle folder inside `workDirectory` and returns its URL. Each item's
     /// file is re-hashed first; a file that no longer matches its record stops the export.
     public func makeBundle(items: [EvidenceItem], in workDirectory: URL, now: Date = Date()) async throws -> URL {
@@ -51,7 +65,7 @@ public struct EvidenceBundleExporter: Sendable {
 
             var exported = item
             exported.appendCustody(CustodyEvent(.exported, at: now, detail: "Export \(bundle.lastPathComponent)"))
-            try write(JSONCoding.encoder().encode(exported), to: folder, name: "item.json", sums: &sums, prefix: folderName)
+            try write(try itemJSON(exported), to: folder, name: "item.json", sums: &sums, prefix: folderName)
 
             if let report = try? ProvenanceVerifier.verify(fileAt: source, mimeType: item.mimeType), !report.rawJSON.isEmpty {
                 try write(Data(report.rawJSON.utf8), to: folder, name: "content-credentials.json", sums: &sums, prefix: folderName)
@@ -94,7 +108,9 @@ public struct EvidenceBundleExporter: Sendable {
                 entry["derived_from_sha256"] = derived.sourceSHA256
                 entry["edit"] = derived.edit
             }
-            if let filed = item.folder { entry["filed_under"] = filed }
+            // A copy is made to be passed on: it names its original by fingerprint only, so
+            // the original's folder and record id stay behind.
+            if let filed = item.folder, item.derivedFrom == nil { entry["filed_under"] = filed }
             if item.isStarred { entry["starred"] = "yes" }
             index.append(entry)
             _ = try? await store.update(id: item.id) {
