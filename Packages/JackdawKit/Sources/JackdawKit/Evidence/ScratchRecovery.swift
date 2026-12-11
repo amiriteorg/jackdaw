@@ -16,6 +16,52 @@ public enum ScratchRecovery {
         !url.pathExtension.isEmpty && UUID(uuidString: url.deletingPathExtension().lastPathComponent) != nil
     }
 
+    /// What a finished capture needs to be queued as it was made.
+    struct Sidecar: Codable {
+        var kind: EvidenceItem.Kind
+        var format: MediaFormat
+        var context: CaptureContext
+    }
+
+    /// Where the context of a capture that could not be queued is kept, beside it.
+    public static func sidecarURL(for file: URL) -> URL {
+        file.appendingPathExtension("capture.json")
+    }
+
+    /// Moves a finished capture into the inbox. If that fails (a full disk, say), the capture
+    /// stays where it is with its context in a sidecar, so a retry queues it exactly as it
+    /// was made, and the error is rethrown for the caller to report.
+    public static func submit(file: URL, kind: EvidenceItem.Kind, format: MediaFormat, context: CaptureContext,
+                              to inbox: CaptureInbox) async throws {
+        do {
+            try await inbox.enqueue(file: file, kind: kind, format: format, context: context)
+        } catch {
+            if let data = try? JSONCoding.encoder().encode(Sidecar(kind: kind, format: format, context: context)) {
+                try? data.write(to: sidecarURL(for: file), options: .atomic)
+            }
+            throw error
+        }
+    }
+
+    /// Queues again every capture in `scratch` that could not be queued before, with the
+    /// context kept beside it. Returns the files queued.
+    @discardableResult
+    public static func retryUnqueued(in scratch: URL, to inbox: CaptureInbox) async -> [URL] {
+        let fm = FileManager.default
+        let files = (try? fm.contentsOfDirectory(at: scratch, includingPropertiesForKeys: nil)) ?? []
+        var queued: [URL] = []
+        for file in files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) where isRecording(file) {
+            let sidecar = sidecarURL(for: file)
+            guard let data = try? Data(contentsOf: sidecar),
+                  let saved = try? JSONCoding.decoder().decode(Sidecar.self, from: data) else { continue }
+            // A second pass running at the same time finds the file gone and skips it.
+            guard (try? await inbox.enqueue(file: file, kind: saved.kind, format: saved.format, context: saved.context)) != nil else { continue }
+            try? fm.removeItem(at: sidecar)
+            queued.append(file)
+        }
+        return queued
+    }
+
     /// Queues for signing, marked as recovered, the recordings in `files` (the recording
     /// folder as the last run left it). Repairs what can be repaired. `device` fills in what
     /// the capture would have said about the phone. Returns the files queued.
@@ -31,6 +77,8 @@ public enum ScratchRecovery {
                 if ["preroll", "joined"].contains(file.deletingPathExtension().pathExtension) { try? fm.removeItem(at: file) }
                 continue
             }
+            // Finished but not yet queued: `retryUnqueued` queues it with its own context.
+            if fm.fileExists(atPath: sidecarURL(for: file).path) { continue }
             let size = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
             guard size > 0 else { try? fm.removeItem(at: file); continue }
             let created = (try? file.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date()

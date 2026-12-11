@@ -50,4 +50,36 @@ struct ScratchRecoveryTests {
         #expect(!ScratchRecovery.isRecording(URL(fileURLWithPath: "/r/notes.wav")))
         #expect(!ScratchRecovery.isRecording(URL(fileURLWithPath: "/r/Temp", isDirectory: true)))
     }
+
+    @Test("A capture that could not be queued keeps its context, and is queued with it on the next pass")
+    func unqueuedKeepsContext() async throws {
+        let dir = try Fixtures.tempDirectory()
+        let scratch = dir.appendingPathComponent("Recording")
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        let inbox = try CaptureInbox(root: dir.appendingPathComponent("inbox"))
+        let file = scratch.appendingPathComponent("\(UUID().uuidString).wav")
+        try Fixtures.wav(at: file)
+        let context = CaptureContext(capturedAt: Date(timeIntervalSince1970: 1_000), deviceModel: "T", systemVersion: "1",
+                                     appVersion: "0", duration: 1, captureSettings: ["encoding": "linear PCM", "input": "test"],
+                                     markers: [0.5])
+
+        // The inbox can't take it (its folder is gone, as a full disk would refuse the move).
+        try FileManager.default.removeItem(at: inbox.root)
+        await #expect(throws: (any Error).self) {
+            try await ScratchRecovery.submit(file: file, kind: .audio, format: .wav, context: context, to: inbox)
+        }
+        #expect(FileManager.default.fileExists(atPath: file.path), "the capture must stay on disk")
+        try FileManager.default.createDirectory(at: inbox.root, withIntermediateDirectories: true)
+
+        // Launch recovery leaves it to the retry, which queues it as it was made.
+        let recovered = await ScratchRecovery.recoverInterrupted(listing(scratch), into: inbox, device: device)
+        #expect(recovered.isEmpty, "a finished capture is not an interrupted one")
+        let retried = await ScratchRecovery.retryUnqueued(in: scratch, to: inbox)
+        #expect(retried.map(\.lastPathComponent) == [file.lastPathComponent])
+        let pending = await inbox.pending()
+        #expect(pending.count == 1)
+        #expect(pending.first?.context == context)
+        #expect(!FileManager.default.fileExists(atPath: ScratchRecovery.sidecarURL(for: file).path))
+        #expect(await ScratchRecovery.retryUnqueued(in: scratch, to: inbox).isEmpty)
+    }
 }

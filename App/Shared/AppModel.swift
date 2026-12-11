@@ -120,15 +120,22 @@ final class AppModel {
     }
 
     /// Hands a finished recording to the inbox and returns at once; signing follows.
-    func submit(file: URL, kind: EvidenceItem.Kind, format: MediaFormat, context: CaptureContext) {
+    /// `queued` hears nil once the capture is safely queued, or the error if it couldn't be:
+    /// then it stays in the recording folder with its context and is queued again on the
+    /// next pass of the inbox.
+    func submit(file: URL, kind: EvidenceItem.Kind, format: MediaFormat, context: CaptureContext,
+                queued: (@MainActor (Error?) -> Void)? = nil) {
         Task {
             do {
-                try await inbox.enqueue(file: file, kind: kind, format: format, context: context)
-                pendingCount = await inbox.pending().count
-                await processInbox()
+                try await ScratchRecovery.submit(file: file, kind: kind, format: format, context: context, to: inbox)
             } catch {
-                lastSigningError = "Could not save the capture: \(error.localizedDescription)"
+                lastSigningError = "Could not queue the capture for signing: \(error.localizedDescription)"
+                queued?(error)
+                return
             }
+            queued?(nil)
+            pendingCount = await inbox.pending().count
+            await processInbox()
         }
     }
 
@@ -147,6 +154,7 @@ final class AppModel {
 
     func processInbox() async {
         await importLockedCaptures()
+        await ScratchRecovery.retryUnqueued(in: scratch, to: inbox)
         if identity == nil { await loadIdentity() }
         guard let identity, UIApplication.shared.isProtectedDataAvailable else {
             pendingCount = await inbox.pending().count

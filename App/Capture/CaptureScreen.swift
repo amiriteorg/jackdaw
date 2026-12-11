@@ -24,6 +24,8 @@ struct CaptureScreen: View {
     @State private var pinFor: Gate?
     @State private var flash = false
     @State private var error: String?
+    /// The alert's title for `error`; "Capture failed" when nil.
+    @State private var errorTitle: String?
     @State private var focus: FocusMark?
     @State private var markers: [TimeInterval] = []
     @State private var discreet = false
@@ -118,7 +120,7 @@ struct CaptureScreen: View {
         .sheet(item: Binding(get: { router.verifyURL }, set: { router.verifyURL = $0 }), onDismiss: model.cleanUpTemporaryFiles) { url in
             VerifyFileView(url: url)
         }
-        .alert("Capture failed", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+        .alert(errorTitle ?? "Capture failed", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil; errorTitle = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(error ?? "") }
         .task(id: mode) { focus = nil; await configureForMode() }
@@ -465,8 +467,8 @@ struct CaptureScreen: View {
             }
             switch result {
             case .success(let (format, settings)):
-                model.submit(file: url, kind: .photo, format: format,
-                             context: model.captureContext(at: capturedAt, location: fix, settings: settings, environment: env))
+                submit(url, kind: .photo, format: format,
+                       context: model.captureContext(at: capturedAt, location: fix, settings: settings, environment: env))
             case .failure(let failure):
                 #if DEBUG
                 print("JACKDAW-ERROR", failure)
@@ -492,13 +494,11 @@ struct CaptureScreen: View {
             let marks = markers
             switch result {
             case .success(let (duration, settings)):
-                model.submit(file: url, kind: .video, format: .quickTime,
-                             context: model.captureContext(at: capturedAt, location: fix, duration: duration, settings: settings, markers: marks, environment: env))
-                if settings["format_fallback"] != nil, CameraController.proStorageNeeded {
-                    show(toast: "Saved as HEVC · set up Pro Video Storage for ProRes")
-                } else {
-                    show(toast: "Saved \(Self.clock(duration)) · signing")
-                }
+                let saved = settings["format_fallback"] != nil && CameraController.proStorageNeeded
+                    ? "Saved as HEVC · set up Pro Video Storage for ProRes" : "Saved \(Self.clock(duration)) · signing"
+                submit(url, kind: .video, format: .quickTime,
+                       context: model.captureContext(at: capturedAt, location: fix, duration: duration, settings: settings, markers: marks, environment: env),
+                       saved: saved)
             case .failure(let failure):
                 #if DEBUG
                 print("JACKDAW-ERROR", failure)
@@ -523,9 +523,26 @@ struct CaptureScreen: View {
             duration = seconds
             settings["recovery"] = "WAV header sizes rewritten to match the samples on disk; samples untouched"
         }
-        model.submit(file: url, kind: kind, format: format,
-                     context: model.captureContext(at: capturedAt, location: fix, duration: duration, settings: settings, markers: marks, environment: env))
-        error = "The recording stopped early (\(failure.localizedDescription)). What was recorded is saved and being signed."
+        let message = "The recording stopped early (\(failure.localizedDescription)). What was recorded is saved and being signed."
+        submit(url, kind: kind, format: format,
+               context: model.captureContext(at: capturedAt, location: fix, duration: duration, settings: settings, markers: marks, environment: env),
+               saved: nil, onQueued: { error = message })
+    }
+
+    /// Hands a capture to the model. Says it is saved only once it is queued for signing, and
+    /// says so plainly if it couldn't be (it stays on the phone and is queued again later).
+    private func submit(_ url: URL, kind: EvidenceItem.Kind, format: MediaFormat, context: CaptureContext,
+                        saved: String? = nil, onQueued: (() -> Void)? = nil) {
+        model.submit(file: url, kind: kind, format: format, context: context) { failure in
+            if let failure {
+                errorTitle = "Not queued for signing"
+                error = "Saving it to the signing queue failed (\(failure.localizedDescription)). The capture is kept on this iPhone and Jackdaw will try again."
+            } else if let onQueued {
+                onQueued()
+            } else if let saved {
+                show(toast: saved)
+            }
+        }
     }
 
     private func startAudio() {
@@ -541,9 +558,9 @@ struct CaptureScreen: View {
                 let marks = markers
                 switch result {
                 case .success(let (file, duration, settings)):
-                    model.submit(file: file, kind: .audio, format: .wav,
-                                 context: model.captureContext(at: capturedAt, location: fix, duration: duration, settings: settings, markers: marks, environment: env))
-                    show(toast: "Saved \(Self.clock(duration)) · signing")
+                    submit(file, kind: .audio, format: .wav,
+                           context: model.captureContext(at: capturedAt, location: fix, duration: duration, settings: settings, markers: marks, environment: env),
+                           saved: "Saved \(Self.clock(duration)) · signing")
                 case .failure(let failure):
                     keepPartial(url, kind: .audio, format: .wav, capturedAt: capturedAt, location: fix, environment: env, markers: marks, failure: failure)
                 }
