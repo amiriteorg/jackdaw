@@ -149,23 +149,27 @@ final class JackdawUITests: XCTestCase {
         let manual = app.buttons["Manual controls"]
         XCTAssertTrue(manual.waitForExistence(timeout: 10), "no manual controls button")
         manual.tap()
-        let shutter = app.buttons["Shutter speed"]
-        XCTAssertTrue(shutter.waitForExistence(timeout: 5), "the manual controls didn't open")
-        XCTAssertTrue((shutter.value as? String ?? "").contains("automatic"))
-        shutter.tap()
-        let dial = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Automatic, '")).firstMatch
+        let chip = app.buttons["Shutter speed"]
+        XCTAssertTrue(chip.waitForExistence(timeout: 5), "the manual controls didn't open")
+        XCTAssertTrue((chip.value as? String ?? "").contains("automatic"))
+        chip.tap()
+        // The dial takes the strip's place; it names its control and says how it is set.
+        let dial = app.otherElements["Shutter speed"]
         XCTAssertTrue(dial.waitForExistence(timeout: 5), "no shutter dial")
+        XCTAssertTrue((dial.value as? String ?? "").contains("automatic"))
         dial.swipeLeft()
-        XCTAssertTrue(eventually { (shutter.value as? String ?? "").contains("set by hand") }, "the dial didn't set a speed")
+        XCTAssertTrue(eventually { (dial.value as? String ?? "").contains("set by hand") }, "the dial didn't set a speed")
         snap("manual-shutter")
+        app.buttons["All controls"].tap()
+        XCTAssertTrue(eventually { (chip.value as? String ?? "").contains("set by hand") })
         manual.tap()
         let tag = app.buttons["Manual settings on"]
         XCTAssertTrue(tag.waitForExistence(timeout: 5), "the viewfinder doesn't say a setting is manual")
         tag.tap()
-        XCTAssertTrue(shutter.waitForExistence(timeout: 5))
-        shutter.tap()
-        app.buttons["Automatic"].tap()
-        XCTAssertTrue(eventually { (shutter.value as? String ?? "").contains("automatic") }, "AUTO didn't hand it back")
+        XCTAssertTrue(chip.waitForExistence(timeout: 5))
+        chip.tap()
+        app.buttons["Automatic shutter speed"].tap()
+        XCTAssertTrue(eventually { (dial.value as? String ?? "").contains("automatic") }, "AUTO didn't hand it back")
     }
 
     /// Polls `condition` until it holds or `timeout` passes.

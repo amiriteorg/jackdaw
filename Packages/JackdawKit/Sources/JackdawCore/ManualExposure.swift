@@ -71,8 +71,12 @@ extension ManualExposure {
     /// With one set, the other follows from `metered` (the camera's own exposure when manual
     /// began), so the picture stays as bright as it was while the dial turns: shutter or ISO
     /// priority, as on a camera. Nil when neither is set (automatic exposure).
+    /// `bias` (in stops) brightens or darkens through the value that follows, as exposure
+    /// compensation does in a priority mode; with both set by hand there is none to move.
     public static func resolve(shutter: Double?, iso: Double?, metered: (duration: Double, iso: Double),
-                               durations: ClosedRange<Double>, isos: ClosedRange<Double>) -> (duration: Double, iso: Double)? {
+                               durations: ClosedRange<Double>, isos: ClosedRange<Double>,
+                               bias: Double = 0) -> (duration: Double, iso: Double)? {
+        let gain = pow(2, bias)
         switch (shutter, iso) {
         case (nil, nil):
             return nil
@@ -80,10 +84,10 @@ extension ManualExposure {
             return (min(max(shutter, durations.lowerBound), durations.upperBound), min(max(iso, isos.lowerBound), isos.upperBound))
         case let (shutter?, nil):
             let d = min(max(shutter, durations.lowerBound), durations.upperBound)
-            return (d, equivalentISO(metered.iso, fromDuration: metered.duration, toDuration: d, within: isos))
+            return (d, equivalentISO(metered.iso * gain, fromDuration: metered.duration, toDuration: d, within: isos))
         case let (nil, iso?):
             let i = min(max(iso, isos.lowerBound), isos.upperBound)
-            return (equivalentDuration(metered.duration, fromISO: metered.iso, toISO: i, within: durations), i)
+            return (equivalentDuration(metered.duration * gain, fromISO: metered.iso, toISO: i, within: durations), i)
         }
     }
 }

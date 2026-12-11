@@ -423,16 +423,29 @@ final class CameraController {
         let wasManual = next.exposureIsManual
         change(&next)
         if next.exposureIsManual, !wasManual {
-            // Shutter or ISO priority starts from the exposure the camera had chosen.
+            // Shutter or ISO priority starts from the exposure the camera had chosen, its
+            // compensation included; compensation then counts from there.
             if let readout { next.metered = .init(duration: readout.duration, iso: readout.iso) }
             exposureBias = 0
+            worker.setExposureBias(0)
         }
-        if !next.exposureIsManual { next.metered = nil }
+        if !next.exposureIsManual {
+            next.metered = nil
+            // Back to automatic: the camera's own compensation is what is shown.
+            if wasManual { worker.setExposureBias(exposureBias) }
+        }
         manual = next
+        pushManual()
+    }
+
+    /// Sends what is set by hand to the camera, resolved against the metered exposure and,
+    /// in a priority mode, the compensation.
+    private func pushManual() {
+        let next = manual
         var exposure: (duration: Double, iso: Double)?
         if let readout, let metered = next.metered {
             exposure = ManualExposure.resolve(shutter: next.shutter, iso: next.iso, metered: (metered.duration, metered.iso),
-                                              durations: readout.durations, isos: readout.isos)
+                                              durations: readout.durations, isos: readout.isos, bias: Double(exposureBias))
         }
         worker.setManual(.init(exposure: exposure, lensPosition: next.lensPosition, kelvin: next.kelvin))
         #if DEBUG
@@ -490,6 +503,13 @@ final class CameraController {
 
     func setExposureBias(_ bias: Float) {
         let clamped = min(max(bias, biasRange.lowerBound), biasRange.upperBound)
+        if manual.exposureIsManual {
+            // Priority mode: compensation moves the value that follows. Both set by hand: none.
+            guard manual.shutter == nil || manual.iso == nil else { return }
+            exposureBias = clamped
+            pushManual()
+            return
+        }
         exposureBias = clamped
         worker.setExposureBias(clamped)
     }

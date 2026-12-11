@@ -47,6 +47,18 @@ struct ManualCaptureTests {
         #expect(both.duration == 1 && both.iso == 32)
     }
 
+    @Test("Compensation in a priority mode moves the value that follows, by stops")
+    func priorityCompensation() throws {
+        let metered = (duration: 1.0 / 100, iso: 200.0)
+        let d = (1.0 / 8000)...1.0, i = 32.0...3072
+        let brighter = try #require(ManualExposure.resolve(shutter: 1.0 / 400, iso: nil, metered: metered, durations: d, isos: i, bias: 1))
+        #expect(brighter.duration == 1.0 / 400 && brighter.iso == 1600)
+        let darker = try #require(ManualExposure.resolve(shutter: nil, iso: 200, metered: metered, durations: d, isos: i, bias: -1))
+        #expect(darker.iso == 200 && darker.duration == 1.0 / 200)
+        let both = try #require(ManualExposure.resolve(shutter: 1.0 / 400, iso: 800, metered: metered, durations: d, isos: i, bias: 2))
+        #expect(both.duration == 1.0 / 400 && both.iso == 800)
+    }
+
     @Test("Focal lengths: an iPhone main lens (about 73.5° across) is 24 mm")
     func focalLengths() {
         #expect(FocalLength.label(FocalLength.equivalent(horizontalFieldOfView: 73.5)) == "24 mm")

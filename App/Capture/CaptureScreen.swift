@@ -40,6 +40,7 @@ struct CaptureScreen: View {
     @State private var focusing = false
     /// The photo just taken, shown beside the shutter at once, before it is signed.
     @State private var lastShot: UIImage?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     enum Gate: String, Identifiable { case library, settings; var id: String { rawValue } }
 
@@ -235,20 +236,29 @@ struct CaptureScreen: View {
     /// The viewfinder, with focus peaking over it while the focus dial is open, magnified
     /// while that dial turns (a loupe: the capture itself is not zoomed).
     private var loupe: some View {
-        ZStack {
-            viewfinder
-            #if DEBUG
-            if CameraController.isFake, mode != .audio { FakeScene().allowsHitTesting(false) }
-            #endif
-            if manualControl == .focus, showManual, mode == .photo { PeakingOverlay(camera: camera) }
+        GeometryReader { proxy in
+            ZStack {
+                viewfinder
+                #if DEBUG
+                if CameraController.isFake, mode != .audio { FakeScene().allowsHitTesting(false) }
+                #endif
+                if manualControl == .focus, showManual, mode == .photo { PeakingOverlay(camera: camera) }
+            }
+            // Magnified around the point last tapped, or the middle; with Reduce Motion, no
+            // zoom (peaking still shows what is sharp).
+            .scaleEffect(focusing && !reduceMotion ? 2.5 : 1, anchor: loupeAnchor(in: proxy.size))
+            .animation(.snappy(duration: 0.22), value: focusing)
         }
-        .scaleEffect(focusing ? 2.5 : 1)
-        .animation(.snappy(duration: 0.22), value: focusing)
         .clipped()
         .onChange(of: manualWants, initial: true) { _, wants in
             camera.analysis = wants.analysis
             camera.readoutLive = wants.live
         }
+    }
+
+    private func loupeAnchor(in size: CGSize) -> UnitPoint {
+        guard let point = focus?.point, size.width > 0, size.height > 0 else { return .center }
+        return UnitPoint(x: min(max(point.x / size.width, 0), 1), y: min(max(point.y / size.height, 0), 1))
     }
 
     /// What the manual controls need from the camera now.
@@ -425,9 +435,10 @@ struct CaptureScreen: View {
                 Button {
                     withAnimation(.snappy(duration: 0.28)) { showManual = true }
                 } label: {
-                    QuickTag(HUDTag("MANUAL", symbol: "dial.medium", tone: .accent))
+                    QuickTag(HUDTag(ManualPanel.summary(camera), symbol: "dial.medium", tone: .accent))
                 }
                 .accessibilityLabel("Manual settings on")
+                .accessibilityValue(ManualPanel.summary(camera))
                 .accessibilityHint("Opens the manual controls")
             }
         }
@@ -471,7 +482,9 @@ struct CaptureScreen: View {
                     }
                 })
             }
-            if !busy {
+            // While the manual controls are open, they take the mode picker's place; the
+            // MANUAL tool closes them again.
+            if !busy, !showManual {
                 ModePicker(mode: Binding(get: { router.mode }, set: { router.mode = $0 }))
             }
             HStack {
@@ -1027,12 +1040,27 @@ private struct ZoomStops: View {
             // The focal length photographers compare lenses by, for the framing now.
             if millimetres > 0 {
                 Text(FocalLength.label(millimetres))
-                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
                     .foregroundStyle(Theme.secondary)
                     .contentTransition(.numericText())
                     .accessibilityHidden(true)
             }
         }
+        // While dragging, the zoom reads large above the stops: the drag is the dial.
+        .overlay(alignment: .top) {
+            if scrubStart != nil {
+                Text("\(ZoomPlanner.label(zoom))×  \(FocalLength.label(millimetres))")
+                    .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(Theme.primary)
+                    .padding(.horizontal, 14)
+                    .frame(height: 36)
+                    .glass(Capsule(), tint: Theme.ground)
+                    .offset(y: -48)
+                    .transition(.opacity)
+                    .allowsHitTesting(false)
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: scrubStart == nil)
         .contentShape(Rectangle())
         .simultaneousGesture(DragGesture(minimumDistance: 14).onChanged { value in
             let start = scrubStart ?? zoom
@@ -1153,7 +1181,7 @@ private struct RoundTool: View {
                 Image(systemName: symbol).font(.system(size: 18, weight: .semibold))
                 Text(caption).font(.system(size: 9, weight: .bold, design: .monospaced))
             }
-            .foregroundStyle(on ? Theme.onPale : Theme.primary)
+            .foregroundStyle(on ? Theme.eye : Theme.primary)
             .frame(width: 60, height: 60)
             .modifier(RoundBacking(on: on))
         }
@@ -1166,10 +1194,14 @@ private struct RoundTool: View {
     }
 }
 
+/// Glass; when on, ringed in the eye's pale (a filled pale disc beside the shutter would
+/// compete with it).
 private struct RoundBacking: ViewModifier {
     let on: Bool
     func body(content: Content) -> some View {
-        if on { content.background(Theme.eye, in: Circle()) } else { content.glass(Circle(), interactive: true) }
+        content
+            .glass(Circle(), interactive: true)
+            .overlay { if on { Circle().strokeBorder(Theme.eye, lineWidth: 2) } }
     }
 }
 
