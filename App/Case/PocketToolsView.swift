@@ -142,7 +142,7 @@ private struct ResultRow: View {
             }
             Spacer()
             Button {
-                UIPasteboard.general.string = value
+                Clipboard.copy(value)
                 copied = true
                 Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
             } label: {
