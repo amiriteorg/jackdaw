@@ -53,6 +53,14 @@ struct LinkCleanerTests {
         #expect(LinkCleaner.clean("ftp://example.com/x") == nil)
         #expect(LinkCleaner.clean("javascript:alert(1)") == nil)
     }
+
+    @Test("A highlighted-text directive after an element id goes; the id stays")
+    func fragmentDirectiveAfterAnchor() throws {
+        let result = try #require(LinkCleaner.clean("https://example.com/p#section:~:text=hello"))
+        #expect(result.url.absoluteString == "https://example.com/p#section")
+        #expect(result.removed == ["#:~:text"])
+        #expect(LinkCleaner.clean("https://example.com/p#top:~:text=a&text=b")?.url.absoluteString == "https://example.com/p#top")
+    }
 }
 
 @Suite("Phone numbers")
@@ -234,7 +242,7 @@ struct TextRecognizerTests {
         }
         #expect(item.caseText.contains("EXIT 12"))
 
-        let exporter = EvidenceBundleExporter(store: store, signerChainPEM: identity.certificateChainPEM, appVersion: "0.1.0")
+        let exporter = EvidenceBundleExporter(store: store, appVersion: "0.1.0")
         let bundle = try await exporter.makeBundle(items: [item], in: dir.appendingPathComponent("out"))
         let sums = try String(contentsOf: bundle.appendingPathComponent("SHA256SUMS"), encoding: .utf8)
         let line = try #require(sums.split(separator: "\n").first { $0.hasSuffix("recognized-text.txt") })

@@ -62,9 +62,19 @@ public actor EvidenceStore {
     private nonisolated var chainURL: URL { root.appendingPathComponent("sequence.json") }
 
     /// The link for the next capture to be signed. Call `advanceSequence` once it is stored.
-    public func nextSequenceLink() -> SequenceLink {
-        let state = (try? Data(contentsOf: chainURL)).flatMap { try? JSONDecoder().decode(ChainState.self, from: $0) }
-            ?? ChainState(lastNumber: 0, lastSHA256: nil)
+    ///
+    /// A record that exists but can't be read (locked by data protection, or damaged) throws,
+    /// so the capture waits in the inbox rather than restarting the count at 1. A missing
+    /// record is rebuilt from the highest-numbered signed capture.
+    public func nextSequenceLink() throws -> SequenceLink {
+        let state: ChainState
+        if FileManager.default.fileExists(atPath: chainURL.path) {
+            state = try JSONDecoder().decode(ChainState.self, from: Data(contentsOf: chainURL))
+        } else if let last = try all().filter({ $0.sequence != nil }).max(by: { $0.sequence!.number < $1.sequence!.number }) {
+            state = ChainState(lastNumber: last.sequence!.number, lastSHA256: last.sha256)
+        } else {
+            state = ChainState(lastNumber: 0, lastSHA256: nil)
+        }
         return SequenceLink(number: state.lastNumber + 1, previousSHA256: state.lastSHA256)
     }
 

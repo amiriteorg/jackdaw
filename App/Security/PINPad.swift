@@ -37,7 +37,8 @@ struct PINPad: View {
                     .focused($focused)
                     .frame(width: 1, height: 1).opacity(0.01)
                     .accessibilityLabel("PIN")
-                    .onChange(of: pin) { _, value in pin = String(value.filter(\.isNumber).prefix(12)) }
+                    // Digits only, of any script; the check reads them as 0–9.
+                    .onChange(of: pin) { _, value in pin = String(value.filter { PINLock.normalized(String($0)) != nil }.prefix(12)) }
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     let until = retryAt()
                     VStack(spacing: 12) {
@@ -140,7 +141,7 @@ struct NewPINView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
-                        guard first.count >= 4, first.count <= 12, first.allSatisfy(\.isNumber) else {
+                        guard first.count >= 4, first.count <= 12, PINLock.normalized(first) != nil else {
                             error = "Use 4 to 12 digits."; return
                         }
                         guard first == second else { error = "The PINs don't match."; return }

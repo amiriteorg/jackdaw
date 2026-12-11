@@ -16,6 +16,8 @@ struct EvidenceDetailView: View {
     @State private var exportURL: URL?
     @State private var exporting = false
     @State private var exportError: String?
+    /// A clean copy that couldn't be made: its own alert, since nothing was exported.
+    @State private var cleanCopyError: String?
     @State private var playback: PlayerModel?
     @State private var peaks: [Float] = []
     @State private var facts: [(String, String)] = []
@@ -93,11 +95,15 @@ struct EvidenceDetailView: View {
                             Label("Share clean copy", systemImage: "eye.slash")
                         }
                         .disabled(makingClean)
-                        Button { shareOriginal = model.mediaURL(for: item) } label: {
-                            Label("Share original file", systemImage: "doc")
-                        }
-                        Button { Task { await export(item) } } label: {
-                            Label("Export signed copy (zip)", systemImage: "archivebox")
+                        Section {
+                            Button { shareOriginal = model.mediaURL(for: item) } label: {
+                                Label("Share original file", systemImage: "doc")
+                            }
+                            Button { Task { await export(item) } } label: {
+                                Label("Export signed copy (zip)", systemImage: "archivebox")
+                            }
+                        } header: {
+                            Text("Send these as files (AirDrop, Files, Mail). Messaging and social apps often re-encode media and drop its credentials.")
                         }
                         if item.kind == .photo {
                             Divider()
@@ -118,6 +124,9 @@ struct EvidenceDetailView: View {
             .alert("Export failed", isPresented: Binding(get: { exportError != nil }, set: { if !$0 { exportError = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: { Text(exportError ?? "") }
+            .alert("Couldn't make a clean copy", isPresented: Binding(get: { cleanCopyError != nil }, set: { if !$0 { cleanCopyError = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: { Text(cleanCopyError ?? "") }
             .task {
                 notes = item.notes
                 let url = model.mediaURL(for: item)
@@ -456,7 +465,7 @@ struct EvidenceDetailView: View {
             savedCopy = copy.id
             shareOriginal = model.mediaURL(for: copy)
         } catch {
-            exportError = error.localizedDescription
+            cleanCopyError = error.localizedDescription
         }
     }
 
@@ -563,12 +572,15 @@ struct EvidenceDetailView: View {
         guard let report, let verdict else { return "Checking the signature and the file's hash…" }
         if case .unchecked(let reason) = verdict { return reason }
         if currentHash != item.sha256 { return "The file's SHA-256 no longer matches the one recorded at capture." }
+        let coverage = SigningCoverage(signedSettings: report.signedCaptureSettings).note
         if item.derivedFrom != nil, report.state == .valid || report.state == .trusted {
             return "Unchanged since this copy was made and signed. It names the original only by fingerprint and carries none of its details."
         }
         switch report.state {
         case .trusted: return "Content Credentials valid; the signer is on a trust list."
-        case .valid: return "Unchanged since capture. Signed with this device's own certificate, which validators show as not on a trust list."
+        case .valid:
+            let signer = "Signed with this device's own certificate, which validators show as not on a trust list."
+            return (coverage ?? "Unchanged since capture.") + " " + signer
         case .invalid: return "The C2PA signature or content hashes do not match the file."
         case .missing: return "No Content Credentials found in the file."
         }
@@ -667,13 +679,14 @@ struct EvidenceDetailView: View {
 /// Intact / altered / checking, as a coloured dot and word.
 struct StateBadge: View {
     enum State {
-        case intact, altered, unchecked, unknown
+        case intact, altered, unchecked, changedBeforeSigning, unknown
 
         init(_ verdict: IntegrityVerdict) {
             switch verdict {
             case .intact: self = .intact
             case .altered: self = .altered
             case .unchecked: self = .unchecked
+            case .changedBeforeSigning: self = .changedBeforeSigning
             }
         }
     }
@@ -699,6 +712,7 @@ struct StateBadge: View {
         case .intact: "INTACT"
         case .altered: "ALTERED"
         case .unchecked: "CAN'T CHECK"
+        case .changedBeforeSigning: "CHANGED BEFORE SIGNING"
         case .unknown: "CHECKING"
         }
     }
@@ -707,7 +721,7 @@ struct StateBadge: View {
         switch state {
         case .intact: Theme.intact
         case .altered: Theme.live
-        case .unchecked: Theme.attention
+        case .unchecked, .changedBeforeSigning: Theme.attention
         case .unknown: Theme.secondary
         }
     }

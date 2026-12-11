@@ -14,7 +14,9 @@ public enum LockedCaptureImporter {
     ///
     /// Media with no record (the extension was ended, or the recording failed, before it
     /// wrote one) is imported too, once untouched for `settle` seconds, marked as having no
-    /// capture-time hash. `device` fills in what a record would have said about the phone.
+    /// capture-time hash. Its format is read from its bytes, not its name; a file whose bytes
+    /// are no capture format is left alone. `device` fills in what a record would have said
+    /// about the phone.
     public static func importAll(from folder: URL, into inbox: CaptureInbox,
                                  device: (model: String, system: String, app: String) = ("unknown", "unknown", "unknown"),
                                  settle: TimeInterval = 30, now: Date = Date()) async -> [Imported] {
@@ -53,7 +55,7 @@ public enum LockedCaptureImporter {
         let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey, .creationDateKey]
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys)) ?? []
         for media in files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) where !named.contains(media.lastPathComponent) {
-            guard let (kind, format) = Self.kind(of: media),
+            guard let (kind, format) = MediaFormat.sniff(fileAt: media),
                   let values = try? media.resourceValues(forKeys: Set(keys)),
                   (values.fileSize ?? 0) > 0,
                   let modified = values.contentModificationDate,
@@ -74,15 +76,5 @@ public enum LockedCaptureImporter {
             }
         }
         return imported
-    }
-
-    private static func kind(of url: URL) -> (EvidenceItem.Kind, MediaFormat)? {
-        switch url.pathExtension.lowercased() {
-        case "mov": (.video, .quickTime)
-        case "jpg": (.photo, .jpeg)
-        case "dng": (.photo, .dng)
-        case "wav": (.audio, .wav)
-        default: nil
-        }
     }
 }

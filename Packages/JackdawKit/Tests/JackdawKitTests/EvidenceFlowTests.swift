@@ -39,10 +39,23 @@ struct EvidenceFlowTests {
         #expect(try await store.all().count == 1)
     }
 
+    @Test("A capture made with a folder chosen is filed there, and the folder name isn't signed into it")
+    func captureIntoFolder() async throws {
+        let raw = dir.appendingPathComponent("capture-folder.wav")
+        try Fixtures.wav(at: raw)
+        var context = CaptureContext(capturedAt: Date(), deviceModel: "Test", systemVersion: "1", appVersion: "0.1.0", duration: 1)
+        context.folder = "Flat 3 move-in"
+        let item = try await ingestor.ingest(unsignedFile: raw, kind: .audio, format: .wav, context: context)
+        #expect(item.folder == "Flat 3 move-in")
+        let report = try ProvenanceVerifier.verify(fileAt: store.mediaURL(for: item), mimeType: item.mimeType)
+        #expect(report.isIntact)
+        #expect(!report.rawJSON.contains("Flat 3"))
+    }
+
     @Test("Export bundle has a checkable SHA256SUMS and logs the export")
     func export() async throws {
         let item = try await capture()
-        let exporter = EvidenceBundleExporter(store: store, signerChainPEM: identity.certificateChainPEM, appVersion: "0.1.0")
+        let exporter = EvidenceBundleExporter(store: store, appVersion: "0.1.0")
         let bundle = try await exporter.makeBundle(items: [item], in: dir.appendingPathComponent("out"))
 
         let sums = try String(contentsOf: bundle.appendingPathComponent("SHA256SUMS"), encoding: .utf8)
@@ -63,6 +76,61 @@ struct EvidenceFlowTests {
         #expect(updated.custody.last?.action == .exported)
     }
 
+    @Test("The export carries the certificates that signed its files, not the phone's current one")
+    func exportCarriesSigningChain() async throws {
+        let item = try await capture()
+        // Later the phone reissues its certificate, with a name, for the same key.
+        let named = SigningIdentity.SubjectInfo(commonName: "Real Name", organization: "Org", country: "GB")
+        let reissued = try SigningIdentity.makeCertificateChain(for: identity.privateKey, subject: named)
+        let exporter = EvidenceBundleExporter(store: store, appVersion: "0.1.0")
+        let bundle = try await exporter.makeBundle(items: [item], in: dir.appendingPathComponent("out"))
+        let pem = try String(contentsOf: bundle.appendingPathComponent("signer-chain.pem"), encoding: .utf8)
+        let signedWith = SigningIdentity.pemBlocks(identity.certificateChainPEM)
+        let current = SigningIdentity.pemBlocks(reissued)
+        #expect(SigningIdentity.pemBlocks(pem) == signedWith)
+        #expect(!SigningIdentity.pemBlocks(pem).contains(current[0]))
+    }
+
+    @Test("The export explains itself to someone without the app: key fingerprint, Windows command, a table")
+    func exportForRecipients() async throws {
+        let item = try await capture()
+        let bundle = try await EvidenceBundleExporter(store: store, appVersion: "0.1.0")
+            .makeBundle(items: [item], in: dir.appendingPathComponent("out"))
+        let readme = try String(contentsOf: bundle.appendingPathComponent("README.txt"), encoding: .utf8)
+        // SHA-256 of the signing key's SubjectPublicKeyInfo, as openssl prints it.
+        let spki = Data([0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08,
+                         0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00]) + (identity.publicKeyData ?? Data())
+        let fingerprint = Hashing.sha256Hex(of: spki)
+        #expect(readme.contains(fingerprint))
+        #expect(readme.contains("certutil -hashfile"))
+        let csv = try String(contentsOf: bundle.appendingPathComponent("proof.csv"), encoding: .utf8)
+        let rows = csv.split(separator: "\n")
+        #expect(rows.count == 2)
+        #expect(rows.first?.hasPrefix("folder,file,kind,captured_utc,sha256") == true)
+        #expect(rows.last?.contains(item.sha256) == true)
+        #expect(rows.last?.contains(fingerprint) == true)
+        let sums = try String(contentsOf: bundle.appendingPathComponent("SHA256SUMS"), encoding: .utf8)
+        #expect(sums.contains("proof.csv"))
+    }
+
+    @Test("An unreadable sequence record stops signing instead of restarting the count at 1")
+    func unreadableSequence() async throws {
+        _ = try await capture()
+        _ = try await capture()
+        try Data("not json".utf8).write(to: dir.appendingPathComponent("store/sequence.json"))
+        await #expect(throws: (any Error).self) { try await store.nextSequenceLink() }
+    }
+
+    @Test("A lost sequence record is rebuilt from the signed captures")
+    func lostSequence() async throws {
+        _ = try await capture()
+        let second = try await capture()
+        try FileManager.default.removeItem(at: dir.appendingPathComponent("store/sequence.json"))
+        let next = try await store.nextSequenceLink()
+        #expect(next.number == 3)
+        #expect(next.previousSHA256 == second.sha256)
+    }
+
     @Test("Export refuses a file that changed after capture")
     func exportDetectsChange() async throws {
         let item = try await capture()
@@ -71,7 +139,7 @@ struct EvidenceFlowTests {
         bytes[bytes.count - 10] ^= 0x01
         try bytes.write(to: url)
 
-        let exporter = EvidenceBundleExporter(store: store, signerChainPEM: identity.certificateChainPEM, appVersion: "0.1.0")
+        let exporter = EvidenceBundleExporter(store: store, appVersion: "0.1.0")
         await #expect(throws: EvidenceStoreError.self) {
             _ = try await exporter.makeBundle(items: [item], in: dir.appendingPathComponent("out"))
         }

@@ -23,18 +23,23 @@ final class AudioRecorder: NSObject {
     private var settingsDescription: [String: String] = [:]
     /// Between the shutter and the recorder running (permission and session set-up await),
     /// so a second tap can't start a second recorder.
-    private var starting = false
+    private(set) var isStarting = false
     /// Calls and other audio interruptions during this recording.
     private var interruptions = 0
     /// The file's own length, read just before stopping (the recorder resets it to 0).
     private var recordedSeconds: TimeInterval?
-    private var interruptionObserver: NSObjectProtocol?
+    /// Interruptions and media-services resets, while recording.
+    private var sessionObservers: [NSObjectProtocol] = []
     /// Listening before the button is pressed (Settings › Pre-roll), when armed.
     private var preRoll: PreRoll?
     /// The pre-roll written for this recording, joined in front of it when it stops.
     private var preRollFile: (url: URL, seconds: TimeInterval)?
     /// True while the pre-roll is listening.
     private(set) var isPreRolling = false
+
+    #if DEBUG
+    static let debugMediaReset = Notification.Name("JackdawDebugMediaServicesReset")
+    #endif
 
     static let sampleRate = 48_000.0
     static let bitDepth = 24
@@ -61,7 +66,7 @@ final class AudioRecorder: NSObject {
     /// Starts keeping the last `seconds` in memory. Only with microphone permission already
     /// given: arming never asks.
     func armPreRoll(seconds: Double) {
-        guard !isRecording, !starting, preRoll == nil, AVAudioApplication.shared.recordPermission == .granted else { return }
+        guard !isRecording, !isStarting, preRoll == nil, AVAudioApplication.shared.recordPermission == .granted else { return }
         do {
             _ = try Self.configureSession()
             let roll = PreRoll(seconds: seconds)
@@ -77,15 +82,15 @@ final class AudioRecorder: NSObject {
         preRoll?.stop()
         preRoll = nil
         isPreRolling = false
-        if !isRecording, !starting {
+        if !isRecording, !isStarting {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
     }
 
     func start(to url: URL, completion: @escaping (Result<(URL, TimeInterval, [String: String]), Error>) -> Void) async {
-        guard !isRecording, !starting else { return }
-        starting = true
-        defer { starting = false }
+        guard !isRecording, !isStarting else { return }
+        isStarting = true
+        defer { isStarting = false }
         guard await AVAudioApplication.requestRecordPermission() else {
             completion(.failure(RecorderError.permissionDenied))
             return
@@ -98,7 +103,7 @@ final class AudioRecorder: NSObject {
             preRoll = nil
             isPreRolling = false
             if !samples.isEmpty, rate == Self.sampleRate {
-                let file = url.deletingPathExtension().appendingPathExtension("preroll.wav")
+                let file = Self.tempURL(for: url, suffix: "preroll")
                 if (try? PreRoll.write(samples, sampleRate: rate, to: file, settings: Self.fileSettings)) != nil {
                     preRollFile = (file, Double(samples.count) / rate)
                 }
@@ -130,6 +135,17 @@ final class AudioRecorder: NSObject {
             isRecording = true
             startMetering()
             observeInterruptions()
+            #if DEBUG
+            // UI tests: iOS resetting its media services mid-recording, which the Simulator
+            // can't be made to do. (Posting the system's own notice hangs AVFoundation, which
+            // also listens for it, so a stand-in notice goes to the same handler.)
+            if ProcessInfo.processInfo.arguments.contains("-JackdawUITestMediaReset") {
+                Task {
+                    try? await Task.sleep(for: .seconds(2))
+                    NotificationCenter.default.post(name: Self.debugMediaReset, object: nil)
+                }
+            }
+            #endif
         } catch {
             if let file = preRollFile?.url { try? FileManager.default.removeItem(at: file) }
             preRollFile = nil
@@ -159,9 +175,19 @@ final class AudioRecorder: NSObject {
 
     /// A call (or another app taking the audio session) pauses the recorder, and it does not
     /// resume by itself. Resume when the interruption ends, and note it in the signed
-    /// settings, so the file says it has a gap.
+    /// settings, so the file says it has a gap. If it can't resume, or iOS resets its media
+    /// services (the recorder is gone then), end the recording and keep what was written.
     private func observeInterruptions() {
-        interruptionObserver = NotificationCenter.default.addObserver(
+        let center = NotificationCenter.default
+        let reset: @Sendable (Notification) -> Void = { [weak self] _ in
+            MainActor.assumeIsolated { self?.endEarly(.mediaServicesReset, fileClosed: false) }
+        }
+        sessionObservers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification,
+                                                   object: AVAudioSession.sharedInstance(), queue: .main, using: reset))
+        #if DEBUG
+        sessionObservers.append(center.addObserver(forName: Self.debugMediaReset, object: nil, queue: .main, using: reset))
+        #endif
+        sessionObservers.append(center.addObserver(
             forName: AVAudioSession.interruptionNotification, object: AVAudioSession.sharedInstance(), queue: .main
         ) { [weak self] note in
             let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
@@ -174,12 +200,29 @@ final class AudioRecorder: NSObject {
                     self.settingsDescription["interruptions"] = "\(self.interruptions) (recording paused, e.g. by a call; the file has no audio for those spans)"
                 case .ended:
                     self.isInterrupted = false
-                    try? AVAudioSession.sharedInstance().setActive(true)
-                    if !recorder.isRecording { _ = recorder.record() }
+                    let active = (try? AVAudioSession.sharedInstance().setActive(true)) != nil
+                    if !active || !(recorder.isRecording || recorder.record()) {
+                        self.endEarly(.couldNotResume, fileClosed: true)
+                    }
                 default: break
                 }
             }
+        })
+    }
+
+    /// Ends a recording the recorder can't continue. `fileClosed`: stop the recorder so it
+    /// writes a whole file (it is still usable); otherwise it is gone and the file is taken
+    /// as it is on disk.
+    private func endEarly(_ reason: RecorderError, fileClosed: Bool) {
+        guard let recorder else { return }
+        recorder.delegate = nil
+        if fileClosed {
+            recordedSeconds = recorder.currentTime
+            recorder.stop()
+        } else {
+            recordedSeconds = nil
         }
+        finish(successfully: false, error: reason, keepPreRoll: fileClosed)
     }
 
     private func startMetering() {
@@ -195,13 +238,14 @@ final class AudioRecorder: NSObject {
         }
     }
 
-    private func finish(successfully: Bool, error: Error?) {
+    /// `keepPreRoll`: join the pre-roll even though the recording ended badly (its file is whole).
+    private func finish(successfully: Bool, error: Error?, keepPreRoll: Bool = false) {
         meterTask?.cancel()
         let url = recorder?.url
         // The file's length, not the wall clock: they differ after an interruption.
         var duration = recordedSeconds ?? startedAt.map { Date().timeIntervalSince($0) } ?? 0
-        if let interruptionObserver { NotificationCenter.default.removeObserver(interruptionObserver) }
-        interruptionObserver = nil
+        sessionObservers.forEach(NotificationCenter.default.removeObserver)
+        sessionObservers = []
         recorder = nil
         isRecording = false
         isInterrupted = false
@@ -212,20 +256,31 @@ final class AudioRecorder: NSObject {
         self.completion = nil
         if let (file, seconds) = preRollFile {
             preRollFile = nil
-            if successfully, let url { duration = joinPreRoll(file, seconds: seconds, to: url) ?? duration }
+            if successfully || keepPreRoll, let url { duration = joinPreRoll(file, seconds: seconds, to: url) ?? duration }
             try? FileManager.default.removeItem(at: file)
         }
         if successfully, let url {
             completion?(.success((url, duration, settingsDescription)))
         } else {
-            completion?(.failure(error ?? RecorderError.stoppedEarly))
+            // With the settings it was recorded with, so a partial is signed with them.
+            let reason = (error ?? RecorderError.stoppedEarly).localizedDescription
+            completion?(.failure(RecordingEndedEarly(reason: reason, settings: settingsDescription)))
         }
+    }
+
+    /// A file made on the way to the recording at `url`, kept apart from the recordings so
+    /// launch recovery never takes it for one.
+    private static func tempURL(for url: URL, suffix: String) -> URL {
+        let folder = ScratchRecovery.tempFolder(in: url.deletingLastPathComponent())
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder.appendingPathComponent(url.deletingPathExtension().lastPathComponent)
+            .appendingPathExtension("\(suffix).wav")
     }
 
     /// Puts the pre-roll in front of the recording, in place. Returns the joined length, or
     /// nil (recording kept as it was) if the join failed.
     private func joinPreRoll(_ file: URL, seconds: TimeInterval, to url: URL) -> TimeInterval? {
-        let joined = url.deletingPathExtension().appendingPathExtension("joined.wav")
+        let joined = Self.tempURL(for: url, suffix: "joined")
         do {
             let length = try AudioEditor.joinWAV(file, url, to: joined)
             _ = try FileManager.default.replaceItemAt(url, withItemAt: joined)
@@ -239,9 +294,11 @@ final class AudioRecorder: NSObject {
     }
 
     enum RecorderError: LocalizedError {
-        case permissionDenied, couldNotStart, stoppedEarly
+        case permissionDenied, couldNotStart, stoppedEarly, couldNotResume, mediaServicesReset
         var errorDescription: String? {
             switch self {
+            case .couldNotResume: "the recording could not resume after an interruption"
+            case .mediaServicesReset: "iOS reset its audio services"
             case .permissionDenied: "Microphone access is off. Turn it on in Settings › Jackdaw."
             case .couldNotStart: "The recording could not start."
             case .stoppedEarly: "The recorder stopped unexpectedly."

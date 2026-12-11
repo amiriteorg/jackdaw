@@ -6,8 +6,9 @@ import Security
 ///
 /// The private key is a permanent keychain item, created in the Secure Enclave when the
 /// hardware has one, usable only while the device is unlocked, and never synced or
-/// backed up (`ThisDeviceOnly`). The certificate chain is public data and sits in a file
-/// next to the evidence store.
+/// backed up (`ThisDeviceOnly`). The certificate chain and the subject it names sit in files
+/// next to the evidence store, with the same `completeUnlessOpen` protection: the subject
+/// can name the journalist.
 public struct IdentityStore: Sendable {
     public let keyTag: String
     public let directory: URL
@@ -24,19 +25,24 @@ public struct IdentityStore: Sendable {
     /// is reissued when `subject` differs from the one it was issued for; the key is kept.
     public func loadOrCreate(subject: SigningIdentity.SubjectInfo) throws -> SigningIdentity {
         let (key, hardware) = try loadOrCreateKey()
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                attributes: EvidenceStore.protection)
 
         let storedSubject = (try? Data(contentsOf: subjectURL))
             .flatMap { try? JSONDecoder().decode(SigningIdentity.SubjectInfo.self, from: $0) }
         if storedSubject == subject,
            let chain = try? String(contentsOf: chainURL, encoding: .utf8),
            Self.chain(chain, matches: key) {
+            // Files written by earlier versions had the default, weaker protection.
+            if let protection = EvidenceStore.protection {
+                for url in [chainURL, subjectURL] { try? FileManager.default.setAttributes(protection, ofItemAtPath: url.path) }
+            }
             return SigningIdentity(privateKey: key, certificateChainPEM: chain, isHardwareBacked: hardware)
         }
 
         let chain = try SigningIdentity.makeCertificateChain(for: key, subject: subject)
-        try chain.write(to: chainURL, atomically: true, encoding: .utf8)
-        try JSONEncoder().encode(subject).write(to: subjectURL, options: .atomic)
+        try Data(chain.utf8).write(to: chainURL, options: EvidenceStore.writeOptions)
+        try JSONEncoder().encode(subject).write(to: subjectURL, options: EvidenceStore.writeOptions)
         return SigningIdentity(privateKey: key, certificateChainPEM: chain, isHardwareBacked: hardware)
     }
 

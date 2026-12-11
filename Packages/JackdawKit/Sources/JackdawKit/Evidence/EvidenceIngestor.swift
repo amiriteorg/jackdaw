@@ -13,8 +13,10 @@ public struct EvidenceIngestor: Sendable {
         self.signer = signer
     }
 
-    public func ingest(unsignedFile: URL, kind: EvidenceItem.Kind, format: MediaFormat, context: CaptureContext) async throws -> EvidenceItem {
-        let id = UUID()
+    /// `id` is the queue entry's id when signing from the inbox, so a capture signed just
+    /// before the app stopped is recognised and not signed again.
+    public func ingest(unsignedFile: URL, kind: EvidenceItem.Kind, format: MediaFormat, context: CaptureContext,
+                       id: UUID = UUID()) async throws -> EvidenceItem {
         let stamp = context.capturedAt.formatted(
             Date.VerbatimFormatStyle(
                 format: "\(year: .defaultDigits)\(month: .twoDigits)\(day: .twoDigits)-\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased))\(minute: .twoDigits)\(second: .twoDigits)",
@@ -34,7 +36,7 @@ public struct EvidenceIngestor: Sendable {
                     signingContext.audioChunkHashes = hashes
                 }
             }
-            let link = await store.nextSequenceLink()
+            let link = try await store.nextSequenceLink()
             let manifest = try ManifestFactory.manifestJSON(kind: kind, format: format, title: title, context: signingContext, sequence: link)
             let outcome = try signer.sign(
                 source: unsignedFile, destination: destination, mimeType: format.mimeType, manifestJSON: manifest
@@ -74,13 +76,16 @@ public struct EvidenceIngestor: Sendable {
                     manifestLabel: report?.activeManifestLabel
                 ),
                 title: title,
+                folder: signingContext.folder.flatMap { $0.isEmpty ? nil : $0 },
                 custody: custody
             )
             try await store.save(item)
             try await store.advanceSequence(to: link.number, sha256: sha)
             try? FileManager.default.removeItem(at: unsignedFile)
             // Return the record as stored, so callers see exactly what is on disk.
-            return try await store.item(id: id) ?? item
+            // Saved and signed: a failed re-read must not take the catch below, which
+            // deletes the folder holding the only signed copy.
+            return (try? await store.item(id: id)) ?? item
         } catch {
             try? FileManager.default.removeItem(at: dir)
             throw error
@@ -137,7 +142,9 @@ public struct EvidenceIngestor: Sendable {
             )
             try await store.save(item)
             try? FileManager.default.removeItem(at: unsignedFile)
-            return try await store.item(id: id) ?? item
+            // Saved and signed: a failed re-read must not take the catch below, which
+            // deletes the folder holding the only signed copy.
+            return (try? await store.item(id: id)) ?? item
         } catch {
             try? FileManager.default.removeItem(at: dir)
             throw error

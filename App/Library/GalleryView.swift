@@ -118,8 +118,12 @@ struct GalleryView: View {
                     Button { Task { await shareClean(item) } } label: {
                         Label("Clean copy (no location or device)", systemImage: "eye.slash")
                     }
-                    Button { shareURL = model.mediaURL(for: item) } label: { Label("Original file", systemImage: "doc") }
-                    Button { Task { await export(item) } } label: { Label("Signed bundle (zip)", systemImage: "archivebox") }
+                    Section {
+                        Button { shareURL = model.mediaURL(for: item) } label: { Label("Original file", systemImage: "doc") }
+                        Button { Task { await export(item) } } label: { Label("Signed bundle (zip)", systemImage: "archivebox") }
+                    } header: {
+                        Text("Send these as files (AirDrop, Files, Mail). Messaging and social apps often re-encode media and drop its credentials.")
+                    }
                 } label: {
                     BarIcon(symbol: exporting ? "hourglass" : "square.and.arrow.up", label: "Share")
                 }
@@ -514,6 +518,10 @@ private struct BarIcon: View {
         .foregroundStyle(Theme.primary)
         .frame(width: 56, height: 44)
         .contentShape(Rectangle())
+        .accessibilityShowsLargeContentViewer {
+            Image(systemName: symbol)
+            Text(label)
+        }
     }
 }
 

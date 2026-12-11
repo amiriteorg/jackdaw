@@ -99,6 +99,47 @@ final class JackdawUITests: XCTestCase {
         snap("detail-lower")
     }
 
+    /// A folder chosen for new captures files them as they are made, and the viewfinder
+    /// shows where they go.
+    func testCapturesGoIntoTheChosenFolder() {
+        app.buttons["Settings"].tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        app.buttons["New folder for captures…"].tap()
+        let name = app.alerts.textFields.firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.typeText("Flat 3")
+        app.alerts.buttons["Use"].tap()
+        app.buttons["Done"].tap()
+        let tag = app.buttons["Filing new captures in Flat 3"]
+        XCTAssertTrue(tag.waitForExistence(timeout: 5), "the viewfinder doesn't show the folder")
+        snap("capture-folder")
+        recordAudio(seconds: 2)
+        openLibrary()
+        _ = waitForSignedItem()
+        let chip = app.buttons["Flat 3"]
+        XCTAssertTrue(chip.waitForExistence(timeout: 5), "the recording wasn't filed in the folder")
+        chip.tap()
+        XCTAssertTrue(waitForSignedItem(timeout: 5).exists, "the folder is empty")
+    }
+
+    /// The first launch explains, once, what happens to a capture; Start goes to the camera.
+    func testFirstLaunchExplainsOnce() {
+        app.terminate()
+        app.launchArguments = ["-JackdawUITestReset", "-JackdawShowIntro"]
+        app.launch()
+        let start = app.buttons["Start"]
+        XCTAssertTrue(start.waitForExistence(timeout: 10), "no first-run screen")
+        XCTAssertTrue(app.staticTexts["Signed when taken"].exists)
+        snap("intro")
+        start.tap()
+        XCTAssertTrue(app.buttons["Take photo"].waitForExistence(timeout: 5), "Start didn't lead to the camera")
+        app.terminate()
+        app.launchArguments = ["-JackdawShowIntro"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Take photo"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Start"].exists, "the first-run screen came back")
+    }
+
     func testGridOpensItems() {
         recordAudio(seconds: 2)
         openLibrary()
@@ -407,6 +448,106 @@ final class JackdawUITests: XCTestCase {
         snap("recovered-history")
     }
 
+    func testRecordingCutOffByAMediaServicesResetIsKeptAndSaysSo() {
+        // iOS resets its media services mid-recording (`-JackdawUITestMediaReset` posts the
+        // notice 2 s in): the recorder is gone, so the recording must end, not show as running.
+        app.terminate()
+        app.launchArguments = ["-JackdawUITestReset", "-JackdawUITestMediaReset"]
+        app.launch()
+        app.buttons["AUDIO"].tap()
+        app.buttons["Record"].tap()
+        app.tap()
+        XCTAssertTrue(app.buttons["Stop"].waitForExistence(timeout: 10), "recording did not start")
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 10), "the recording did not end when media services were reset")
+        // What was recorded is kept: the title says it stopped, not that the capture failed.
+        let alert = app.alerts["Recording stopped"]
+        XCTAssertTrue(alert.exists, "the alert is titled \(app.alerts.firstMatch.label)")
+        snap("media-reset-alert")
+        alert.buttons.firstMatch.tap()
+        XCTAssertTrue(app.buttons["Record"].waitForExistence(timeout: 5), "the dictaphone still shows as recording")
+
+        openLibrary()
+        waitForSignedItem().tap()
+        XCTAssertTrue(intactBadge.waitForExistence(timeout: 10), "the partial recording did not verify")
+        let ended = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'recording stopped early'")).firstMatch
+        for _ in 0..<8 where !ended.exists { app.swipeUp() }
+        snap("media-reset-detail")
+        XCTAssertTrue(ended.exists, "the file does not say how it ended")
+        // And it keeps the settings it was recorded with, not only how it ended.
+        let encoding = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'linear PCM'")).firstMatch
+        for _ in 0..<4 where !encoding.exists { app.swipeDown() }
+        XCTAssertTrue(encoding.exists, "the partial recording lost its capture settings")
+    }
+
+    func testShutterWithTheCameraOffSaysWhy() {
+        app.terminate()
+        app.resetAuthorizationStatus(for: .camera)
+        addTeardownBlock { [app] in app?.resetAuthorizationStatus(for: .camera) }
+        app.launchArguments = ["-JackdawUITestReset"]
+        app.launch()
+        // Answer the camera prompt with no, before the permissions monitor can say yes.
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let deny = springboard.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Don'")).firstMatch
+        XCTAssertTrue(deny.waitForExistence(timeout: 10), "no camera prompt")
+        deny.tap()
+        let off = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Camera access is off'")).firstMatch
+        XCTAssertTrue(off.waitForExistence(timeout: 5), "the viewfinder does not say the camera is off")
+
+        app.buttons["Take photo"].tap()
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 10), "the shutter said nothing")
+        snap("camera-off-shutter")
+        let why = alert.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Camera access is off'")).firstMatch
+        XCTAssertTrue(why.exists, "the shutter did not say the camera is off")
+        alert.buttons.firstMatch.tap()
+        XCTAssertTrue(off.waitForExistence(timeout: 5), "the viewfinder lost the reason the camera is off")
+    }
+
+    func testDiscreetModeReadsAsOneControl() {
+        app.buttons["AUDIO"].tap()
+        app.buttons["Record"].tap()
+        app.tap()
+        XCTAssertTrue(app.buttons["Discreet mode"].waitForExistence(timeout: 10), "recording did not start")
+        app.buttons["Discreet mode"].tap()
+        // VoiceOver hears one thing: what the dark screen is and that it brings the controls back.
+        let cover = app.buttons["Screen dark, still recording"]
+        XCTAssertTrue(cover.waitForExistence(timeout: 5), "the dark screen has no clear label")
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Discreet mode.'")).count, 0,
+                       "the dark screen carries a second, conflicting label")
+        snap("discreet")
+        cover.doubleTap()
+        XCTAssertTrue(app.buttons["Stop"].waitForExistence(timeout: 5), "double tap did not bring the controls back")
+        app.buttons["Stop"].tap()
+    }
+
+    func testVideoWithTheMicrophoneOffSaysNoSound() {
+        app.terminate()
+        app.resetAuthorizationStatus(for: .microphone)
+        addTeardownBlock { [app] in app?.resetAuthorizationStatus(for: .microphone) }
+        app.launchArguments = ["-JackdawUITestReset"]
+        app.launch()
+        app.buttons["VIDEO"].tap()
+        // Allow the camera if asked; refuse the microphone.
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        var refused = false
+        for _ in 0..<2 where !refused {
+            let prompt = springboard.alerts.firstMatch
+            guard prompt.waitForExistence(timeout: 5) else { break }
+            if prompt.label.localizedCaseInsensitiveContains("microphone") {
+                prompt.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Don'")).firstMatch.tap()
+                refused = true
+            } else {
+                prompt.buttons["Allow"].tap()
+            }
+        }
+        XCTAssertTrue(refused, "no microphone prompt")
+        let tag = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'No sound'")).firstMatch
+        XCTAssertTrue(tag.waitForExistence(timeout: 5), "video mode does not say it records no sound")
+        snap("no-sound")
+        tag.tap()
+        XCTAssertTrue(app.buttons["Allow microphone in Settings…"].waitForExistence(timeout: 5), "no way to Settings")
+    }
+
     func testDictaphoneStartedAtLaunchIsNotTakenForAnInterruptedOne() {
         // Siri's "Start recording" on a cold launch: the recording starts while launch
         // recovery looks for recordings the last run left behind, in the same folder.
@@ -501,6 +642,97 @@ final class JackdawUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Library"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Nothing here yet"].waitForExistence(timeout: 5), "ten wrong PINs did not clear the library")
         snap("after-ten-wrong-pins")
+    }
+
+    func testLibraryLocksAgainWhenClosed() {
+        app.buttons["Settings"].tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        let setPIN = app.buttons["Set app PIN"]
+        scrollTo(setPIN)
+        setPIN.tap()
+        enterNewPIN("4821")
+        app.buttons["Done"].tap()
+
+        // Setting the PIN opened the lock; closing Settings closes it again.
+        XCTAssertTrue(libraryButton.waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 1)  // let the sheet finish closing
+        libraryButton.tap()
+        XCTAssertTrue(app.staticTexts["Enter PIN"].waitForExistence(timeout: 5), "library opened without the PIN after Settings closed")
+        app.typeText("4821")
+        app.buttons["Unlock"].tap()
+        XCTAssertTrue(app.navigationBars["Library"].waitForExistence(timeout: 10))
+        app.buttons["Done"].tap()
+
+        Thread.sleep(forTimeInterval: 1)
+        libraryButton.tap()
+        XCTAssertTrue(app.staticTexts["Enter PIN"].waitForExistence(timeout: 5), "library opened without the PIN after it was closed")
+        snap("relocked")
+        app.buttons["Cancel"].tap()
+    }
+
+    func testClearingResetsTheTimestampServer() {
+        app.buttons["Settings"].tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        let timestamp = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Trusted timestamp'")).firstMatch
+        scrollTo(timestamp)
+        timestamp.tap()
+        let server = app.textFields["Server"]
+        XCTAssertTrue(server.waitForExistence(timeout: 5))
+        server.tap()
+        let current = server.value as? String ?? ""
+        server.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count + 2))
+        server.typeText("https://tsa.newsroom.example/")
+        snap("custom-timestamp-server")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let custom = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'tsa.newsroom.example'")).firstMatch
+        XCTAssertTrue(custom.waitForExistence(timeout: 5), "custom server not set")
+
+        let hold = app.buttons["Hold to clear everything"]
+        scrollTo(hold)
+        hold.press(forDuration: 2.6)
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 10))
+        app.alerts.firstMatch.buttons.firstMatch.tap()
+        let timestampRow = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Trusted timestamp'")).firstMatch
+        for _ in 0..<4 where !timestampRow.isHittable { app.swipeDown() }
+        XCTAssertTrue(timestampRow.waitForExistence(timeout: 5))
+        XCTAssertFalse(custom.exists, "clearing kept the custom timestamp server")
+        snap("cleared-settings")
+    }
+
+    /// A certificate name kept in preferences by an earlier version moves to Jackdaw's own,
+    /// backup-excluded storage: it outlives the launch argument that supplied it.
+    func testSignerNameMovesOutOfPreferences() {
+        app.terminate()
+        app.launchArguments = ["-JackdawUITestReset", "-signerName", "Legacy Name"]
+        app.launch()
+        XCTAssertTrue(libraryButton.waitForExistence(timeout: 5))
+        app.terminate()
+        app.launchArguments = []
+        app.launch()
+        app.buttons["Settings"].tap()
+        let identity = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Identity'")).firstMatch
+        scrollTo(identity)
+        XCTAssertTrue(identity.label.contains("Legacy Name"), "certificate name was not kept: \(identity.label)")
+    }
+
+    /// The viewer and the details screen write the date the user's region's way.
+    func testDatesFollowTheRegion() {
+        seededLibrary(["-AppleLanguages", "(en)", "-AppleLocale", "en_GB"])
+        app.buttons["Show as grid"].tap()
+        let photo = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'photo'")).firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 10))
+        photo.tap()
+        XCTAssertTrue(intactBadge.waitForExistence(timeout: 10))
+        // en_GB: "Thu, 10 Dec 2026"; en_US would be "Thu, Dec 10, 2026".
+        let british = app.staticTexts.matching(NSPredicate(format: "label MATCHES '^[A-Z][a-z]{2},? [0-9]{1,2} [A-Z][a-z]{2,3} [0-9]{4}$'")).firstMatch
+        let american = app.staticTexts.matching(NSPredicate(format: "label MATCHES '^[A-Z][a-z]{2}, [A-Z][a-z]{2,3} [0-9]{1,2}, [0-9]{4}$'")).firstMatch
+        snap("gallery-en-GB")
+        XCTAssertFalse(american.exists, "viewer date is in US style")
+        XCTAssertTrue(british.exists, "viewer date does not follow the region")
+        app.buttons["Details"].tap()
+        let long = app.staticTexts.matching(NSPredicate(format: "label MATCHES '^[A-Z][a-z]+day,? [0-9]{1,2} [A-Z][a-z]+ [0-9]{4}$'")).firstMatch
+        XCTAssertTrue(long.waitForExistence(timeout: 10), "details date does not follow the region")
+        snap("details-en-GB")
     }
 
     func testFiveWrongPINsMakeTheNextOneWait() {
@@ -600,6 +832,18 @@ final class JackdawUITests: XCTestCase {
         let text = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '4471'")).firstMatch
         XCTAssertTrue(text.waitForExistence(timeout: 120), "no text read from the photo")
         snap("text-in-photo")
+
+        // The library's search finds the photo by the text read from it.
+        app.navigationBars.buttons["Library"].tap()
+        app.buttons["All"].tap()
+        let search = app.searchFields.firstMatch
+        if !search.waitForExistence(timeout: 2) { app.swipeDown() }
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("4471")
+        let rows = app.buttons.matching(NSPredicate(format: "label CONTAINS ' KB' OR label CONTAINS ' MB'"))
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5), "search did not find the photo by its text")
+        snap("search-photo-text")
     }
 
     func testControlsStayUsableWithThePhoneOnItsSide() {

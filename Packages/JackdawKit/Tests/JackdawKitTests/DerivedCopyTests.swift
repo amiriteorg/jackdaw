@@ -43,10 +43,45 @@ struct DerivedCopyTests {
         }
 
         // The next capture continues the sequence from the source, not the copy.
-        let next = await store.nextSequenceLink()
+        let next = try await store.nextSequenceLink()
         #expect(next.number == (source.sequence?.number ?? 0) + 1)
         #expect(next.previousSHA256 == source.sha256)
         #expect(SequenceAudit(items: try await store.all()).isUnbroken)
+    }
+
+    @Test("An exported copy doesn't carry the original's folder or its record id")
+    func exportedCopyKeepsNoTrail() async throws {
+        let dir = try Fixtures.tempDirectory()
+        let store = try EvidenceStore(root: dir.appendingPathComponent("store"))
+        let identity = try SigningIdentity.ephemeral()
+        let ingestor = EvidenceIngestor(store: store, signer: ProvenanceSigner(identity: identity, timestampAuthority: nil))
+        let raw = dir.appendingPathComponent("capture.jpg")
+        try Fixtures.image(type: .jpeg, at: raw)
+        var source = try await ingestor.ingest(
+            unsignedFile: raw, kind: .photo, format: .jpeg,
+            context: CaptureContext(capturedAt: Date(), deviceModel: "Test", systemVersion: "1", appVersion: "0.1")
+        )
+        source = try #require(try await store.update(id: source.id) { $0.folder = "Source K." })
+        let rendered = dir.appendingPathComponent("rendered.jpg")
+        try Fixtures.image(type: .jpeg, at: rendered)
+        let copy = try await ingestor.ingestDerived(
+            unsignedFile: rendered, format: .jpeg, source: source, edit: "1 area covered", regions: 1, appVersion: "0.1"
+        )
+
+        let bundle = try await EvidenceBundleExporter(store: store, appVersion: "0.1")
+            .makeBundle(items: [copy], in: dir.appendingPathComponent("out"))
+        let files = try FileManager.default.subpathsOfDirectory(atPath: bundle.path)
+            .filter { $0.hasSuffix(".json") || $0.hasSuffix(".txt") }
+        #expect(!files.isEmpty)
+        for file in files {
+            let text = try String(contentsOf: bundle.appendingPathComponent(file), encoding: .utf8)
+            for leak in ["Source K.", source.id.uuidString] {
+                #expect(!text.contains(leak), "\(file) carries \(leak)")
+            }
+        }
+        // The copy still names its original by fingerprint.
+        let index = try String(contentsOf: bundle.appendingPathComponent("bundle.json"), encoding: .utf8)
+        #expect(index.contains(source.sha256))
     }
 
     @Test("A trimmed recording is signed as a copy with its own length and the stretch it kept")

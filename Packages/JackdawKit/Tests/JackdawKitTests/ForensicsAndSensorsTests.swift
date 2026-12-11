@@ -129,7 +129,7 @@ struct ForensicsAndSensorsTests {
         #expect(report.signedSensorSidecarSHA256 == expectedSidecarSHA)
 
         // Export bundle and check that sensor-sidecar.json hashes identically to the signed C2PA digest!
-        let exporter = EvidenceBundleExporter(store: store, signerChainPEM: identity.certificateChainPEM, appVersion: "1.2")
+        let exporter = EvidenceBundleExporter(store: store, appVersion: "1.2")
         let bundle = try await exporter.makeBundle(items: [item], in: dir.appendingPathComponent("export"))
         let itemFolder = bundle.appendingPathComponent("photo-\(item.id.uuidString.prefix(8))")
         let sidecarURL = itemFolder.appendingPathComponent("sensor-sidecar.json")

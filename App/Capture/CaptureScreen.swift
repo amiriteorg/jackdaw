@@ -24,6 +24,8 @@ struct CaptureScreen: View {
     @State private var pinFor: Gate?
     @State private var flash = false
     @State private var error: String?
+    /// The alert's title for `error`; "Capture failed" when nil.
+    @State private var errorTitle: String?
     @State private var focus: FocusMark?
     @State private var markers: [TimeInterval] = []
     @State private var discreet = false
@@ -118,7 +120,7 @@ struct CaptureScreen: View {
         .sheet(item: Binding(get: { router.verifyURL }, set: { router.verifyURL = $0 }), onDismiss: model.cleanUpTemporaryFiles) { url in
             VerifyFileView(url: url)
         }
-        .alert("Capture failed", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+        .alert(errorTitle ?? "Capture failed", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil; errorTitle = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(error ?? "") }
         .task(id: mode) { focus = nil; await configureForMode() }
@@ -151,8 +153,11 @@ struct CaptureScreen: View {
         .onChange(of: scenePhase == .active && !showLibrary && !showSettings, initial: true) { _, front in
             orientation.setActive(front)
         }
+        // Intents must not switch modes from the tap until the recording ends, including
+        // while the dictaphone is still starting (asking for the microphone, setting up).
+        .onChange(of: recorder.isStarting) { _, starting in router.isRecording = busy || starting }
         .onChange(of: busy) { _, recording in
-            router.isRecording = recording
+            router.isRecording = recording || recorder.isStarting
             if recording {
                 if model.settings.liveActivity, mode != .photo {
                     liveActivity.start(mode: mode == .video ? "Video" : "Audio", at: recordingStart ?? Date())
@@ -169,10 +174,8 @@ struct CaptureScreen: View {
             if busy { dropMarker() }
         }
         // Pre-roll listens only while the dictaphone is on screen, idle and in front.
-        .task(id: model.settings.preRoll && mode == .audio && !busy && !showLibrary && !showSettings
-                  && pinFor == nil && scenePhase == .active) {
-            if model.settings.preRoll && mode == .audio && !busy && !showLibrary && !showSettings
-                && pinFor == nil && scenePhase == .active {
+        .task(id: preRollWanted) {
+            if preRollWanted {
                 // Let a recording that just stopped release the session first.
                 try? await Task.sleep(for: .milliseconds(300))
                 if !Task.isCancelled, !busy { recorder.armPreRoll(seconds: 10) }
@@ -195,6 +198,13 @@ struct CaptureScreen: View {
             }
             if phase == .active { Task { await configureForMode(); await model.processInbox() } }
         }
+    }
+
+    /// Pre-roll listens only while the dictaphone is on screen, idle and in front. (A named
+    /// property: inline, the condition was too much for the type checker in the body.)
+    private var preRollWanted: Bool {
+        guard model.settings.preRoll, mode == .audio, !busy else { return false }
+        return !showLibrary && !showSettings && pinFor == nil && scenePhase == .active
     }
 
     // MARK: - Viewfinder
@@ -250,6 +260,7 @@ struct CaptureScreen: View {
             } else {
                 specTags
             }
+            if !model.settings.captureFolder.isEmpty { folderTag }
             Spacer(minLength: 4)
             if let storage = StorageEstimate.label(mode: mode, raw: rawActive, video: model.settings.videoFormat) {
                 HUDTag(storage.replacingOccurrences(of: "≈ ", with: ""), symbol: mode == .photo ? "photo.stack" : "internaldrive",
@@ -279,6 +290,24 @@ struct CaptureScreen: View {
     }
 
     private var rawActive: Bool { model.settings.photoFormat == .raw && camera.rawSupported }
+
+    /// Where new captures are filed, while a folder is chosen; a tap changes or stops it.
+    private var folderTag: some View {
+        @Bindable var settings = model.settings
+        return Menu {
+            Picker("File new captures in", selection: $settings.captureFolder) {
+                Text("No folder").tag("")
+                ForEach(model.folders.contains(settings.captureFolder) ? model.folders : model.folders + [settings.captureFolder], id: \.self) {
+                    Text($0).tag($0)
+                }
+            }
+        } label: {
+            QuickTag(HUDTag(settings.captureFolder, symbol: "folder", trailing: "chevron.down"))
+                .frame(maxWidth: 120)
+        }
+        .disabled(busy)
+        .accessibilityLabel("Filing new captures in \(settings.captureFolder)")
+    }
 
     /// The state of the capture, each tag a control: format, location, focus lock and
     /// exposure change in a tap or two without leaving the viewfinder (or entering the PIN).
@@ -315,6 +344,17 @@ struct CaptureScreen: View {
                 }
             }
             .accessibilityLabel("Video format, \(camera.videoCodecLabel.isEmpty ? "video" : camera.videoCodecLabel)")
+            if camera.microphoneOff {
+                Menu {
+                    Text("Microphone access is off: video records without sound.")
+                    Button("Allow microphone in Settings…", systemImage: "gear") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    }
+                } label: {
+                    QuickTag(HUDTag("NO SOUND", symbol: "mic.slash.fill", tone: .warning, trailing: "chevron.down"))
+                }
+                .accessibilityLabel("No sound. Microphone access is off, so video records without sound.")
+            }
         case .audio: HUDTag("WAV 24/48")
         }
         if mode != .audio {
@@ -441,6 +481,7 @@ struct CaptureScreen: View {
 
     private func show(toast text: String) {
         withAnimation(.easeOut(duration: 0.12)) { toast = text }
+        AccessibilityNotification.Announcement(text.replacingOccurrences(of: " · ", with: ", ")).post()
         Task {
             try? await Task.sleep(for: .seconds(1.6))
             withAnimation(.easeIn(duration: 0.2)) { if toast == text { toast = nil } }
@@ -454,19 +495,25 @@ struct CaptureScreen: View {
         let raw = model.settings.photoFormat == .raw
         let url = model.newScratchURL(extension: raw && camera.rawSupported ? "dng" : "jpg")
         UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
-        flash = true
-        Task { try? await Task.sleep(for: .milliseconds(70)); flash = false }
+        if model.settings.screenFlash, !UIAccessibility.isReduceMotionEnabled, !UIAccessibility.prefersCrossFadeTransitions {
+            flash = true
+            Task { try? await Task.sleep(for: .milliseconds(70)); flash = false }
+        }
 
         camera.capturePhoto(raw: raw, to: url) { result in
             if case .failure(let failure) = result, case CameraError.notStreaming = failure, !retried {
                 // Rebuild the pipeline and try the same shot once more before giving up.
-                Task { await camera.recover(); takePhoto(retried: true) }
+                Task {
+                    await camera.recover()
+                    if case .unavailable(let why) = camera.state { error = why } else { takePhoto(retried: true) }
+                }
                 return
             }
             switch result {
-            case .success(let (format, settings)):
-                model.submit(file: url, kind: .photo, format: format,
-                             context: model.captureContext(at: capturedAt, location: fix, settings: settings, environment: env))
+            case .success(let (file, format, settings)):
+                submit(file, kind: .photo, format: format,
+                       context: model.captureContext(at: capturedAt, location: fix, settings: settings, environment: env),
+                       saved: "Photo saved · signing")
             case .failure(let failure):
                 #if DEBUG
                 print("JACKDAW-ERROR", failure)
@@ -485,20 +532,21 @@ struct CaptureScreen: View {
         UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
         camera.startRecording(to: url) { result in
             if case .failure(let failure) = result, case CameraError.notStreaming = failure, !retried {
-                Task { await camera.recover(); startVideo(retried: true) }
+                Task {
+                    await camera.recover()
+                    if case .unavailable(let why) = camera.state { error = why } else { startVideo(retried: true) }
+                }
                 return
             }
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
             let marks = markers
             switch result {
             case .success(let (duration, settings)):
-                model.submit(file: url, kind: .video, format: .quickTime,
-                             context: model.captureContext(at: capturedAt, location: fix, duration: duration, settings: settings, markers: marks, environment: env))
-                if settings["format_fallback"] != nil, CameraController.proStorageNeeded {
-                    show(toast: "Saved as HEVC · set up Pro Video Storage for ProRes")
-                } else {
-                    show(toast: "Saved \(Self.clock(duration)) · signing")
-                }
+                let saved = settings["format_fallback"] != nil && CameraController.proStorageNeeded
+                    ? "Saved as HEVC · set up Pro Video Storage for ProRes" : "Saved \(Self.clock(duration)) · signing"
+                submit(url, kind: .video, format: .quickTime,
+                       context: model.captureContext(at: capturedAt, location: fix, duration: duration, settings: settings, markers: marks, environment: env),
+                       saved: saved)
             case .failure(let failure):
                 #if DEBUG
                 print("JACKDAW-ERROR", failure)
@@ -517,15 +565,32 @@ struct CaptureScreen: View {
             error = failure.localizedDescription
             return
         }
-        var settings = ["ended": "recording stopped early: \(failure.localizedDescription)"]
+        var settings = RecordingEndedEarly.partialSettings(after: failure)
         var duration: TimeInterval?
         if format == .wav, let seconds = try? RecordingRecovery.repairWAV(at: url) {
             duration = seconds
             settings["recovery"] = "WAV header sizes rewritten to match the samples on disk; samples untouched"
         }
-        model.submit(file: url, kind: kind, format: format,
-                     context: model.captureContext(at: capturedAt, location: fix, duration: duration, settings: settings, markers: marks, environment: env))
-        error = "The recording stopped early (\(failure.localizedDescription)). What was recorded is saved and being signed."
+        let message = "The recording stopped early (\(failure.localizedDescription)). What was recorded is saved and being signed."
+        submit(url, kind: kind, format: format,
+               context: model.captureContext(at: capturedAt, location: fix, duration: duration, settings: settings, markers: marks, environment: env),
+               saved: nil, onQueued: { errorTitle = "Recording stopped"; error = message })
+    }
+
+    /// Hands a capture to the model. Says it is saved only once it is queued for signing, and
+    /// says so plainly if it couldn't be (it stays on the phone and is queued again later).
+    private func submit(_ url: URL, kind: EvidenceItem.Kind, format: MediaFormat, context: CaptureContext,
+                        saved: String? = nil, onQueued: (() -> Void)? = nil) {
+        model.submit(file: url, kind: kind, format: format, context: context) { failure in
+            if let failure {
+                errorTitle = "Not queued for signing"
+                error = "Saving it to the signing queue failed (\(failure.localizedDescription)). The capture is kept on this iPhone and Jackdaw will try again."
+            } else if let onQueued {
+                onQueued()
+            } else if let saved {
+                show(toast: saved)
+            }
+        }
     }
 
     private func startAudio() {
@@ -541,9 +606,9 @@ struct CaptureScreen: View {
                 let marks = markers
                 switch result {
                 case .success(let (file, duration, settings)):
-                    model.submit(file: file, kind: .audio, format: .wav,
-                                 context: model.captureContext(at: capturedAt, location: fix, duration: duration, settings: settings, markers: marks, environment: env))
-                    show(toast: "Saved \(Self.clock(duration)) · signing")
+                    submit(file, kind: .audio, format: .wav,
+                           context: model.captureContext(at: capturedAt, location: fix, duration: duration, settings: settings, markers: marks, environment: env),
+                           saved: "Saved \(Self.clock(duration)) · signing")
                 case .failure(let failure):
                     keepPartial(url, kind: .audio, format: .wav, capturedAt: capturedAt, location: fix, environment: env, markers: marks, failure: failure)
                 }
@@ -656,6 +721,12 @@ struct HUDTag: View {
         .frame(height: Self.height)
         .foregroundStyle(foreground)
         .modifier(Backing(tone: tone))
+        // The viewfinder keeps a fixed size; at large text sizes a long press shows the tag
+        // enlarged, as the system's Camera does.
+        .accessibilityShowsLargeContentViewer {
+            if let symbol { Image(systemName: symbol) }
+            Text(text)
+        }
     }
 
     private var foreground: Color {
@@ -886,6 +957,7 @@ private struct ModePicker: View {
                     .frame(minWidth: 72, minHeight: 44)
                 }
                 .accessibilityAddTraits(candidate == mode ? .isSelected : [])
+                .accessibilityShowsLargeContentViewer { Text(candidate.label) }
             }
         }
         .padding(.horizontal, 6)
@@ -952,6 +1024,10 @@ private struct RoundTool: View {
             .glass(Circle(), interactive: true)
         }
         .accessibilityLabel(label)
+        .accessibilityShowsLargeContentViewer {
+            Image(systemName: symbol)
+            Text(label)
+        }
     }
 }
 
@@ -1048,7 +1124,7 @@ private struct DiscreetCover: View {
             .ignoresSafeArea()
             .overlay(alignment: .top) {
                 HStack(spacing: 6) {
-                    Circle().fill(.red.opacity(0.5)).frame(width: 5, height: 5)
+                    Circle().fill(Theme.live.opacity(0.5)).frame(width: 5, height: 5)
                     if let since {
                         TimelineView(.periodic(from: since, by: 1)) { context in
                             Text(CaptureScreen.clock(context.date.timeIntervalSince(since)))
@@ -1061,13 +1137,10 @@ private struct DiscreetCover: View {
             }
             .contentShape(Rectangle())
             .onTapGesture(count: 2, perform: onReveal)
+            // One element: what the screen is, and that activating it shows the controls.
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Screen dark, still recording")
-            .accessibilityHint("Activate to show the controls")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction(.default, onReveal)
-            .accessibilityElement()
-            .accessibilityLabel("Discreet mode. Recording continues. Double-tap to show controls.")
+            .accessibilityHint("Shows the controls")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction(.default, onReveal)
     }

@@ -13,6 +13,13 @@ final class AppSettings {
     }
 
     private let defaults: UserDefaults
+    /// Settings that can identify the journalist (the certificate's name, organization and
+    /// country, and a timestamp server of their choosing) are kept in this file in Jackdaw's
+    /// Application Support folder, which is excluded from backup. UserDefaults would put them
+    /// in iCloud and computer backups.
+    private let identifyingFile: URL
+    private var identifying: [String: String]
+    static let identifyingKeys = ["timestampURL", "signerName", "signerOrganization", "signerCountry", "captureFolder"]
 
     var photoFormat: PhotoFormat { didSet { defaults.set(photoFormat.rawValue, forKey: "photoFormat") } }
     var videoFormat: VideoFormat { didSet { defaults.set(videoFormat.rawValue, forKey: "videoFormat") } }
@@ -33,16 +40,42 @@ final class AppSettings {
     /// canonical sensor sidecar signed into each capture. Off until turned on.
     var recordSensors: Bool { didSet { defaults.set(recordSensors, forKey: "recordSensors") } }
     var useTimestamp: Bool { didSet { defaults.set(useTimestamp, forKey: "useTimestamp") } }
-    var timestampURL: String { didSet { defaults.set(timestampURL, forKey: "timestampURL") } }
-    var signerName: String { didSet { defaults.set(signerName, forKey: "signerName") } }
-    var signerOrganization: String { didSet { defaults.set(signerOrganization, forKey: "signerOrganization") } }
-    var signerCountry: String { didSet { defaults.set(signerCountry, forKey: "signerCountry") } }
+    var timestampURL: String { didSet { storeIdentifying(timestampURL, "timestampURL") } }
+    var signerName: String { didSet { storeIdentifying(signerName, "signerName") } }
+    var signerOrganization: String { didSet { storeIdentifying(signerOrganization, "signerOrganization") } }
+    var signerCountry: String { didSet { storeIdentifying(signerCountry, "signerCountry") } }
+    /// The library folder new captures are filed under; empty for none. Folder names can be
+    /// telling, so this is kept with the identifying settings, out of backups.
+    var captureFolder: String { didSet { storeIdentifying(captureFolder, "captureFolder") } }
+    /// A brief white flash on the screen when a photo is taken. Off for discretion: it
+    /// lights the face of whoever holds the phone.
+    var screenFlash: Bool { didSet { defaults.set(screenFlash, forKey: "screenFlash") } }
 
     static let defaultTimestampURL = TimestampServer.defaultURL
 
-    init(defaults: UserDefaults = .standard) {
+    static var defaultIdentifyingFile: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Jackdaw", isDirectory: true)
+            .appendingPathComponent("settings.json")
+    }
+
+    init(defaults: UserDefaults = .standard, identifyingFile: URL = AppSettings.defaultIdentifyingFile) {
         self.defaults = defaults
+        self.identifyingFile = identifyingFile
         let anon = SigningIdentity.SubjectInfo.anonymous
+        let fileExists = FileManager.default.fileExists(atPath: identifyingFile.path)
+        let stored = (try? Data(contentsOf: identifyingFile)).flatMap { try? JSONDecoder().decode([String: String].self, from: $0) }
+        var identifying = stored ?? [:]
+        // Earlier versions kept these in UserDefaults: move them over, then out of there.
+        // Not while an existing file can't be read, which would overwrite it.
+        if stored != nil || !fileExists {
+            let legacy = Self.identifyingKeys.filter { identifying[$0] == nil && defaults.string(forKey: $0) != nil }
+            for key in legacy { identifying[key] = defaults.string(forKey: key) }
+            if legacy.isEmpty || Self.write(identifying, to: identifyingFile) {
+                for key in Self.identifyingKeys { defaults.removeObject(forKey: key) }
+            }
+        }
+        self.identifying = identifying
         photoFormat = PhotoFormat(rawValue: defaults.string(forKey: "photoFormat") ?? "") ?? .raw
         // Earlier builds stored a ProRes on/off switch.
         let legacyProRes = defaults.object(forKey: "preferProRes") as? Bool ?? true
@@ -57,13 +90,49 @@ final class AppSettings {
         preRoll = defaults.object(forKey: "preRoll") as? Bool ?? false
         useTimestamp = defaults.object(forKey: "useTimestamp") as? Bool ?? true
         // Earlier versions defaulted to a plain-HTTP server; move anyone still on it.
-        let stored = defaults.string(forKey: "timestampURL")
-        let server = TimestampServer.migrated(stored)
-        if let stored, stored != server { defaults.set(server, forKey: "timestampURL") }
+        let storedServer = identifying["timestampURL"]
+        let server = TimestampServer.migrated(storedServer)
         timestampURL = server
-        signerName = defaults.string(forKey: "signerName") ?? anon.commonName
-        signerOrganization = defaults.string(forKey: "signerOrganization") ?? anon.organization
-        signerCountry = defaults.string(forKey: "signerCountry") ?? anon.country
+        signerName = identifying["signerName"] ?? anon.commonName
+        signerOrganization = identifying["signerOrganization"] ?? anon.organization
+        signerCountry = identifying["signerCountry"] ?? anon.country
+        captureFolder = identifying["captureFolder"] ?? ""
+        screenFlash = defaults.object(forKey: "screenFlash") as? Bool ?? true
+        if let storedServer, storedServer != server { storeIdentifying(server, "timestampURL") }
+    }
+
+    /// Back to the defaults for everything that can identify the journalist: the
+    /// certificate's name, organization and country, the timestamp server, and the folder
+    /// new captures go into.
+    func resetIdentifying() {
+        let anon = SigningIdentity.SubjectInfo.anonymous
+        signerName = anon.commonName
+        signerOrganization = anon.organization
+        signerCountry = anon.country
+        timestampURL = Self.defaultTimestampURL
+        captureFolder = ""
+        identifying = [:]
+        try? FileManager.default.removeItem(at: identifyingFile)
+    }
+
+    private func storeIdentifying(_ value: String, _ key: String) {
+        identifying[key] = value
+        _ = Self.write(identifying, to: identifyingFile)
+    }
+
+    /// Writes atomically and marks the file itself excluded from backup too.
+    private static func write(_ values: [String: String], to file: URL) -> Bool {
+        do {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(values).write(to: file, options: .atomic)
+            var url = file
+            var resource = URLResourceValues()
+            resource.isExcludedFromBackup = true
+            try? url.setResourceValues(resource)
+            return true
+        } catch {
+            return false
+        }
     }
 
     var subject: SigningIdentity.SubjectInfo {

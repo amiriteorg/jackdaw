@@ -62,15 +62,18 @@ Open source (MIT): github.com/amiriteorg/jackdaw
 
 ## What's New
 
-Version 1.3
-• Pinch to zoom across the lenses, and photos and video come out landscape when you hold the phone sideways
-• Text in photos is read on the device; Connections shows the captures that share a name, number or link
-• Pocket tools: clean a tracking link, read a phone number, find names and numbers in text, all offline
-• Media inspector: photo metadata checks, error level and noise maps, video keyframes, and a sun and shadow check
-• Optional air pressure, attitude and heading readings, signed with each capture
-• Dictaphone pre-roll, trimming and muting, and a dictaphone control for Control Center, the Lock Screen and the Action button
-• Share a copy of anything without its metadata
-• Fixes for VoiceOver, recording recovery and the PIN
+Version 1.4
+• A new icon and a new look: frosted glass, with the shutter as the jackdaw's eye
+• Smoother zoom from one lens to the next
+• Choose a folder and new captures are filed in it as you take them
+• Cover areas in black, blur or pixelate; blurred and pixelated text can't be read back
+• Exports explain themselves to whoever receives them, with a table of every file and the key that signed it
+• The level works in landscape too, and has a flat mode for shots from above
+• Verify works fully offline, and "a capture from this phone" now checks the key that signed it
+• A capture that changed before it was signed is no longer shown as intact
+• The screen flash on a photo can be turned off
+• The trusted timestamp is now requested over HTTPS
+• Fixes for recordings cut short, interrupted or recovered, the PIN, and settings kept out of backups
 
 ## Keywords
 
@@ -98,7 +101,7 @@ No account or sign-in. Everything works offline except the optional trusted time
   first screen; the library is bottom-left.
 - After a capture, open the library and the item: its signature is checked on open (INTACT).
   "Verify a file" in the library checks any file from Photos or Files.
-- In a photo, Share › Cover areas… paints over chosen areas and saves a separately signed copy.
+- In a photo, Share › Cover areas… covers, blurs or pixelates chosen areas and saves a separately signed copy.
 - In an item, "Inspect" (under its hash) opens the media inspector. The library's connections menu, top right, has Connections and
   Pocket tools; Pocket tools works without any captures.
 - Settings › Protection sets an optional PIN (off by default). An optional second PIN clears the

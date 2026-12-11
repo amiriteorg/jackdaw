@@ -129,8 +129,12 @@ struct VerifyFileView: View {
         case .trusted:
             return ("Intact, trusted signer", "Unchanged since signing, by a signer on a trust list.", "checkmark.seal.fill", Theme.intact)
         case .valid:
+            let coverage = SigningCoverage(signedSettings: report.signedCaptureSettings)
+            if report.isOwnCapture(of: model.identity), coverage == .afterUnlock(hashMatched: false) {
+                return ("Changed before signing", coverage.note ?? "", "exclamationmark.triangle.fill", Theme.attention)
+            }
             return report.isOwnCapture(of: model.identity)
-                ? ("Intact: a capture from this phone", "Unchanged since this phone signed it at capture.", "checkmark.seal.fill", Theme.intact)
+                ? ("Intact: a capture from this phone", coverage.note ?? "Unchanged since this phone signed it at capture.", "checkmark.seal.fill", Theme.intact)
                 : ("Intact, signer not on a trust list", "Unchanged since signing. Who the signer is has not been established.", "checkmark.seal", Theme.intact)
         }
     }

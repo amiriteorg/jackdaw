@@ -12,7 +12,10 @@ let package = Package(
     dependencies: [
         // Content Authenticity Initiative bindings to c2pa-rs. Pinned exactly: a
         // provenance tool should not pick up signing changes without review.
-        .package(url: "https://github.com/contentauth/c2pa-swift.git", exact: "0.1.0")
+        .package(url: "https://github.com/contentauth/c2pa-swift.git", exact: "0.1.0"),
+        // Tests only: certificates with chosen fields, to forge a signer. Already resolved
+        // through c2pa-swift; pinned to that version.
+        .package(url: "https://github.com/apple/swift-certificates.git", exact: "1.21.2")
     ],
     targets: [
         .target(name: "JackdawCore"),
@@ -22,7 +25,7 @@ let package = Package(
         ),
         .testTarget(
             name: "JackdawKitTests",
-            dependencies: ["JackdawKit", "JackdawCore"]
+            dependencies: ["JackdawKit", "JackdawCore", .product(name: "X509", package: "swift-certificates")]
         )
     ]
 )

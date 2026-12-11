@@ -50,4 +50,15 @@ struct RecoveryTests {
         try Data("not audio at all".utf8).write(to: url)
         #expect(throws: RecordingRecovery.RecoveryError.notWAV) { try RecordingRecovery.repairWAV(at: url) }
     }
+
+    @Test("A partial recording is signed with all its settings and how it ended")
+    func partialSettings() {
+        let ended = RecordingEndedEarly(reason: "iOS reset its audio services", settings: ["encoding": "linear PCM", "input": "mic"])
+        #expect(RecordingEndedEarly.partialSettings(after: ended) == [
+            "encoding": "linear PCM", "input": "mic", "ended": "recording stopped early: iOS reset its audio services"
+        ])
+        // An error that carries no settings still says how it ended.
+        let other = CocoaError(.fileWriteOutOfSpace)
+        #expect(RecordingEndedEarly.partialSettings(after: other) == ["ended": "recording stopped early: \(other.localizedDescription)"])
+    }
 }
