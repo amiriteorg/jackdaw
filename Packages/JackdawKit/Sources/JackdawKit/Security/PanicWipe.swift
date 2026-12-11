@@ -79,9 +79,14 @@ public struct PINLock: Sendable {
 
     /// `check` with the comparison passed in, so tests can see what is derived.
     func check(_ pin: String, matching matches: (String, Hash) -> Bool) -> Outcome {
-        let duressMatched = matches(pin, duress ?? Self.standIn(rounds: unlock?.rounds ?? Self.defaultRounds))
+        guard let ascii = Self.normalized(pin) else { return .wrong }
+        // Earlier versions hashed a PIN as typed: one typed in another script is tried that
+        // way too. Every form is tried against both hashes, whatever matches.
+        let forms = ascii == pin ? [ascii] : [ascii, pin]
+        let duressHash = duress ?? Self.standIn(rounds: unlock?.rounds ?? Self.defaultRounds)
+        let duressMatched = forms.map { matches($0, duressHash) }.contains(true)
         let isDuress = duress != nil && duressMatched
-        let isUnlock = unlock.map { matches(pin, $0) } ?? false
+        let isUnlock = unlock.map { hash in forms.map { matches($0, hash) }.contains(true) } ?? false
         if isDuress { return .duress }
         if isUnlock { return .unlocked }
         return .wrong
@@ -117,10 +122,24 @@ public struct PINLock: Sendable {
         return bytes
     }
 
+    /// The PIN in ASCII digits, or nil when it holds anything but decimal digits. Digits of
+    /// any script (Arabic-Indic, full-width, Devanagari…) read as 0–9, so a PIN set on one
+    /// keyboard opens from another. Other numerals (½, ², Ⅻ) are refused.
+    public static func normalized(_ pin: String) -> String? {
+        var ascii = ""
+        for scalar in pin.unicodeScalars {
+            guard scalar.properties.generalCategory == .decimalNumber,
+                  let value = scalar.properties.numericValue, value >= 0, value <= 9 else { return nil }
+            ascii.append(String(Int(value)))
+        }
+        return ascii
+    }
+
+    /// Hashes the PIN in ASCII digits (see `normalized`).
     public static func hash(_ pin: String, rounds: Int = defaultRounds) -> Hash {
         var salt = Data(count: 16)
         salt.withUnsafeMutableBytes { _ = SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!) }
-        return Hash(salt: salt, digest: derive(pin, salt: salt, rounds: rounds), rounds: rounds)
+        return Hash(salt: salt, digest: derive(normalized(pin) ?? pin, salt: salt, rounds: rounds), rounds: rounds)
     }
 
     static func matches(_ pin: String, _ hash: Hash) -> Bool {
