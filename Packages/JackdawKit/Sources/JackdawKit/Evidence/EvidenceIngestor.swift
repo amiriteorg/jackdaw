@@ -34,7 +34,7 @@ public struct EvidenceIngestor: Sendable {
                     signingContext.audioChunkHashes = hashes
                 }
             }
-            let link = await store.nextSequenceLink()
+            let link = try await store.nextSequenceLink()
             let manifest = try ManifestFactory.manifestJSON(kind: kind, format: format, title: title, context: signingContext, sequence: link)
             let outcome = try signer.sign(
                 source: unsignedFile, destination: destination, mimeType: format.mimeType, manifestJSON: manifest

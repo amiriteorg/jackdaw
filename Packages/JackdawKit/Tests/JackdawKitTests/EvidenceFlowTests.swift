@@ -100,6 +100,24 @@ struct EvidenceFlowTests {
         #expect(sums.contains("proof.csv"))
     }
 
+    @Test("An unreadable sequence record stops signing instead of restarting the count at 1")
+    func unreadableSequence() async throws {
+        _ = try await capture()
+        _ = try await capture()
+        try Data("not json".utf8).write(to: dir.appendingPathComponent("store/sequence.json"))
+        await #expect(throws: (any Error).self) { try await store.nextSequenceLink() }
+    }
+
+    @Test("A lost sequence record is rebuilt from the signed captures")
+    func lostSequence() async throws {
+        _ = try await capture()
+        let second = try await capture()
+        try FileManager.default.removeItem(at: dir.appendingPathComponent("store/sequence.json"))
+        let next = try await store.nextSequenceLink()
+        #expect(next.number == 3)
+        #expect(next.previousSHA256 == second.sha256)
+    }
+
     @Test("Export refuses a file that changed after capture")
     func exportDetectsChange() async throws {
         let item = try await capture()

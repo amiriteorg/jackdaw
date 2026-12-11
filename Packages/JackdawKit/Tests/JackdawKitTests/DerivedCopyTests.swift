@@ -43,7 +43,7 @@ struct DerivedCopyTests {
         }
 
         // The next capture continues the sequence from the source, not the copy.
-        let next = await store.nextSequenceLink()
+        let next = try await store.nextSequenceLink()
         #expect(next.number == (source.sequence?.number ?? 0) + 1)
         #expect(next.previousSHA256 == source.sha256)
         #expect(SequenceAudit(items: try await store.all()).isUnbroken)
