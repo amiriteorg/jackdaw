@@ -320,6 +320,17 @@ struct CaptureScreen: View {
                 }
             }
             .accessibilityLabel("Video format, \(camera.videoCodecLabel.isEmpty ? "video" : camera.videoCodecLabel)")
+            if camera.microphoneOff {
+                Menu {
+                    Text("Microphone access is off: video records without sound.")
+                    Button("Allow microphone in Settings…", systemImage: "gear") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    }
+                } label: {
+                    QuickTag(HUDTag("NO SOUND", symbol: "mic.slash.fill", tone: .warning, trailing: "chevron.down"))
+                }
+                .accessibilityLabel("No sound. Microphone access is off, so video records without sound.")
+            }
         case .audio: HUDTag("WAV 24/48")
         }
         if mode != .audio {

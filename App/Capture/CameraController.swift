@@ -43,6 +43,8 @@ final class CameraController {
     /// The camera in use can take a Bayer RAW photo now. False on the multi-lens camera
     /// (JPEG photos), even where `rawSupported` says a physical lens could.
     private(set) var rawAvailable = false
+    /// Microphone access is off, so video records without sound.
+    private(set) var microphoneOff = false
     private(set) var videoCodecLabel = ""
     /// Set when ProRes could not start because Pro Video Storage isn't set up; Settings shows it.
     nonisolated(unsafe) static var proStorageNeeded = false
@@ -168,7 +170,7 @@ final class CameraController {
             state = .unavailable(Self.cameraOff)
             return
         }
-        if forVideo { _ = await Self.authorize(.audio) }
+        if forVideo { microphoneOff = !(await Self.authorize(.audio)) }
         let result = await worker.configure(session: session, forVideo: forVideo, video: video, appleLog: appleLog,
                                             rawPhotos: rawPhotos, lensID: currentLensID, userZoom: zoom)
         apply(result)

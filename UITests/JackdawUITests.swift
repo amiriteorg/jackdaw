@@ -479,6 +479,34 @@ final class JackdawUITests: XCTestCase {
         app.buttons["Stop"].tap()
     }
 
+    func testVideoWithTheMicrophoneOffSaysNoSound() {
+        app.terminate()
+        app.resetAuthorizationStatus(for: .microphone)
+        addTeardownBlock { [app] in app?.resetAuthorizationStatus(for: .microphone) }
+        app.launchArguments = ["-JackdawUITestReset"]
+        app.launch()
+        app.buttons["VIDEO"].tap()
+        // Allow the camera if asked; refuse the microphone.
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        var refused = false
+        for _ in 0..<2 where !refused {
+            let prompt = springboard.alerts.firstMatch
+            guard prompt.waitForExistence(timeout: 5) else { break }
+            if prompt.label.localizedCaseInsensitiveContains("microphone") {
+                prompt.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Don'")).firstMatch.tap()
+                refused = true
+            } else {
+                prompt.buttons["Allow"].tap()
+            }
+        }
+        XCTAssertTrue(refused, "no microphone prompt")
+        let tag = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'No sound'")).firstMatch
+        XCTAssertTrue(tag.waitForExistence(timeout: 5), "video mode does not say it records no sound")
+        snap("no-sound")
+        tag.tap()
+        XCTAssertTrue(app.buttons["Allow microphone in Settings…"].waitForExistence(timeout: 5), "no way to Settings")
+    }
+
     func testDictaphoneStartedAtLaunchIsNotTakenForAnInterruptedOne() {
         // Siri's "Start recording" on a cold launch: the recording starts while launch
         // recovery looks for recordings the last run left behind, in the same folder.
