@@ -157,8 +157,11 @@ final class JackdawUITests: XCTestCase {
         let dial = app.otherElements["Shutter speed"]
         XCTAssertTrue(dial.waitForExistence(timeout: 5), "no shutter dial")
         XCTAssertTrue((dial.value as? String ?? "").contains("automatic"))
-        dial.swipeLeft()
-        XCTAssertTrue(eventually { (dial.value as? String ?? "").contains("set by hand") }, "the dial didn't set a speed")
+        // Drag across the tick row (the lower part of the dial), as a thumb would.
+        dial.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.75))
+            .press(forDuration: 0.05, thenDragTo: dial.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.75)))
+        XCTAssertTrue(eventually { (dial.value as? String ?? "").contains("set by hand") },
+                      "the dial didn't set a speed: \(dial.value as? String ?? "–"), frame \(dial.frame)")
         snap("manual-shutter")
         app.buttons["All controls"].tap()
         XCTAssertTrue(eventually { (chip.value as? String ?? "").contains("set by hand") })

@@ -285,14 +285,22 @@ struct ScaleDial: View {
                 }
                 .frame(height: 34)
             }
-            .accessibilityElement()
-            .accessibilityLabel(name)
-            .accessibilityValue("\(label(shownValue)), \(isAuto ? "automatic" : "set by hand")")
-            .accessibilityAdjustableAction { direction in
-                let now = position ?? ManualExposure.nearest(current, in: values)
-                let next = direction == .increment ? min(now + 1, values.count - 1) : max(now - 1, 0)
-                position = next
-                set(values[next])
+            // The ticks run far past the visible dial; their union would make the dial's
+            // accessibility frame wider than the screen. One element laid exactly over what
+            // shows stands for the dial.
+            .accessibilityHidden(true)
+            .overlay {
+                Color.clear
+                    .allowsHitTesting(false)
+                    .accessibilityElement()
+                    .accessibilityLabel(name)
+                    .accessibilityValue("\(label(shownValue)), \(isAuto ? "automatic" : "set by hand")")
+                    .accessibilityAdjustableAction { direction in
+                        let now = position ?? ManualExposure.nearest(current, in: values)
+                        let next = direction == .increment ? min(now + 1, values.count - 1) : max(now - 1, 0)
+                        position = next
+                        set(values[next])
+                    }
             }
             if let ends {
                 Image(systemName: ends.1).font(.system(size: 12)).foregroundStyle(Theme.secondary).accessibilityHidden(true)
