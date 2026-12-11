@@ -563,12 +563,15 @@ struct EvidenceDetailView: View {
         guard let report, let verdict else { return "Checking the signature and the file's hash…" }
         if case .unchecked(let reason) = verdict { return reason }
         if currentHash != item.sha256 { return "The file's SHA-256 no longer matches the one recorded at capture." }
+        let coverage = SigningCoverage(signedSettings: report.signedCaptureSettings).note
         if item.derivedFrom != nil, report.state == .valid || report.state == .trusted {
             return "Unchanged since this copy was made and signed. It names the original only by fingerprint and carries none of its details."
         }
         switch report.state {
         case .trusted: return "Content Credentials valid; the signer is on a trust list."
-        case .valid: return "Unchanged since capture. Signed with this device's own certificate, which validators show as not on a trust list."
+        case .valid:
+            let signer = "Signed with this device's own certificate, which validators show as not on a trust list."
+            return (coverage ?? "Unchanged since capture.") + " " + signer
         case .invalid: return "The C2PA signature or content hashes do not match the file."
         case .missing: return "No Content Credentials found in the file."
         }
@@ -667,13 +670,14 @@ struct EvidenceDetailView: View {
 /// Intact / altered / checking, as a coloured dot and word.
 struct StateBadge: View {
     enum State {
-        case intact, altered, unchecked, unknown
+        case intact, altered, unchecked, changedBeforeSigning, unknown
 
         init(_ verdict: IntegrityVerdict) {
             switch verdict {
             case .intact: self = .intact
             case .altered: self = .altered
             case .unchecked: self = .unchecked
+            case .changedBeforeSigning: self = .changedBeforeSigning
             }
         }
     }
@@ -699,6 +703,7 @@ struct StateBadge: View {
         case .intact: "INTACT"
         case .altered: "ALTERED"
         case .unchecked: "CAN'T CHECK"
+        case .changedBeforeSigning: "CHANGED BEFORE SIGNING"
         case .unknown: "CHECKING"
         }
     }
@@ -707,7 +712,7 @@ struct StateBadge: View {
         switch state {
         case .intact: Theme.intact
         case .altered: Theme.live
-        case .unchecked: Theme.attention
+        case .unchecked, .changedBeforeSigning: Theme.attention
         case .unknown: Theme.secondary
         }
     }

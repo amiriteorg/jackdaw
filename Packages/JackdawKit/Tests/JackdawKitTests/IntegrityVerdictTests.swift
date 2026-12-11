@@ -33,4 +33,31 @@ struct IntegrityVerdictTests {
         #expect(IntegrityVerdict.of(recorded: hash, current: hash, report: report(.valid)) == .intact)
         #expect(IntegrityVerdict.of(recorded: hash, current: hash, report: report(.trusted)) == .intact)
     }
+
+    func report(signedSettings: [String: String]) -> VerificationReport {
+        var r = report(.valid)
+        r.signedCaptureSettings = signedSettings
+        return r
+    }
+
+    @Test("A lock-screen capture whose hash didn't match at signing is not intact")
+    func changedBeforeSigning() {
+        let r = report(signedSettings: ["origin": "lock screen (signed after the next unlock)",
+                                        "sha256_at_capture_check": "MISMATCH: changed before signing"])
+        #expect(IntegrityVerdict.of(recorded: hash, current: hash, report: r) == .changedBeforeSigning)
+    }
+
+    @Test("When a capture was signed later, the coverage says so")
+    func coverage() {
+        #expect(SigningCoverage(signedSettings: [:]) == .atCapture)
+        #expect(SigningCoverage(signedSettings: ["origin": "lock screen (signed after the next unlock)",
+                                                 "sha256_at_capture_check": "matches"]) == .afterUnlock(hashMatched: true))
+        #expect(SigningCoverage(signedSettings: ["origin": "lock screen (signed after the next unlock)",
+                                                 "sha256_at_capture_check": "none: the capture ended before its record was written"]) == .afterUnlock(hashMatched: nil))
+        #expect(SigningCoverage(signedSettings: ["origin": "recovered after the app stopped during recording"]) == .recovered)
+        #expect(SigningCoverage.atCapture.note == nil)
+        #expect(SigningCoverage.recovered.note != nil)
+        // A matching lock-screen capture, or a recovered one, is still intact; only the note differs.
+        #expect(IntegrityVerdict.of(recorded: hash, current: hash, report: report(signedSettings: ["origin": "recovered after the app stopped during recording"])) == .intact)
+    }
 }
