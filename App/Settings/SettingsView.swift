@@ -79,7 +79,7 @@ struct SettingsView: View {
                         } else {
                             Button("Set app PIN") { pinSheet = .set }
                         }
-                        HoldToConfirm(title: "Hold to clear everything") {
+                        HoldToConfirm(title: "Hold to clear everything", confirmLabel: "Clear everything") {
                             Task { wipeReport = await model.panicWipe() }
                         }
                         .listRowInsets(EdgeInsets())
