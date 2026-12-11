@@ -462,7 +462,10 @@ struct CaptureScreen: View {
         camera.capturePhoto(raw: raw, to: url) { result in
             if case .failure(let failure) = result, case CameraError.notStreaming = failure, !retried {
                 // Rebuild the pipeline and try the same shot once more before giving up.
-                Task { await camera.recover(); takePhoto(retried: true) }
+                Task {
+                    await camera.recover()
+                    if case .unavailable(let why) = camera.state { error = why } else { takePhoto(retried: true) }
+                }
                 return
             }
             switch result {
@@ -487,7 +490,10 @@ struct CaptureScreen: View {
         UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
         camera.startRecording(to: url) { result in
             if case .failure(let failure) = result, case CameraError.notStreaming = failure, !retried {
-                Task { await camera.recover(); startVideo(retried: true) }
+                Task {
+                    await camera.recover()
+                    if case .unavailable(let why) = camera.state { error = why } else { startVideo(retried: true) }
+                }
                 return
             }
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()

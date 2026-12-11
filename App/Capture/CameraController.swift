@@ -133,12 +133,20 @@ final class CameraController {
     /// Rebuilds the capture pipeline with the last configuration: inputs, outputs and all.
     func recover() async {
         guard let last = lastRequest, !isRecording else { return }
+        // A camera the user turned off can't be rebuilt: keep saying why, rather than the
+        // "could not be opened" that trying would give.
+        guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else {
+            state = .unavailable(Self.cameraOff)
+            return
+        }
         let result = await worker.configure(session: session, forVideo: last.forVideo, video: last.video, appleLog: appleLog,
                                             rawPhotos: last.rawPhotos, lensID: currentLensID, force: true, userZoom: zoom)
         apply(result)
         await restoreZoom()
         if session.isRunning { isStreaming = true }
     }
+
+    static let cameraOff = "Camera access is off. Turn it on in Settings › Jackdaw."
 
     private static func describe(_ reason: AVCaptureSession.InterruptionReason) -> String {
         switch reason {
@@ -154,7 +162,7 @@ final class CameraController {
         self.appleLog = appleLog
         lastRequest = (forVideo, video, rawPhotos)
         guard await Self.authorize(.video) else {
-            state = .unavailable("Camera access is off. Turn it on in Settings › Jackdaw.")
+            state = .unavailable(Self.cameraOff)
             return
         }
         if forVideo { _ = await Self.authorize(.audio) }

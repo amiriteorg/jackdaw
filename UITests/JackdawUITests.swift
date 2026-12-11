@@ -438,6 +438,30 @@ final class JackdawUITests: XCTestCase {
         XCTAssertTrue(encoding.exists, "the partial recording lost its capture settings")
     }
 
+    func testShutterWithTheCameraOffSaysWhy() {
+        app.terminate()
+        app.resetAuthorizationStatus(for: .camera)
+        addTeardownBlock { [app] in app?.resetAuthorizationStatus(for: .camera) }
+        app.launchArguments = ["-JackdawUITestReset"]
+        app.launch()
+        // Answer the camera prompt with no, before the permissions monitor can say yes.
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let deny = springboard.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Don'")).firstMatch
+        XCTAssertTrue(deny.waitForExistence(timeout: 10), "no camera prompt")
+        deny.tap()
+        let off = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Camera access is off'")).firstMatch
+        XCTAssertTrue(off.waitForExistence(timeout: 5), "the viewfinder does not say the camera is off")
+
+        app.buttons["Take photo"].tap()
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 10), "the shutter said nothing")
+        snap("camera-off-shutter")
+        let why = alert.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Camera access is off'")).firstMatch
+        XCTAssertTrue(why.exists, "the shutter did not say the camera is off")
+        alert.buttons.firstMatch.tap()
+        XCTAssertTrue(off.waitForExistence(timeout: 5), "the viewfinder lost the reason the camera is off")
+    }
+
     func testDictaphoneStartedAtLaunchIsNotTakenForAnInterruptedOne() {
         // Siri's "Start recording" on a cold launch: the recording starts while launch
         // recovery looks for recordings the last run left behind, in the same folder.
