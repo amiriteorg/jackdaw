@@ -50,7 +50,7 @@ struct CaptureScreen: View {
     private var mode: CaptureMode { router.mode }
     /// The settings that decide how the camera pipeline is built.
     private var formatKey: String {
-        "\(model.settings.videoFormat.rawValue)|\(model.settings.photoFormat.rawValue)|\(model.settings.appleLog)"
+        "\(model.settings.videoFormat.rawValue)|\(model.settings.photoFormat.rawValue)|\(model.settings.appleLog)|\(model.settings.videoFrameRate)"
     }
     private var busy: Bool { camera.isRecording || recorder.isRecording }
     private var sensorsWanted: Bool {
@@ -375,11 +375,15 @@ struct CaptureScreen: View {
                     ForEach(VideoFormat.allCases) { Text($0.label).tag($0) }
                 }
                 if settings.videoFormat == .proRes { Toggle("Apple Log", isOn: $settings.appleLog) }
+                Picker("Frame rate", selection: $settings.videoFrameRate) {
+                    ForEach(AppSettings.frameRates, id: \.self) { Text("\($0) fps").tag($0) }
+                }
                 Divider()
                 Toggle("Grid and level", isOn: $settings.showGrid)
             } label: {
                 HStack(spacing: 6) {
-                    QuickTag(HUDTag(camera.videoCodecLabel.isEmpty ? "VIDEO" : camera.videoCodecLabel.uppercased(), trailing: "chevron.down"))
+                    QuickTag(HUDTag((camera.videoCodecLabel.isEmpty ? "VIDEO" : camera.videoCodecLabel.uppercased()) + " · \(settings.videoFrameRate)",
+                                    trailing: "chevron.down"))
                     if camera.logActive { HUDTag("LOG") }
                 }
             }
@@ -515,7 +519,8 @@ struct CaptureScreen: View {
         guard !camera.isRecording else { return }
         switch mode {
         case .photo: await camera.configure(forVideo: false, video: model.settings.videoFormat, rawPhotos: model.settings.photoFormat == .raw)
-        case .video: await camera.configure(forVideo: true, video: model.settings.videoFormat, appleLog: model.settings.appleLog)
+        case .video: await camera.configure(forVideo: true, video: model.settings.videoFormat, appleLog: model.settings.appleLog,
+                                            frameRate: model.settings.videoFrameRate)
         case .audio: camera.stop()
         }
     }

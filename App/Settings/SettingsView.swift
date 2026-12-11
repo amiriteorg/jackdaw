@@ -25,6 +25,9 @@ struct SettingsView: View {
                         if settings.videoFormat == .proRes {
                             Toggle("Apple Log", isOn: $settings.appleLog)
                         }
+                        Picker("Frame rate", selection: $settings.videoFrameRate) {
+                            ForEach(AppSettings.frameRates, id: \.self) { Text("\($0) fps").tag($0) }
+                        }
                         if settings.videoFormat != .hevc {
                             ProVideoStorageRow()
                         }

@@ -213,8 +213,9 @@ final class CameraController {
         }
     }
 
-    func configure(forVideo: Bool, video: VideoFormat, appleLog: Bool = false, rawPhotos: Bool = false) async {
+    func configure(forVideo: Bool, video: VideoFormat, appleLog: Bool = false, rawPhotos: Bool = false, frameRate: Int = 30) async {
         self.appleLog = appleLog
+        worker.setFrameRate(frameRate)
         lastRequest = (forVideo, video, rawPhotos)
         #if DEBUG
         if Self.isFake { configureFake(); return }
@@ -687,7 +688,10 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
     /// The session this worker configures; set on first configure.
     private(set) var session: AVCaptureSession?
     private var runtimeObserver: NSObjectProtocol?
-    private var configuredOptions: (video: VideoFormat, log: Bool)?
+    private var configuredOptions: (video: VideoFormat, log: Bool, fps: Int)?
+    /// Video frames per second: 24, 25 or 30.
+    private var frameRate = 30
+    func setFrameRate(_ fps: Int) { queue.async { self.frameRate = fps } }
     /// Set when the requested video format could not stream and HEVC was used instead.
     private var fallbackNote: String?
     /// The digital zoom asked for on the current lens.
@@ -787,7 +791,7 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
         }
         let devices = availableLenses()
         let seamless = seamlessCamera(forVideo: forVideo, video: video, rawPhotos: rawPhotos)
-        let sameOptions = configuredOptions.map { $0.video == video && $0.log == appleLog } ?? false
+        let sameOptions = configuredOptions.map { $0.video == video && $0.log == appleLog && (!forVideo || $0.fps == frameRate) } ?? false
         let sameKind = (seamless != nil) == (videoInput?.device.isVirtualDevice == true)
         if configuredForVideo == forVideo, sameOptions, sameKind, !force, let current = videoInput?.device {
             // Microphone access given since the pipeline was built: add the microphone now.
@@ -834,7 +838,7 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
 
         resetFocus(camera)
         configuredForVideo = forVideo
-        configuredOptions = (video, appleLog)
+        configuredOptions = (video, appleLog, frameRate)
         if !session.isRunning { session.startRunning() }
         if !forVideo { preparePhotoSettings() }
 
@@ -883,9 +887,7 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
                 session.automaticallyConfiguresCaptureDeviceForWideColor = false
                 if (try? camera.lockForConfiguration()) != nil {
                     camera.activeFormat = format
-                    let frame = CMTime(value: 1, timescale: 30)
-                    camera.activeVideoMinFrameDuration = frame
-                    camera.activeVideoMaxFrameDuration = frame
+                    setFrameDuration(camera)
                     let spaces = format.supportedColorSpaces
                     if (appleLog || video == .proResRaw), spaces.contains(.appleLog) { camera.activeColorSpace = .appleLog }
                     else if spaces.contains(.sRGB) { camera.activeColorSpace = .sRGB }
@@ -894,6 +896,10 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
             } else {
                 session.automaticallyConfiguresCaptureDeviceForWideColor = true
                 session.sessionPreset = session.canSetSessionPreset(.hd4K3840x2160) ? .hd4K3840x2160 : .high
+                if (try? camera.lockForConfiguration()) != nil {
+                    setFrameDuration(camera)
+                    camera.unlockForConfiguration()
+                }
             }
             if session.outputs.contains(photoOutput) { session.removeOutput(photoOutput) }
             // The movie output is the only frame consumer while recording video.
@@ -929,6 +935,17 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
             }
         }
         return nil
+    }
+
+    /// Holds the chosen frame rate, or 30 fps where the format can't do it. Call with the
+    /// camera locked for configuration.
+    private func setFrameDuration(_ camera: AVCaptureDevice) {
+        let wanted = Double(frameRate)
+        let supported = camera.activeFormat.videoSupportedFrameRateRanges.contains { $0.minFrameRate <= wanted && wanted <= $0.maxFrameRate }
+        let fps = supported ? frameRate : 30
+        let frame = CMTime(value: 1, timescale: CMTimeScale(fps))
+        camera.activeVideoMinFrameDuration = frame
+        camera.activeVideoMaxFrameDuration = frame
     }
 
     /// Adds the microphone. Call between beginConfiguration and commitConfiguration, with
@@ -1479,6 +1496,8 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
             }
             let dims = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
             described["resolution"] = "\(dims.width)x\(dims.height)"
+            let frame = device.activeVideoMinFrameDuration
+            if frame.isValid, frame.seconds > 0 { described["frame_rate"] = "\(Int((1 / frame.seconds).rounded())) fps" }
         }
         // No microphone input (access off, or none): the movie has no sound track, so say none.
         described["audio"] = audioInput != nil && movieOutput.connection(with: .audio)?.isEnabled == true
