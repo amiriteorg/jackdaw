@@ -529,6 +529,51 @@ final class JackdawUITests: XCTestCase {
         app.buttons["Cancel"].tap()
     }
 
+    func testClearingResetsTheTimestampServer() {
+        app.buttons["Settings"].tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        let timestamp = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Trusted timestamp'")).firstMatch
+        scrollTo(timestamp)
+        timestamp.tap()
+        let server = app.textFields["Server"]
+        XCTAssertTrue(server.waitForExistence(timeout: 5))
+        server.tap()
+        let current = server.value as? String ?? ""
+        server.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count + 2))
+        server.typeText("https://tsa.newsroom.example/")
+        snap("custom-timestamp-server")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let custom = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'tsa.newsroom.example'")).firstMatch
+        XCTAssertTrue(custom.waitForExistence(timeout: 5), "custom server not set")
+
+        let hold = app.buttons["Hold to clear everything"]
+        scrollTo(hold)
+        hold.press(forDuration: 2.6)
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 10))
+        app.alerts.firstMatch.buttons.firstMatch.tap()
+        let timestampRow = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Trusted timestamp'")).firstMatch
+        for _ in 0..<4 where !timestampRow.isHittable { app.swipeDown() }
+        XCTAssertTrue(timestampRow.waitForExistence(timeout: 5))
+        XCTAssertFalse(custom.exists, "clearing kept the custom timestamp server")
+        snap("cleared-settings")
+    }
+
+    /// A certificate name kept in preferences by an earlier version moves to Jackdaw's own,
+    /// backup-excluded storage: it outlives the launch argument that supplied it.
+    func testSignerNameMovesOutOfPreferences() {
+        app.terminate()
+        app.launchArguments = ["-JackdawUITestReset", "-signerName", "Legacy Name"]
+        app.launch()
+        XCTAssertTrue(libraryButton.waitForExistence(timeout: 5))
+        app.terminate()
+        app.launchArguments = []
+        app.launch()
+        app.buttons["Settings"].tap()
+        let identity = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Identity'")).firstMatch
+        scrollTo(identity)
+        XCTAssertTrue(identity.label.contains("Legacy Name"), "certificate name was not kept: \(identity.label)")
+    }
+
     func testFiveWrongPINsMakeTheNextOneWait() {
         app.buttons["Settings"].tap()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))

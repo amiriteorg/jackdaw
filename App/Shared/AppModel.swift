@@ -393,8 +393,9 @@ final class AppModel {
     }
 
     /// Erases all evidence, queued captures, scratch and export files, and the signing
-    /// key, and resets the certificate name (it can identify the journalist). The PIN
-    /// stays, so after a duress wipe the app looks exactly as before, only empty.
+    /// key, and resets the certificate's name, organization and country and the timestamp
+    /// server (they can identify the journalist). The PIN stays, so after a duress wipe the
+    /// app looks exactly as before, only empty.
     @discardableResult
     func panicWipe() async -> PanicWipe.Report {
         wipes += 1
@@ -404,10 +405,7 @@ final class AppModel {
         let report = await Task.detached {
             PanicWipe.wipe(directories: directories) { try identityStore.destroyKey() }
         }.value
-        let anon = SigningIdentity.SubjectInfo.anonymous
-        settings.signerName = anon.commonName
-        settings.signerOrganization = anon.organization
-        settings.signerCountry = anon.country
+        settings.resetIdentifying()
         identity = nil
         ThumbnailCache.shared.clear()
         try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
