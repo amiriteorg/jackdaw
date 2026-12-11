@@ -574,6 +574,26 @@ final class JackdawUITests: XCTestCase {
         XCTAssertTrue(identity.label.contains("Legacy Name"), "certificate name was not kept: \(identity.label)")
     }
 
+    /// The viewer and the details screen write the date the user's region's way.
+    func testDatesFollowTheRegion() {
+        seededLibrary(["-AppleLanguages", "(en)", "-AppleLocale", "en_GB"])
+        app.buttons["Show as grid"].tap()
+        let photo = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'photo'")).firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 10))
+        photo.tap()
+        XCTAssertTrue(intactBadge.waitForExistence(timeout: 10))
+        // en_GB: "Thu, 10 Dec 2026"; en_US would be "Thu, Dec 10, 2026".
+        let british = app.staticTexts.matching(NSPredicate(format: "label MATCHES '^[A-Z][a-z]{2},? [0-9]{1,2} [A-Z][a-z]{2,3} [0-9]{4}$'")).firstMatch
+        let american = app.staticTexts.matching(NSPredicate(format: "label MATCHES '^[A-Z][a-z]{2}, [A-Z][a-z]{2,3} [0-9]{1,2}, [0-9]{4}$'")).firstMatch
+        snap("gallery-en-GB")
+        XCTAssertFalse(american.exists, "viewer date is in US style")
+        XCTAssertTrue(british.exists, "viewer date does not follow the region")
+        app.buttons["Details"].tap()
+        let long = app.staticTexts.matching(NSPredicate(format: "label MATCHES '^[A-Z][a-z]+day,? [0-9]{1,2} [A-Z][a-z]+ [0-9]{4}$'")).firstMatch
+        XCTAssertTrue(long.waitForExistence(timeout: 10), "details date does not follow the region")
+        snap("details-en-GB")
+    }
+
     func testFiveWrongPINsMakeTheNextOneWait() {
         app.buttons["Settings"].tap()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
