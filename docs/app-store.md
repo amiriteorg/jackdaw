@@ -62,15 +62,15 @@ Open source (MIT): github.com/amiriteorg/jackdaw
 
 ## What's New
 
-Version 1.3
-• Pinch to zoom across the lenses, and photos and video come out landscape when you hold the phone sideways
-• Text in photos is read on the device; Connections shows the captures that share a name, number or link
-• Pocket tools: clean a tracking link, read a phone number, find names and numbers in text, all offline
-• Media inspector: photo metadata checks, error level and noise maps, video keyframes, and a sun and shadow check
-• Optional air pressure, attitude and heading readings, signed with each capture
-• Dictaphone pre-roll, trimming and muting, and a dictaphone control for Control Center, the Lock Screen and the Action button
-• Share a copy of anything without its metadata
-• Fixes for VoiceOver, recording recovery and the PIN
+Version 1.4
+• A new icon and a new look: frosted glass, with the shutter as the jackdaw's eye
+• Smoother zoom from one lens to the next
+• The level works in landscape too, and has a flat mode for shots from above
+• Cover areas in black, blur or pixelate, with a true preview; blur and pixelate can't be undone
+• Verify works fully offline, and a file that can't be read says so instead of showing it as altered
+• "A capture from this phone" appears only when this phone's own certificate signed it
+• The location tag shows what will be recorded: off, not allowed, searching or on
+• The trusted timestamp is now requested over HTTPS
 
 ## Keywords
 
@@ -98,7 +98,7 @@ No account or sign-in. Everything works offline except the optional trusted time
   first screen; the library is bottom-left.
 - After a capture, open the library and the item: its signature is checked on open (INTACT).
   "Verify a file" in the library checks any file from Photos or Files.
-- In a photo, Share › Cover areas… paints over chosen areas and saves a separately signed copy.
+- In a photo, Share › Cover areas… covers, blurs or pixelates chosen areas and saves a separately signed copy.
 - In an item, "Inspect" (under its hash) opens the media inspector. The library's connections menu, top right, has Connections and
   Pocket tools; Pocket tools works without any captures.
 - Settings › Protection sets an optional PIN (off by default). An optional second PIN clears the
