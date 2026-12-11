@@ -120,6 +120,7 @@ struct CaptureScreen: View {
                     return false
                 case .duress:
                     await model.panicWipe()
+                    model.appLock.promoteDuressPIN()
                     fallthrough
                 case .unlocked:
                     Task { @MainActor in

@@ -96,6 +96,14 @@ final class AppLock {
         save()
     }
 
+    /// After a duress wipe: the second PIN becomes the only PIN. It was given away, so the
+    /// app must keep opening to it, and Settings mustn't show that there was a second one.
+    func promoteDuressPIN() {
+        guard let duress = lock.duress else { return }
+        lock = PINLock(unlock: duress, duress: nil)
+        save()
+    }
+
     func removePIN() {
         lock = PINLock()
         failedAttempts = 0

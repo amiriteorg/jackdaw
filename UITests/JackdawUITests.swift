@@ -663,6 +663,20 @@ final class JackdawUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Library"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Nothing here yet"].waitForExistence(timeout: 5), "second PIN did not clear the library")
         snap("after-second-pin")
+
+        // From then on the second PIN is the app's only PIN: it opens Settings, and Settings
+        // doesn't give away that a second PIN was ever set.
+        app.buttons["Done"].tap()
+        Thread.sleep(forTimeInterval: 1)
+        app.buttons["Settings"].tap()
+        XCTAssertTrue(app.staticTexts["Enter PIN"].waitForExistence(timeout: 5))
+        app.typeText("0000")
+        app.buttons["Unlock"].tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10), "the second PIN no longer opens the app")
+        let setSecond = app.buttons["Set second PIN"]
+        scrollTo(setSecond)
+        XCTAssertTrue(setSecond.exists, "Settings still shows a second PIN after the duress wipe")
+        XCTAssertFalse(app.buttons["Remove second PIN"].exists, "Settings still offers to remove a second PIN")
     }
 
     func testTenWrongPINsClearTheLibraryWhenEnabled() {
