@@ -175,6 +175,21 @@ final class JackdawUITests: XCTestCase {
         XCTAssertTrue(eventually { (dial.value as? String ?? "").contains("automatic") }, "AUTO didn't hand it back")
     }
 
+    /// A tap on the viewfinder puts the focus box on the point touched, not beside it.
+    func testFocusBoxSitsWhereTapped() {
+        app.terminate()
+        app.launchArguments = ["-JackdawUITestReset", "-JackdawFakeCamera"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Manual controls"].waitForExistence(timeout: 10), "the camera didn't come up")
+        let point = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.35))
+        point.tap()
+        let box = app.descendants(matching: .any)["Focus point"]
+        XCTAssertTrue(box.waitForExistence(timeout: 3), "no focus box")
+        let tapped = point.screenPoint
+        XCTAssertEqual(box.frame.midX, tapped.x, accuracy: 3, "box \(box.frame), tap \(tapped)")
+        XCTAssertEqual(box.frame.midY, tapped.y, accuracy: 3, "box \(box.frame), tap \(tapped)")
+    }
+
     /// Polls `condition` until it holds or `timeout` passes.
     func eventually(timeout: TimeInterval = 5, _ condition: () -> Bool) -> Bool {
         let end = Date().addingTimeInterval(timeout)

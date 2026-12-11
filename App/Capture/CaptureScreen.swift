@@ -296,7 +296,8 @@ struct CaptureScreen: View {
                     },
                     onExposureDrag: { delta in
                         guard focus != nil else { return }
-                        camera.setExposureBias(camera.exposureBias + Float(delta / 120))
+                        // ±3 EV, as the EV dial and the Camera Control reach.
+                        camera.setExposureBias(min(max(camera.exposureBias + Float(delta / 120), -3), 3))
                     },
                     onPinch: { scale, ended in
                         let start = pinchStart ?? camera.zoom
@@ -991,19 +992,23 @@ private struct FocusIndicator: View {
     let camera: CameraController
     private var bias: Float { camera.exposureBias }
     @State private var visible = true
+    /// How far the sun moves either way for the ±3 EV a drag reaches.
+    private static let travel: CGFloat = 48
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            Rectangle()
-                .stroke(Theme.attention, lineWidth: 1.5)
-                .frame(width: 72, height: 72)
-            VStack(alignment: .leading, spacing: 3) {
-                if mark.locked { HUDTag("AE/AF LOCK", tone: .accent) }
-                if bias != 0 { HUDTag(String(format: "EV %+.1f", bias)) }
+        Rectangle()
+            .stroke(Theme.attention, lineWidth: 1.5)
+            .frame(width: 72, height: 72)
+            .accessibilityElement()
+            .accessibilityLabel("Focus point")
+            .accessibilityValue(mark.locked ? "Focus and exposure locked" : "")
+            // The scale and the lock tag sit outside the box's layout, so the box itself is
+            // centred on the point tapped.
+            .overlay(alignment: .leading) { exposureScale.offset(x: 72 + 6) }
+            .overlay(alignment: .topLeading) {
+                if mark.locked { HUDTag("AE/AF LOCK", tone: .accent).fixedSize().offset(y: 78) }
             }
-            .offset(x: 0, y: 78)
-        }
-        .position(x: mark.point.x + 36, y: mark.point.y + 50)
+            .position(mark.point)
         .opacity(visible || mark.locked || bias != 0 ? 1 : 0.0)
         .allowsHitTesting(false)
         .task(id: mark.id) {
@@ -1011,6 +1016,40 @@ private struct FocusIndicator: View {
             try? await Task.sleep(for: .seconds(1.4))
             withAnimation(.easeOut(duration: 0.3)) { visible = false }
         }
+    }
+
+    /// Brightness, as in the Camera app: a sun on a line beside the box that rises as the
+    /// picture brightens. Dragging up or down on the viewfinder moves it; the compensation
+    /// shows beside the sun once it is off zero.
+    private var exposureScale: some View {
+        let sun: CGFloat = 22
+        let height = Self.travel * 2 + sun
+        // Up is brighter.
+        let centre = height / 2 - CGFloat(min(max(bias, -3), 3)) / 3 * Self.travel
+        return ZStack {
+            Path { path in
+                path.move(to: CGPoint(x: sun / 2, y: 0))
+                path.addLine(to: CGPoint(x: sun / 2, y: max(0, centre - sun / 2 - 3)))
+                path.move(to: CGPoint(x: sun / 2, y: min(height, centre + sun / 2 + 3)))
+                path.addLine(to: CGPoint(x: sun / 2, y: height))
+            }
+            .stroke(Theme.attention, lineWidth: 1.5)
+            Image(systemName: "sun.max.fill")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Theme.attention)
+                .position(x: sun / 2, y: centre)
+            if bias != 0 {
+                Text(String(format: "%+.1f", bias))
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(Theme.attention)
+                    .fixedSize()
+                    .position(x: sun / 2 + 26, y: centre)
+            }
+        }
+        .frame(width: sun, height: height)
+        // Legible over a bright scene.
+        .shadow(color: .black.opacity(0.6), radius: 1.5)
+        .accessibilityHidden(true)
     }
 }
 
