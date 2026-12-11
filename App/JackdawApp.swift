@@ -12,6 +12,11 @@ struct JackdawApp: App {
         // intents reach it by notification as soon as the app launches.
         _ = CaptureRouter.shared
         AppModel.resetForUITestsIfRequested()
+        // UI tests skip the first-run screen, also when they relaunch without the reset.
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-JackdawUITestReset"), !arguments.contains("-JackdawShowIntro") {
+            UserDefaults.standard.set(true, forKey: IntroView.seenKey)
+        }
         _model = State(initialValue: AppModel())
         #if DEBUG
         // Does what the dictaphone control does on a cold launch, for UI tests.
@@ -35,10 +40,8 @@ struct JackdawApp: App {
                 .task {
                     await model.start()
                     // Once, on a first launch the person opened themselves: not over a
-                    // recording started from a control, and not in UI tests.
-                    let testing = ProcessInfo.processInfo.arguments.contains("-JackdawUITestReset")
-                        && !ProcessInfo.processInfo.arguments.contains("-JackdawShowIntro")
-                    if !testing, !UserDefaults.standard.bool(forKey: IntroView.seenKey), model.items.isEmpty, !router.isRecording {
+                    // recording started from a control.
+                    if !UserDefaults.standard.bool(forKey: IntroView.seenKey), model.items.isEmpty, !router.isRecording {
                         showIntro = true
                     }
                 }
