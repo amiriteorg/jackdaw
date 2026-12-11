@@ -58,14 +58,19 @@ public struct VerificationReport: Sendable, Hashable {
     /// True when the active manifest carries this app's capture assertion. Anyone can write
     /// that assertion with any key; see ``isOwnCapture(of:)``.
     public var declaresCapture: Bool = false
-    /// The signing certificate's serial number, in decimal, as c2pa reports it.
+    /// The signing certificate's serial number, in decimal, as c2pa reports it. Anyone can
+    /// put any serial in a certificate; it identifies nothing on its own.
     public var signerSerialNumber: String?
+    /// The public key (X9.63) of the certificate the signature was checked against: the leaf
+    /// of the signature's own certificate chain.
+    public var signerPublicKey: Data?
 
     /// True when this is a capture signed by `identity`: it carries the capture assertion
-    /// and was signed with that identity's certificate.
+    /// and its signature was made with that identity's key. A reissued certificate for the
+    /// same key still matches; a copied serial or name on another key does not.
     public func isOwnCapture(of identity: SigningIdentity?) -> Bool {
-        guard declaresCapture, let serial = signerSerialNumber, let mine = identity?.leafSerialNumber else { return false }
-        return serial == mine
+        guard declaresCapture, let signer = signerPublicKey, let mine = identity?.publicKeyData else { return false }
+        return signer == mine
     }
     /// The capture settings signed into this app's capture assertion (lens, ISO, codec…),
     /// read back from the manifest rather than from any side file.
@@ -123,18 +128,22 @@ public enum ProvenanceVerifier {
 
     static func verify(fileAt url: URL, mimeType: String,
                        httpResolver: @escaping @Sendable (HTTPRequest) throws -> HTTPResponse) throws -> VerificationReport {
-        let json: String
         do {
             let context = try C2PAContext(settings: C2PASettings(json: offlineSettings), httpResolver: httpResolver)
             let reader = try Reader(context: context, format: mimeType, stream: try Stream(readFrom: url))
-            json = try reader.json()
+            let json = try reader.json()
+            var report = try report(fromReaderJSON: json)
+            if report.state != .missing, let label = report.activeManifestLabel,
+               let leaf = SignerCertificate.leaf(of: reader, manifestLabel: label) {
+                report.signerPublicKey = SignerCertificate.publicKey(ofCertificate: leaf)
+            }
+            return report
         } catch let error as C2PAError {
             if case .api(let message) = error, message.contains("JumbfNotFound") || message.contains("ManifestNotFound") {
                 return VerificationReport(state: .missing, failures: [], informational: [], rawJSON: "")
             }
             throw error
         }
-        return try report(fromReaderJSON: json)
     }
 
     static func report(fromReaderJSON json: String) throws -> VerificationReport {

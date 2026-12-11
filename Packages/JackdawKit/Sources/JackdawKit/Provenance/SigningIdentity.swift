@@ -25,6 +25,13 @@ public final class SigningIdentity: @unchecked Sendable {
         return Self.decimal(bigEndian: [UInt8](bytes))
     }
 
+    /// The public key in its external (X9.63) form, as `SignerCertificate` reads it from a
+    /// signature's certificate.
+    public var publicKeyData: Data? {
+        guard let key = SecKeyCopyPublicKey(privateKey) else { return nil }
+        return SecKeyCopyExternalRepresentation(key, nil) as Data?
+    }
+
     /// An unsigned big-endian integer as a decimal string.
     static func decimal(bigEndian bytes: [UInt8]) -> String {
         var number = Array(bytes.drop { $0 == 0 })
