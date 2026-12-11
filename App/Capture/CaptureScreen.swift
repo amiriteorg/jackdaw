@@ -1087,13 +1087,10 @@ private struct DiscreetCover: View {
             }
             .contentShape(Rectangle())
             .onTapGesture(count: 2, perform: onReveal)
+            // One element: what the screen is, and that activating it shows the controls.
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Screen dark, still recording")
-            .accessibilityHint("Activate to show the controls")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction(.default, onReveal)
-            .accessibilityElement()
-            .accessibilityLabel("Discreet mode. Recording continues. Double-tap to show controls.")
+            .accessibilityHint("Shows the controls")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction(.default, onReveal)
     }

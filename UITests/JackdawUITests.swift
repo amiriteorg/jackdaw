@@ -462,6 +462,23 @@ final class JackdawUITests: XCTestCase {
         XCTAssertTrue(off.waitForExistence(timeout: 5), "the viewfinder lost the reason the camera is off")
     }
 
+    func testDiscreetModeReadsAsOneControl() {
+        app.buttons["AUDIO"].tap()
+        app.buttons["Record"].tap()
+        app.tap()
+        XCTAssertTrue(app.buttons["Discreet mode"].waitForExistence(timeout: 10), "recording did not start")
+        app.buttons["Discreet mode"].tap()
+        // VoiceOver hears one thing: what the dark screen is and that it brings the controls back.
+        let cover = app.buttons["Screen dark, still recording"]
+        XCTAssertTrue(cover.waitForExistence(timeout: 5), "the dark screen has no clear label")
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Discreet mode.'")).count, 0,
+                       "the dark screen carries a second, conflicting label")
+        snap("discreet")
+        cover.doubleTap()
+        XCTAssertTrue(app.buttons["Stop"].waitForExistence(timeout: 5), "double tap did not bring the controls back")
+        app.buttons["Stop"].tap()
+    }
+
     func testDictaphoneStartedAtLaunchIsNotTakenForAnInterruptedOne() {
         // Siri's "Start recording" on a cold launch: the recording starts while launch
         // recovery looks for recordings the last run left behind, in the same folder.
