@@ -351,11 +351,11 @@ struct EvidenceRow: View {
                     }
                 }
                 if typeSize.isAccessibilitySize {
-                    Theme.dotText(Theme.clockTime(item.createdAt), size: 17).foregroundStyle(Theme.primary)
+                    Theme.clockText(Theme.clockTime(item.createdAt), size: 17).foregroundStyle(Theme.primary)
                     HStack(spacing: 6) { tags }
                 } else {
                     HStack(spacing: 6) {
-                        Theme.dotText(Theme.clockTime(item.createdAt), size: 17).foregroundStyle(Theme.primary)
+                        Theme.clockText(Theme.clockTime(item.createdAt), size: 17).foregroundStyle(Theme.primary)
                         tags
                     }
                 }

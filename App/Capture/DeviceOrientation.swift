@@ -24,6 +24,16 @@ final class DeviceOrientation {
             orientation = arguments[index + 1] == "landscapeLeft" ? .landscapeLeft
                 : arguments[index + 1] == "landscapeRight" ? .landscapeRight : .portrait
         }
+        // Turns between portrait and landscape every two seconds, to watch the turn itself.
+        if arguments.contains("-JackdawOrientationCycle") {
+            forced = true
+            Task { @MainActor [weak self] in
+                while let self {
+                    try? await Task.sleep(for: .seconds(2))
+                    self.orientation = self.orientation == .portrait ? .landscapeLeft : .portrait
+                }
+            }
+        }
         #endif
     }
 

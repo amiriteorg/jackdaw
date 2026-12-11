@@ -31,7 +31,7 @@ struct SettingsView: View {
                         if settings.videoFormat != .hevc {
                             ProVideoStorageRow()
                         }
-                        Toggle("Volume buttons take the shot", isOn: $settings.volumeShutter)
+                        Toggle("Volume buttons and Camera Control take the shot", isOn: $settings.volumeShutter)
                         Toggle("Grid and level", isOn: $settings.showGrid)
                         Toggle("Flash the screen on a photo", isOn: $settings.screenFlash)
                     } header: {
@@ -273,7 +273,6 @@ private struct AcknowledgementsView: View {
             Group {
                 Section {
                     Text("c2pa-rs and c2pa-swift, by the Content Authenticity Initiative. MIT / Apache 2.0.")
-                    Text("Doto, by the Doto Project Authors. SIL Open Font License 1.1.")
                     Text("swift-certificates, swift-asn1 and swift-crypto, by Apple. Apache 2.0.")
                 }
                 .font(.footnote)

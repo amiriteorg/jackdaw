@@ -23,9 +23,9 @@ colors:
   attention: "#FFB020"
 typography:
   clock:
-    fontFamily: "Doto, SF Pro"
+    fontFamily: "SF Pro, monospaced digits"
     fontSize: "20pt (HUD) / 56pt (dictaphone)"
-    fontWeight: 500
+    fontWeight: "500 below 36pt, 300 at display sizes"
   headline:
     fontFamily: "SF Pro"
     fontSize: "17pt (.headline)"
@@ -104,7 +104,7 @@ Source of truth: `App/Design/Theme.swift`. Values below are copied from it; when
 
 Jackdaw is a precise tool laid over the dark, drawn from its icon: a frosted-glass jackdaw on black (`assets/brand/icon-source.png`, prepared by `scripts/brand/prepare-icon.swift`). Two materials do all the work. Content sits on **steel-glass panes**: opaque, lit at the top edge, with a faint halftone dot screen inside. Controls that float over the viewfinder, a photo or a video are **real glass**: Liquid Glass on iOS 26, the system's ultra-thin material before. Everything else is native iOS: grouped lists, toggles, pickers, navigation bars and sheets.
 
-The palette is cool and nearly colourless: frost-white values over steel keys, an ice-steel tint. Colour appears only to say something is live, intact or needs attention. Type is SF throughout, with SF Mono for data a person might compare or cite, and the Doto dot-matrix face for clocks and counters (the icon's halftone dots).
+The palette is cool and nearly colourless: frost-white values over steel keys, an ice-steel tint. Colour appears only to say something is live, intact or needs attention. Type is SF throughout, with SF Mono for data a person might compare or cite, and light SF with fixed-width digits for clocks and counters, so they read at a glance.
 
 It replaced a flat graphite look (grey boxes, white pills) and also refuses any neon-on-black tech costume.
 
@@ -112,7 +112,7 @@ It replaced a flat graphite look (grey boxes, white pills) and also refuses any 
 - Night-black ground; steel panes lit from the top; real glass only for the control layer.
 - Colour reserved for state: red live, green intact, amber attention.
 - The main action is a pale glass pill; the shutter is the icon's pale ringed eye.
-- Mono for compared data, dot-matrix for clocks, SF for everything else.
+- Mono for compared data, light fixed-width SF digits for clocks, SF for everything else.
 - Native controls and grouped lists, restyled only by their row background.
 
 ## Colors
@@ -147,12 +147,12 @@ One named use of amber beyond warnings: **focus**. The focus box and focus peaki
 
 **Interface Font:** SF Pro (system text styles, Dynamic Type)
 **Data Font:** SF Mono (`Theme.mono(_:weight:)`, default `.caption` medium)
-**Clock Font:** Doto, a variable dot-matrix face (SIL OFL, `App/Fonts`, registered in `Info.plist` `UIAppFonts`)
+**Clock Font:** SF Pro with monospaced digits (no bundled font)
 
-**Character:** SF does the talking; Mono marks the facts you would read aloud or compare; Doto is the instrument's display.
+**Character:** SF does the talking; Mono marks the facts you would read aloud or compare; clocks are plain, light SF digits that hold still as they count. (A dot-matrix face, Doto, was dropped in December 2026: next to the Liquid Glass controls it read as a costume, and it was harder to read.)
 
 ### Hierarchy
-- **Clock** (Doto, medium, 20pt on the recording HUD, 56pt on the dictaphone; relative to `.largeTitle` so it scales): times and counters only, drawn by `DotClock`, which replaces Doto's cross-shaped colon with two drawn dots matched to its pitch.
+- **Clock** (SF, monospaced digits; medium below 36pt, light at display sizes; 20pt on the recording HUD, 56pt on the dictaphone; relative to `.largeTitle` so it scales): times and counters only, drawn by `ClockText`.
 - **Headline** (SF `.headline`, semibold): titles inside panes and overlays ("Camera stopped").
 - **Body** (SF `.subheadline`): FactTable rows and pane copy; footnotes and captions in `.footnote` / `.caption`.
 - **Section label** (SF `.footnote` semibold, Steel, sentence case): a card's heading ("Capture", "Notes", "Text in photo"), with an optional qualifier at the trailing edge in the same style ("signed", "on device"). Implemented as `Eyebrow` in Theme.swift; it is a card heading, not a kicker above a title.
@@ -212,7 +212,8 @@ Mono 11pt capsules over the viewfinder. Tones: plain (Frost on glass), dim (Stee
 The icon's eye. An 80pt glass ring stroked 4pt in Eye Pale, a 64pt Eye Pale disc with a faint On Pale iris ring, then the pupil: a 14pt On Pale dot for photo, a 30pt red dot for video and audio, a 28pt red rounded square (6pt) while recording. Press scales to 0.94; the change animates with `.snappy(0.25)`.
 
 ### Capture controls
-- **Zoom stops:** 40pt circles; the stop in use is Eye Pale, others interactive glass.
+- **Zoom stops:** 40pt circles; the stop in use is Eye Pale, others interactive glass. Only the label turns with the phone, never the glass (an animated turn of Liquid Glass balloons it).
+- **Zoom dial:** dragging along the stops replaces them with a dial as wide as the controls (at most 420pt). A 38pt glass track tinted 55% ground, marked every quarter doubling of zoom on a log scale (marks passed are Frost, the rest Steel), the stops as longer marks with their mono 10pt names; a 54pt glass bead frosted with 22% Eye Pale carries the zoom in mono 14pt and the focal length rides above it in a small capsule. Bead and track sit in one `GlassGroup` (`GlassEffectContainer` on iOS 26), so the bead swells out of the track as one piece. Dragging right zooms in and the mark under the finger stays under it; a light tick per mark.
 - **Mode picker:** a glass capsule of 72x44 items (13pt semibold, tracked 1.4); the selected mode is Frost with a 4pt dot under it, others Dim Steel. The labels are uppercase (PHOTO, VIDEO, AUDIO), following the system Camera's mode switch.
 - **Round tool:** 60pt interactive glass circle, 18pt symbol over a 9pt mono caption (MANUAL when idle; Mark and Dark while recording). When what it opens is on, a 2pt Eye Pale ring and an Eye Pale symbol, never a filled disc: the shutter stays the only pale disc in the row.
 - **Manual strip** (`ManualPanel`): a capsule of dark-tinted glass (`glass(_, tint: Theme.ground)`, for legibility over bright scenes) holding five 44pt chips: Focus, Shutter, ISO, WB, EV. Caption in SF 10pt semibold Steel (sentence case), value in mono 13pt. A value set by hand is Frost; a value the camera chooses is Steel, and shutter and ISO carry a Dim Steel "A". The chip being edited is Eye Pale.
@@ -221,7 +222,8 @@ The icon's eye. An 80pt glass ring stroked 4pt in Eye Pale, a 64pt Eye Pale disc
 - **Focus peaking:** amber cells over sharp edges while the focus dial is open; the viewfinder magnifies 2.5x around the last tapped point while the dial turns (no zoom with Reduce Motion).
 - **Zoom stops** also carry the 35 mm-equivalent focal length below them (mono 11pt Steel); dragging along them zooms, with the zoom shown in mono 15pt on dark glass above.
 - **Library button:** 52pt thumbnail, 6pt corners with a rim; pending count as an Eye Pale mono badge.
-- **Recording clock:** glass capsule with an 8pt red dot and a 20pt Doto clock.
+- **Recording clock:** glass capsule with an 8pt red dot and a 20pt clock (`ClockText`).
+- **Dictaphone face** (`VoiceOrb`): a 200pt lens of untinted glass in the middle of three Frost waves that run the width of the screen behind it, crisp outside the lens and diffused through it. They swell with the input level, and an ice-steel light behind the lens brightens with it. Holds still under Reduce Motion.
 
 ### App icon
 `App/Assets.xcassets/AppIcon` carries default, dark and tinted variants of the frosted-glass jackdaw; the interface palette is drawn from it.
@@ -232,7 +234,7 @@ The icon's eye. An 80pt glass ring stroked 4pt in Eye Pale, a 64pt Eye Pale disc
 - **Do** take every colour from `Theme`; a new state uses `live`, `intact` or `attention`.
 - **Do** put content on `.pane` / `Card` / `FactTable`, and controls over media on `.glass`.
 - **Do** give each view at most one pale pill, for its main action.
-- **Do** set SF Mono for hashes, times, keys and sizes, and Doto via `DotClock` for running clocks.
+- **Do** set SF Mono for hashes, times, keys and sizes, and `ClockText` for running clocks.
 - **Do** keep native lists, toggles and pickers native, styled only by `listRowBackground(Theme.surface)` and the tint.
 - **Do** check new text against the lightest pane (`inset-top`) for 4.5:1.
 

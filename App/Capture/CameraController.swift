@@ -78,7 +78,10 @@ final class CameraController {
     var captureAngle: CGFloat = 90
     /// Focus and exposure are held at the point last long-pressed.
     private(set) var isLocked = false
-    private(set) var exposureBias: Float = 0
+    private(set) var exposureBias: Float = 0 {
+        // The Camera Control's exposure slider shows the same compensation.
+        didSet { if exposureBias != oldValue { worker.showBiasOnControl(exposureBias) } }
+    }
     private(set) var biasRange: ClosedRange<Float> = -2...2
     /// Average input level while recording video, 0…1.
     private(set) var audioLevel: Float = 0
@@ -128,6 +131,8 @@ final class CameraController {
     /// heat pressure, a call) or after the capture service failed, even though `state` stays
     /// ready; the capture screen offers a restart when this stays false.
     private(set) var isStreaming = false
+    /// The Camera Control's overlay fills the screen; on-screen controls under it step aside.
+    private(set) var cameraControlFullscreen = false
     /// Why the camera is interrupted, when iOS says.
     private(set) var interruption: String?
 
@@ -150,6 +155,13 @@ final class CameraController {
                 MainActor.assumeIsolated { handle(reason) }
             })
         }
+        worker.setControlHandlers(.init(zoomed: { [weak self] factor in
+            self?.cameraControlZoomed(deviceFactor: factor)
+        }, bias: { [weak self] bias in
+            Task { @MainActor in self?.setExposureBias(bias) }
+        }, fullscreen: { [weak self] full in
+            Task { @MainActor in self?.cameraControlFullscreen = full }
+        }))
         worker.analyser.onResult { [weak self] histogram, peaking in
             Task { @MainActor in
                 guard let self else { return }
@@ -270,11 +282,29 @@ final class CameraController {
         if virtualLensIDs.indices.contains(index) { currentLensID = virtualLensIDs[index] }
     }
 
+    /// The Camera Control's zoom slider moved the camera's own zoom factor; it has already
+    /// been applied, so this only follows it.
+    private func cameraControlZoomed(deviceFactor factor: Double) {
+        if let v = virtualZoom {
+            zoom = Self.clamp(v.zoom(forDevice: factor), virtualRange(v))
+            noteVirtualLens()
+        } else if let lens = currentLens {
+            zoom = lens.factor * factor
+        }
+    }
+
     func selectLens(_ lens: Lens, forVideo: Bool, video: VideoFormat) async {
         await setZoom(lens.factor, final: true, forVideo: forVideo, video: video)
     }
 
     private var currentLens: Lens? { lenses.first { $0.id == currentLensID } }
+
+    /// The zoom range the lenses cover now: the virtual camera's (one lens while recording),
+    /// or the physical lenses'.
+    var zoomRange: ClosedRange<Double> {
+        if let virtualZoom { return virtualRange(virtualZoom) }
+        return ZoomPlanner.range(lenses.map(\.zoomLens))
+    }
 
     /// Follows a pinch. Requests are merged on the camera queue and eased in, so the picture
     /// tracks the fingers; the caller doesn't wait. On the virtual camera the zoom simply
@@ -829,6 +859,7 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
                 session.commitConfiguration()
             }
             if !session.isRunning { session.startRunning() }
+            installControls(session: session, camera: current)
             return .success(info(devices: devices, current: current))
         }
         guard let camera = seamless
@@ -889,6 +920,7 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
             }
         }
         if forVideo, video == configuredOptions?.video, video != .hevc { fallbackNote = nil }
+        installControls(session: session, camera: camera)
         return .success(info(devices: devices, current: camera))
     }
 
@@ -1347,6 +1379,57 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
         }
     }
 
+    // MARK: Camera Control
+
+    /// What the Camera Control's controls report back to the controller.
+    struct ControlHandlers: Sendable {
+        /// The system zoom slider changed the camera's own zoom factor.
+        var zoomed: @MainActor @Sendable (Double) -> Void
+        /// The exposure slider was moved.
+        var bias: @Sendable (Float) -> Void
+        /// The Camera Control's overlay filled the screen (true) or went back (false).
+        var fullscreen: @Sendable (Bool) -> Void
+    }
+    private var controlHandlers: ControlHandlers?
+    private var biasControl: AVCaptureSlider?
+    /// The camera the installed controls were built for, so they're rebuilt only when it changes.
+    private var controlsCamera: String?
+
+    func setControlHandlers(_ handlers: ControlHandlers) { queue.async { self.controlHandlers = handlers } }
+
+    /// The Camera Control (iPhone 16 and later): the system's zoom slider for the camera in
+    /// use, which moves across the lenses as the Camera app's does, and exposure compensation
+    /// in third stops. Built again when the camera changes. On `queue`.
+    private func installControls(session: AVCaptureSession, camera: AVCaptureDevice) {
+        guard session.supportsControls, let handlers = controlHandlers, controlsCamera != camera.uniqueID else { return }
+        controlsCamera = camera.uniqueID
+        session.beginConfiguration()
+        defer { session.commitConfiguration() }
+        session.setControlsDelegate(self, queue: queue)
+        for control in session.controls { session.removeControl(control) }
+
+        let zoom = AVCaptureSystemZoomSlider(device: camera) { factor in handlers.zoomed(Double(factor)) }
+        // The same third stops, within ±3, as the EV dial on screen.
+        let low = max(camera.minExposureTargetBias, -3), high = min(camera.maxExposureTargetBias, 3)
+        let thirds = stride(from: (low * 3).rounded(.up), through: (high * 3).rounded(.down), by: 1).map { $0 / 3 }
+        let bias = AVCaptureSlider("Exposure", symbolName: "plusminus.circle", values: thirds)
+        bias.prominentValues = [0]
+        bias.value = thirds.min { abs($0 - userFocus.bias) < abs($1 - userFocus.bias) } ?? 0
+        bias.setActionQueue(queue) { value in handlers.bias(value) }
+        biasControl = bias
+        for control in [zoom, bias] as [AVCaptureControl] where session.canAddControl(control) {
+            session.addControl(control)
+        }
+    }
+
+    /// Shows compensation set elsewhere (the EV dial, a tap that resets it) on the slider.
+    func showBiasOnControl(_ bias: Float) {
+        queue.async {
+            guard let control = self.biasControl, control.value != bias else { return }
+            control.value = bias
+        }
+    }
+
     // MARK: Capture
 
     /// Bayer RAW only: Apple ProRAW is excluded because it is the output of the
@@ -1664,5 +1747,21 @@ private final class PhotoHandler: NSObject, AVCapturePhotoCaptureDelegate, @unch
 
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings, error: Error?) {
         completion(resolvedSettings.uniqueID, result ?? .failure(error ?? CocoaError(.fileWriteUnknown)))
+    }
+}
+
+extension CameraWorker: AVCaptureSessionControlsDelegate {
+    func sessionControlsDidBecomeActive(_ session: AVCaptureSession) {}
+
+    func sessionControlsWillEnterFullscreenAppearance(_ session: AVCaptureSession) {
+        controlHandlers?.fullscreen(true)
+    }
+
+    func sessionControlsWillExitFullscreenAppearance(_ session: AVCaptureSession) {
+        controlHandlers?.fullscreen(false)
+    }
+
+    func sessionControlsDidBecomeInactive(_ session: AVCaptureSession) {
+        controlHandlers?.fullscreen(false)
     }
 }

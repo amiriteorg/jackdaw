@@ -149,7 +149,7 @@ struct EvidenceDetailView: View {
         Card {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Theme.dotText(Theme.clockTime(item.createdAt), size: 40)
+                    Theme.clockText(Theme.clockTime(item.createdAt), size: 40)
                         .foregroundStyle(Theme.primary)
                     Text(item.createdAt, format: .dateTime.weekday(.wide).day().month(.wide).year())
                         .font(.subheadline).foregroundStyle(Theme.secondary)

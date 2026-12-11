@@ -59,7 +59,6 @@ targets:
         UIBackgroundModes: [audio]
         NSSupportsLiveActivities: true
         LSSupportsOpeningDocumentsInPlace: false
-        UIAppFonts: [Doto.ttf]
         CFBundleDocumentTypes:
           - CFBundleTypeName: Media to verify
             CFBundleTypeRole: Viewer
