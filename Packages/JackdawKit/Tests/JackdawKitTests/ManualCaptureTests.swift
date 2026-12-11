@@ -1,0 +1,77 @@
+import Foundation
+import Testing
+@testable import JackdawCore
+
+@Suite("Manual capture")
+struct ManualCaptureTests {
+    @Test("Shutter speeds read as on a dial")
+    func shutterLabels() {
+        #expect(ManualExposure.shutterLabel(1.0 / 250) == "1/250")
+        #expect(ManualExposure.shutterLabel(1.0 / 8000) == "1/8000")
+        #expect(ManualExposure.shutterLabel(1.0 / 4) == "1/4")
+        #expect(ManualExposure.shutterLabel(0.5) == "0.5\"")
+        #expect(ManualExposure.shutterLabel(1) == "1\"")
+        #expect(ManualExposure.kelvinLabel(5600) == "5600K")
+    }
+
+    @Test("A device's range limits the scale, and its own ends stay reachable")
+    func ranges() {
+        // An iPhone main camera: about 1/45000 s to 1 s, ISO about 32 to 3072.
+        let speeds = ManualExposure.values(ManualExposure.shutterSpeeds, within: (1.0 / 45000)...1)
+        #expect(speeds.first == 1.0 / 45000)
+        #expect(speeds.last == 1)
+        let iso = ManualExposure.values(ManualExposure.isoValues, within: 32...3072)
+        #expect(iso.first == 32)
+        #expect(iso.last == 3072)
+        #expect(iso.contains(100) && !iso.contains(25) && !iso.contains(3200))
+        #expect(ManualExposure.nearest(1.0 / 240, in: speeds) == speeds.firstIndex(of: 1.0 / 250))
+    }
+
+    @Test("Changing ISO or shutter alone keeps the exposure, within the device's limits")
+    func equivalence() {
+        #expect(ManualExposure.equivalentDuration(1.0 / 100, fromISO: 100, toISO: 400, within: (1.0 / 8000)...1) == 1.0 / 400)
+        #expect(ManualExposure.equivalentISO(100, fromDuration: 1.0 / 100, toDuration: 1.0 / 400, within: 32...3072) == 400)
+        #expect(ManualExposure.equivalentISO(1000, fromDuration: 1.0 / 30, toDuration: 1.0 / 4000, within: 32...3072) == 3072)
+    }
+
+    @Test("Focal lengths: an iPhone main lens (about 73.5° across) is 24 mm")
+    func focalLengths() {
+        #expect(FocalLength.label(FocalLength.equivalent(horizontalFieldOfView: 73.5)) == "24 mm")
+        #expect(FocalLength.label(FocalLength.equivalent(horizontalFieldOfView: 73.5, zoom: 2)) == "48 mm")
+        #expect(FocalLength.equivalent(horizontalFieldOfView: 0) == 0)
+    }
+
+    /// A luma plane: left half black, right half white, with `edge` sharp or blurred.
+    func plane(width: Int = 64, height: Int = 48, blurred: Bool = false) -> [UInt8] {
+        var p = [UInt8](repeating: 0, count: width * height)
+        for y in 0..<height {
+            for x in 0..<width {
+                let v: Int
+                if blurred { v = min(255, max(0, (x - width / 2 + 16) * 255 / 32)) } else { v = x < width / 2 ? 0 : 255 }
+                p[y * width + x] = UInt8(v)
+            }
+        }
+        return p
+    }
+
+    @Test("The histogram counts brightness and clipping")
+    func histogram() {
+        let p = plane()
+        let h = p.withUnsafeBytes { FrameAnalysis.histogram(luma: $0, width: 64, height: 48, rowBytes: 64, bins: 4, step: 1) }
+        #expect(h.bins == [0.5, 0, 0, 0.5])
+        #expect(h.clippedHighlights == 0.5)
+        #expect(h.clippedShadows == 0.5)
+        let short = [UInt8](repeating: 0, count: 10)
+        #expect(short.withUnsafeBytes { FrameAnalysis.histogram(luma: $0, width: 64, height: 48, rowBytes: 64) } == .empty)
+    }
+
+    @Test("Peaking marks a sharp edge and not a soft one")
+    func peaking() {
+        let sharp = plane().withUnsafeBytes { FrameAnalysis.peaking(luma: $0, width: 64, height: 48, rowBytes: 64, columns: 8, rows: 6) }
+        let soft = plane(blurred: true).withUnsafeBytes { FrameAnalysis.peaking(luma: $0, width: 64, height: 48, rowBytes: 64, columns: 8, rows: 6) }
+        // The edge runs down the middle: columns 3 and 4 hold it.
+        #expect((0..<6).allSatisfy { sharp[$0 * 8 + 3] == 255 || sharp[$0 * 8 + 4] == 255 })
+        #expect(sharp.filter { $0 == 255 }.count <= 12)
+        #expect(soft.allSatisfy { $0 == 0 })
+    }
+}
