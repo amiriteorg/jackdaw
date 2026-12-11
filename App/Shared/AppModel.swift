@@ -268,7 +268,7 @@ final class AppModel {
     /// Renders `item` with `regions` covered in `style` and signs the result as a new item.
     func makeCoveredCopy(of item: EvidenceItem, regions: [CGRect], style: CoverRenderer.Style = .black) async throws -> EvidenceItem {
         if identity == nil { await loadIdentity() }
-        guard let identity else { throw CocoaError(.featureUnsupported) }
+        guard let identity else { throw SigningKeyUnavailable(reason: identityError) }
         let source = mediaURL(for: item)
         let rendered = Self.copyURL(extension: "jpg")
         let count = regions.count
@@ -341,7 +341,7 @@ final class AppModel {
         temporaryInUse.insert(rendered.lastPathComponent)
         defer { temporaryInUse.remove(rendered.lastPathComponent) }
         if identity == nil { await loadIdentity() }
-        guard let identity else { throw CocoaError(.featureUnsupported) }
+        guard let identity else { throw SigningKeyUnavailable(reason: identityError) }
         let ingestor = EvidenceIngestor(
             store: store, signer: ProvenanceSigner(identity: identity, timestampAuthority: settings.timestampAuthority)
         )
@@ -402,7 +402,8 @@ final class AppModel {
 
     func exportBundle(_ items: [EvidenceItem]) async throws -> URL {
         let wipesBefore = wipes
-        guard let identity else { throw CocoaError(.featureUnsupported) }
+        if identity == nil { await loadIdentity() }
+        guard let identity else { throw SigningKeyUnavailable(reason: identityError) }
         let exporter = EvidenceBundleExporter(store: store, signerChainPEM: identity.certificateChainPEM, appVersion: appVersion)
         let work = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(UUID().uuidString)", isDirectory: true)
         temporaryInUse.insert(work.lastPathComponent)
@@ -458,5 +459,16 @@ final class AppModel {
 
     func reissueCertificate() async {
         await loadIdentity()
+    }
+}
+
+/// The signing key (and so its certificate) isn't loaded: nothing can be signed, and an
+/// export can't include the certificate.
+struct SigningKeyUnavailable: LocalizedError {
+    var reason: String?
+
+    var errorDescription: String? {
+        "Jackdaw's signing key isn't available, so this can't be signed or exported. Unlock the iPhone and try again."
+            + (reason.map { " (\($0))" } ?? "")
     }
 }
