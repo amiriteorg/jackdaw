@@ -6,8 +6,7 @@ import UIKit
 /// Night-black ground. Content sits on steel-glass panes lit at the top edge; controls that
 /// float over the viewfinder or a photo are real glass (Liquid Glass on iOS 26, the system's
 /// thin material before). Frost-white values over steel keys, mono for anything a person
-/// might compare or cite, and a dot-matrix face for clocks and counters, the halftone dots
-/// inside the icon's glass. Colour is reserved for state: red is live, green is intact,
+/// might compare or cite, and plain light digits for clocks and counters. Colour is reserved for state: red is live, green is intact,
 /// amber needs attention. The main action is a pale glass pill; the shutter is the icon's
 /// pale ringed eye.
 enum Theme {
@@ -61,23 +60,15 @@ enum Theme {
 
     static let cardRadius: CGFloat = 18
 
-    /// Dot-matrix display face for clocks and counters (Doto, SIL OFL; App/Fonts).
-    /// Dot-matrix digits for a time or counter. Doto draws its colon as a cross, so the
-    /// colons are drawn as two dots sized to match the font's own dot pitch.
-    static func dotText(_ value: String, size: CGFloat) -> DotClock {
-        DotClock(value: value, size: size)
+    /// A time or counter: SF with fixed-width digits, so a running clock doesn't jitter.
+    static func clockText(_ value: String, size: CGFloat) -> ClockText {
+        ClockText(value: value, size: size)
     }
 
     /// 24-hour "HH:mm:ss", independent of locale separators, for clock faces.
     static func clockTime(_ date: Date) -> String {
         let c = Calendar.current.dateComponents([.hour, .minute, .second], from: date)
         return String(format: "%02d:%02d:%02d", c.hour ?? 0, c.minute ?? 0, c.second ?? 0)
-    }
-
-    static func dots(_ size: CGFloat, weight: Font.Weight = .medium) -> Font {
-        // Doto is a variable font: address the family and let the weight axis do the rest
-        // (its named instances are not registered under their own PostScript names).
-        .custom("Doto", size: size, relativeTo: .largeTitle).weight(weight)
     }
 
     static func mono(_ style: Font.TextStyle = .caption, weight: Font.Weight = .medium) -> Font {
@@ -204,34 +195,19 @@ struct Eyebrow: View {
     }
 }
 
-struct DotClock: View {
+/// A time or counter in SF with fixed-width digits: light at display sizes, where thin
+/// strokes still read, medium at row sizes. Grows with Dynamic Type.
+struct ClockText: View {
     let value: String
     let size: CGFloat
-    /// The digits grow with Dynamic Type (the font is relative to .largeTitle); the drawn
-    /// colons grow with them.
     @ScaledMetric(relativeTo: .largeTitle) private var scale: CGFloat = 1
 
     var body: some View {
-        HStack(alignment: .center, spacing: size * 0.06 * scale) {
-            ForEach(Array(value.split(separator: ":", omittingEmptySubsequences: false).enumerated()), id: \.offset) { index, part in
-                if index > 0 { colon }
-                Text(String(part)).font(Theme.dots(size)).lineLimit(1)
-            }
-        }
-        // A clock never wraps inside itself.
-        .fixedSize()
-        .accessibilityElement()
-        .accessibilityLabel(value)
-    }
-
-    /// Two dots, one cell apart, centred on the digits' x-height band.
-    private var colon: some View {
-        let dot = size * 0.075 * scale
-        return VStack(spacing: dot * 1.6) {
-            Rectangle().frame(width: dot, height: dot)
-            Rectangle().frame(width: dot, height: dot)
-        }
-        .padding(.horizontal, dot * 0.3)
-        .offset(y: size * 0.04 * scale)
+        Text(value)
+            .font(.system(size: size * scale, weight: size >= 36 ? .light : .medium).monospacedDigit())
+            .lineLimit(1)
+            // A clock never wraps inside itself.
+            .fixedSize()
+            .accessibilityLabel(value)
     }
 }

@@ -910,7 +910,7 @@ private struct RecordingClock: View {
         TimelineView(.periodic(from: since, by: 1)) { context in
             HStack(spacing: 6) {
                 Circle().fill(Theme.live).frame(width: 8, height: 8)
-                Theme.dotText(CaptureScreen.clock(context.date.timeIntervalSince(since)), size: 20)
+                Theme.clockText(CaptureScreen.clock(context.date.timeIntervalSince(since)), size: 20)
             }
             .foregroundStyle(Theme.primary)
             .padding(.horizontal, 10)
@@ -1373,17 +1373,19 @@ private struct AudioPanel: View {
     var body: some View {
         VStack(spacing: 18) {
             Spacer()
-            DotOrb(level: recorder.level, active: recorder.isRecording)
-                .frame(width: 260, height: 260)
+            // The waves run the width of the screen; the glass sits in the middle.
+            VoiceOrb(level: recorder.level, active: recorder.isRecording)
+                .frame(maxWidth: .infinity)
+                .frame(height: 260)
             if let start = recorder.startedAt {
                 TimelineView(.periodic(from: start, by: 1)) { context in
-                    Theme.dotText(CaptureScreen.clock(context.date.timeIntervalSince(start)), size: 56)
+                    Theme.clockText(CaptureScreen.clock(context.date.timeIntervalSince(start)), size: 56)
                         .foregroundStyle(Theme.primary)
                         .accessibilityLabel("Recorded")
                         .accessibilityValue(CaptureScreen.spoken(context.date.timeIntervalSince(start)))
                 }
             } else {
-                Theme.dotText("00:00", size: 56)
+                Theme.clockText("00:00", size: 56)
                     .foregroundStyle(Theme.tertiary)
             }
             GeometryReader { proxy in

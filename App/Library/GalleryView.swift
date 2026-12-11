@@ -85,7 +85,7 @@ struct GalleryView: View {
                 CircleButton(symbol: "xmark", label: "Close") { dismiss() }
                 Spacer()
                 VStack(spacing: 3) {
-                    Theme.dotText(Theme.clockTime(item.createdAt), size: 20).foregroundStyle(Theme.primary)
+                    Theme.clockText(Theme.clockTime(item.createdAt), size: 20).foregroundStyle(Theme.primary)
                     Text(item.createdAt, format: .dateTime.weekday(.abbreviated).day().month(.abbreviated).year())
                         .font(Theme.mono(.caption2)).foregroundStyle(Theme.secondary)
                 }
@@ -224,7 +224,7 @@ private struct GalleryPage: View {
             case .audio:
                 VStack(spacing: 16) {
                     Spacer()
-                    Theme.dotText(CaptureScreen.clock(playback.map { $0.time } ?? 0), size: 52)
+                    Theme.clockText(CaptureScreen.clock(playback.map { $0.time } ?? 0), size: 52)
                         .foregroundStyle(Theme.primary)
                         .accessibilityLabel("Position")
                         .accessibilityValue("\(CaptureScreen.spoken(playback?.time ?? 0)) of \(CaptureScreen.spoken(item.duration ?? 0))")

@@ -217,8 +217,8 @@
     },
     "typographyMeta": {
       "clock": {
-        "displayName": "Clock (Doto)",
-        "purpose": "Running times and counters only, via DotClock."
+        "displayName": "Clock (SF, monospaced digits)",
+        "purpose": "Running times and counters only, via ClockText."
       },
       "data": {
         "displayName": "Data (SF Mono)",
@@ -347,12 +347,12 @@
   ],
   "narrative": {
     "northStar": "The Glass Instrument",
-    "overview": "Jackdaw is a precise tool laid over the dark, drawn from its icon: a frosted-glass jackdaw on black (`assets/brand/icon-source.png`, prepared by `scripts/brand/prepare-icon.swift`). Two materials do all the work. Content sits on **steel-glass panes**: opaque, lit at the top edge, with a faint halftone dot screen inside. Controls that float over the viewfinder, a photo or a video are **real glass**: Liquid Glass on iOS 26, the system's ultra-thin material before. Everything else is native iOS: grouped lists, toggles, pickers, navigation bars and sheets.\n\nThe palette is cool and nearly colourless: frost-white values over steel keys, an ice-steel tint. Colour appears only to say something is live, intact or needs attention. Type is SF throughout, with SF Mono for data a person might compare or cite, and the Doto dot-matrix face for clocks and counters (the icon's halftone dots).\n\nIt replaced a flat graphite look (grey boxes, white pills) and also refuses any neon-on-black tech costume.",
+    "overview": "Jackdaw is a precise tool laid over the dark, drawn from its icon: a frosted-glass jackdaw on black (`assets/brand/icon-source.png`, prepared by `scripts/brand/prepare-icon.swift`). Two materials do all the work. Content sits on **steel-glass panes**: opaque, lit at the top edge, with a faint halftone dot screen inside. Controls that float over the viewfinder, a photo or a video are **real glass**: Liquid Glass on iOS 26, the system's ultra-thin material before. Everything else is native iOS: grouped lists, toggles, pickers, navigation bars and sheets.\n\nThe palette is cool and nearly colourless: frost-white values over steel keys, an ice-steel tint. Colour appears only to say something is live, intact or needs attention. Type is SF throughout, with SF Mono for data a person might compare or cite, and light SF with fixed-width digits for clocks and counters, so they read at a glance.\n\nIt replaced a flat graphite look (grey boxes, white pills) and also refuses any neon-on-black tech costume.",
     "keyCharacteristics": [
       "Night-black ground; steel panes lit from the top; real glass only for the control layer.",
       "Colour reserved for state: red live, green intact, amber attention.",
       "The main action is a pale glass pill; the shutter is the icon's pale ringed eye.",
-      "Mono for compared data, dot-matrix for clocks, SF for everything else.",
+      "Mono for compared data, light fixed-width SF digits for clocks, SF for everything else.",
       "Native controls and grouped lists, restyled only by their row background."
     ],
     "rules": [
@@ -391,7 +391,7 @@
       "**Do** take every colour from `Theme`; a new state uses `live`, `intact` or `attention`.",
       "**Do** put content on `.pane` / `Card` / `FactTable`, and controls over media on `.glass`.",
       "**Do** give each view at most one pale pill, for its main action.",
-      "**Do** set SF Mono for hashes, times, keys and sizes, and Doto via `DotClock` for running clocks.",
+      "**Do** set SF Mono for hashes, times, keys and sizes, and `ClockText` for running clocks.",
       "**Do** keep native lists, toggles and pickers native, styled only by `listRowBackground(Theme.surface)` and the tint.",
       "**Do** check new text against the lightest pane (`inset-top`) for 4.5:1."
     ],

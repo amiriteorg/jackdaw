@@ -273,7 +273,6 @@ private struct AcknowledgementsView: View {
             Group {
                 Section {
                     Text("c2pa-rs and c2pa-swift, by the Content Authenticity Initiative. MIT / Apache 2.0.")
-                    Text("Doto, by the Doto Project Authors. SIL Open Font License 1.1.")
                     Text("swift-certificates, swift-asn1 and swift-crypto, by Apple. Apache 2.0.")
                 }
                 .font(.footnote)
