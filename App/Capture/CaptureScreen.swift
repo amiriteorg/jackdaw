@@ -153,8 +153,11 @@ struct CaptureScreen: View {
         .onChange(of: scenePhase == .active && !showLibrary && !showSettings, initial: true) { _, front in
             orientation.setActive(front)
         }
+        // Intents must not switch modes from the tap until the recording ends, including
+        // while the dictaphone is still starting (asking for the microphone, setting up).
+        .onChange(of: recorder.isStarting) { _, starting in router.isRecording = busy || starting }
         .onChange(of: busy) { _, recording in
-            router.isRecording = recording
+            router.isRecording = recording || recorder.isStarting
             if recording {
                 if model.settings.liveActivity, mode != .photo {
                     liveActivity.start(mode: mode == .video ? "Video" : "Audio", at: recordingStart ?? Date())

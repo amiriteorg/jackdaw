@@ -23,7 +23,7 @@ final class AudioRecorder: NSObject {
     private var settingsDescription: [String: String] = [:]
     /// Between the shutter and the recorder running (permission and session set-up await),
     /// so a second tap can't start a second recorder.
-    private var starting = false
+    private(set) var isStarting = false
     /// Calls and other audio interruptions during this recording.
     private var interruptions = 0
     /// The file's own length, read just before stopping (the recorder resets it to 0).
@@ -66,7 +66,7 @@ final class AudioRecorder: NSObject {
     /// Starts keeping the last `seconds` in memory. Only with microphone permission already
     /// given: arming never asks.
     func armPreRoll(seconds: Double) {
-        guard !isRecording, !starting, preRoll == nil, AVAudioApplication.shared.recordPermission == .granted else { return }
+        guard !isRecording, !isStarting, preRoll == nil, AVAudioApplication.shared.recordPermission == .granted else { return }
         do {
             _ = try Self.configureSession()
             let roll = PreRoll(seconds: seconds)
@@ -82,15 +82,15 @@ final class AudioRecorder: NSObject {
         preRoll?.stop()
         preRoll = nil
         isPreRolling = false
-        if !isRecording, !starting {
+        if !isRecording, !isStarting {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
     }
 
     func start(to url: URL, completion: @escaping (Result<(URL, TimeInterval, [String: String]), Error>) -> Void) async {
-        guard !isRecording, !starting else { return }
-        starting = true
-        defer { starting = false }
+        guard !isRecording, !isStarting else { return }
+        isStarting = true
+        defer { isStarting = false }
         guard await AVAudioApplication.requestRecordPermission() else {
             completion(.failure(RecorderError.permissionDenied))
             return
