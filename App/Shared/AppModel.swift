@@ -432,8 +432,13 @@ final class AppModel {
     @discardableResult
     func panicWipe() async -> PanicWipe.Report {
         wipes += 1
-        let tmp = FileManager.default.temporaryDirectory
-        let directories = [store.root, inbox.root, identityStore.directory, scratch, tmp]
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory
+        // Documents holds only what other apps hand over (Documents/Inbox); Caches, thumbnails
+        // and system caches that may hold pictures of the library.
+        let handedOver = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        let directories = [store.root, inbox.root, identityStore.directory, scratch, tmp, handedOver, caches]
         let identityStore = identityStore
         let report = await Task.detached {
             PanicWipe.wipe(directories: directories) { try identityStore.destroyKey() }

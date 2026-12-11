@@ -23,6 +23,17 @@ struct ReceivedFile: Transferable {
         defer { if scoped { source.stopAccessingSecurityScopedResource() } }
         try FileManager.default.copyItem(at: source, to: destination)
         url = destination
+        // A file opened in Jackdaw from another app arrives in Documents/Inbox, which is
+        // backed up and outlives the app's own copy; the copy is all that's needed.
+        if Self.isHandedOver(source) { try? FileManager.default.removeItem(at: source) }
+    }
+
+    /// Inside this app's Documents/Inbox, where iOS puts files other apps open in it.
+    static func isHandedOver(_ url: URL) -> Bool {
+        let inbox = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Inbox", isDirectory: true).standardizedFileURL.resolvingSymlinksInPath().path
+        let path = url.standardizedFileURL.resolvingSymlinksInPath().path
+        return path.hasPrefix(inbox + "/")
     }
 }
 
