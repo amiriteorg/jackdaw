@@ -24,7 +24,7 @@ OWN-WORLD: ground night black #050608. Content panes: steel glass, a top-to-bott
 
 STORY: the person sees a calm, precise tool whose controls never hide the picture; they trust what it shows because every surface reads as clear glass, and states are the only colour.
 
-FIRST VIEWPORT: the capture screen: live viewfinder edge to edge; a row of small glass tags at the top (format, location, storage); zoom stops, mode picker and the shutter row at the bottom, all glass; the shutter is the icon's pale ringed eye, the library thumbnail left; the right slot holds glass tools (Mark, Dark) while recording and stays empty when idle, so nothing competes with the shot.
+FIRST VIEWPORT: the capture screen: live viewfinder edge to edge; a row of small glass tags at the top (format, location, storage); zoom stops, mode picker and the shutter row at the bottom, all glass; the shutter is the icon's pale ringed eye, the library thumbnail left; the right slot holds the MANUAL tool when idle (the owner asked for Halide- and Leica-level manual control, December 2026) and Mark and Dark while recording; open, the manual controls are one band above the zoom stops and the mode picker steps aside, so nothing competes with the shot.
 
 FORM: seed: none (pinned) "New app icon and visual style" with the attached icon, a frosted-glass jackdaw on black; the user chose "Everywhere".
 

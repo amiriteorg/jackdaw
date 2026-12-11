@@ -139,6 +139,8 @@ A cool steel-and-frost neutral range on night black, with three fixed state colo
 ### Named Rules
 **The State-Only Colour Rule.** Hue appears only to report state, and the three state colours are fixed by the product (`PRODUCT.md`, Brand Commitments). Red is live or wrong, green is intact, amber needs attention. Nothing decorative is ever coloured; selection is shown with Eye Pale, not a hue.
 
+One named use of amber beyond warnings: **focus**. The focus box and focus peaking are amber, because both say "look here: this is where the lens is set", and a photographer reads them as one system. Clipping marks on the histogram are amber too (detail lost: needs attention).
+
 **The 4.5 Floor Rule.** Text stays at 4.5:1 or better. Computed against the fills (WCAG relative luminance): Dim Steel is 5.41:1 on `pane-top`, 4.65:1 under the pane's sheen (#2D333B, the lightest point any text sits on) and 5.06:1 on `inset-top`; Steel 5.44:1 and Frost 11.2:1 under the sheen; On Pale on the pill's dark end is 11.1:1. Anything dimmer than Dim Steel is not text.
 
 ## Typography
@@ -155,7 +157,7 @@ A cool steel-and-frost neutral range on night black, with three fixed state colo
 - **Body** (SF `.subheadline`): FactTable rows and pane copy; footnotes and captions in `.footnote` / `.caption`.
 - **Section label** (SF `.footnote` semibold, Steel, sentence case): a card's heading ("Capture", "Notes", "Text in photo"), with an optional qualifier at the trailing edge in the same style ("signed", "on device"). Implemented as `Eyebrow` in Theme.swift; it is a card heading, not a kicker above a title.
 - **Data** (SF Mono, medium): hashes, signed times, keys, sizes, sequence numbers, transcript times; FactTable values when `monoValues` is set.
-- **HUD tag** (SF Mono 11pt semibold): format and state tags over the viewfinder (JPEG, NO GPS, storage), where the text is a value.
+- **HUD tag** (SF Mono 11pt semibold): format and state tags over the viewfinder (JPEG, NO GPS, storage, the hand-set values "1/20 · 5600K"), where the text is a value.
 
 ### Named Rules
 **The Compared-Data Rule.** Mono is only for data people compare: hashes, times, values, sizes. Prose, labels and buttons are SF.
@@ -166,7 +168,7 @@ A cool steel-and-frost neutral range on night black, with three fixed state colo
 
 Native iOS structure: `NavigationStack`, grouped `List`/`Form`, sheets and full-screen covers; layouts follow the platform's margins. Content stacks of Cards use 12pt between items inside a card and 16pt card padding. FactTable rows are 12pt horizontal by 10pt vertical with a 1pt hairline between. Every touch target is at least 44pt (`QuickTag` stretches a 26pt-tall tag to a 44pt row; zoom stops sit in 44pt frames; mode items are 72x44).
 
-The capture screen is edge-to-edge viewfinder: a row of small glass HUD tags at the top, zoom stops, the mode picker and the shutter row at the bottom (library thumbnail left, shutter centre, glass tools right only while recording).
+The capture screen is edge-to-edge viewfinder: a row of small glass HUD tags at the top, zoom stops, the mode picker and the shutter row at the bottom (library thumbnail left, shutter centre, the MANUAL tool right; Mark and Dark replace it while recording). Opening the manual controls puts one glass band above the zoom stops (the chip strip, or one dial in its place) and moves the mode picker aside, so the bottom never stacks more than the band, the stops and the shutter row.
 
 ## Elevation & Depth
 
@@ -212,7 +214,12 @@ The icon's eye. An 80pt glass ring stroked 4pt in Eye Pale, a 64pt Eye Pale disc
 ### Capture controls
 - **Zoom stops:** 40pt circles; the stop in use is Eye Pale, others interactive glass.
 - **Mode picker:** a glass capsule of 72x44 items (13pt semibold, tracked 1.4); the selected mode is Frost with a 4pt dot under it, others Dim Steel. The labels are uppercase (PHOTO, VIDEO, AUDIO), following the system Camera's mode switch.
-- **Round tool:** 60pt interactive glass circle, 18pt symbol over a 9pt mono caption (Mark, Dark while recording).
+- **Round tool:** 60pt interactive glass circle, 18pt symbol over a 9pt mono caption (MANUAL when idle; Mark and Dark while recording). When what it opens is on, a 2pt Eye Pale ring and an Eye Pale symbol, never a filled disc: the shutter stays the only pale disc in the row.
+- **Manual strip** (`ManualPanel`): a capsule of dark-tinted glass (`glass(_, tint: Theme.ground)`, for legibility over bright scenes) holding five 44pt chips: Focus, Shutter, ISO, WB, EV. Caption in SF 10pt semibold Steel (sentence case), value in mono 13pt. A value set by hand is Frost; a value the camera chooses is Steel, and shutter and ISO carry a Dim Steel "A". The chip being edited is Eye Pale.
+- **Dial** (`ScaleDial`): replaces the strip in the same capsule, led by the chosen chip (tap to go back) and ended by AUTO (Eye Pale while automatic). A native horizontal scroll of ticks every 12pt (major ticks labelled in mono 9pt Steel) under a fixed 2pt Eye Pale index, with the value above in mono 15pt. Momentum and snapping are the system's; a selection haptic fires only for stops a finger moves past. While automatic it follows the camera and sets nothing.
+- **Histogram:** 96x36 on dark-tinted glass at the top left, Frost fill on a square-root scale, amber bars at either end when highlights or shadows clip.
+- **Focus peaking:** amber cells over sharp edges while the focus dial is open; the viewfinder magnifies 2.5x around the last tapped point while the dial turns (no zoom with Reduce Motion).
+- **Zoom stops** also carry the 35 mm-equivalent focal length below them (mono 11pt Steel); dragging along them zooms, with the zoom shown in mono 15pt on dark glass above.
 - **Library button:** 52pt thumbnail, 6pt corners with a rim; pending count as an Eye Pale mono badge.
 - **Recording clock:** glass capsule with an 8pt red dot and a 20pt Doto clock.
 
