@@ -461,6 +461,10 @@ struct CaptureScreen: View {
 
     // MARK: - Controls
 
+    /// The Camera Control's overlay fills the screen: the zoom, mode and manual controls step
+    /// aside so the two don't overlap; the shutter row stays.
+    private var underCameraControl: Bool { camera.cameraControlFullscreen }
+
     private var controls: some View {
         VStack(spacing: 14) {
             // Manual controls: not while recording, so the settings signed with a recording
@@ -469,6 +473,7 @@ struct CaptureScreen: View {
                 ManualPanel(camera: camera, selected: $manualControl, focusing: $focusing)
                     .padding(.horizontal, 12)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .opacity(underCameraControl ? 0 : 1)
             }
             // Zoom stays visible while recording: a pinch still zooms (on the same lens).
             if mode != .audio, !camera.lenses.isEmpty, !recorder.isRecording {
@@ -481,11 +486,13 @@ struct CaptureScreen: View {
                         camera.pinch(to: zoom)
                     }
                 })
+                .opacity(underCameraControl ? 0 : 1)
             }
             // While the manual controls are open, they take the mode picker's place; the
             // MANUAL tool closes them again.
             if !busy, !showManual {
                 ModePicker(mode: Binding(get: { router.mode }, set: { router.mode = $0 }))
+                    .opacity(underCameraControl ? 0 : 1)
             }
             HStack {
                 leftSlot.frame(width: 64, height: 64)
@@ -496,6 +503,7 @@ struct CaptureScreen: View {
             }
             .padding(.horizontal, 26)
         }
+        .animation(.easeOut(duration: 0.2), value: underCameraControl)
         .padding(.bottom, 20)
         .padding(.top, 14)
         .background(LinearGradient(colors: [.black.opacity(0), .black.opacity(0.75), .black], startPoint: .top, endPoint: .bottom))

@@ -31,7 +31,7 @@ struct SettingsView: View {
                         if settings.videoFormat != .hevc {
                             ProVideoStorageRow()
                         }
-                        Toggle("Volume buttons take the shot", isOn: $settings.volumeShutter)
+                        Toggle("Volume buttons and Camera Control take the shot", isOn: $settings.volumeShutter)
                         Toggle("Grid and level", isOn: $settings.showGrid)
                         Toggle("Flash the screen on a photo", isOn: $settings.screenFlash)
                     } header: {
