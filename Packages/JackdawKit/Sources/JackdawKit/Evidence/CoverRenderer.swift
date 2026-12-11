@@ -8,9 +8,11 @@ import UniformTypeIdentifiers
 ///
 /// An ordinary blur or mosaic can sometimes be undone: a blur can be partly sharpened back,
 /// and small mosaics of text can be matched against rendered guesses. So `blur` and
-/// `pixelate` are built only from a coarse grid of block averages (at least 8 pixels and
-/// about a sixth of the area's short side per block), each shifted by random noise; the
-/// detail inside a block is gone, not hidden. `black` keeps nothing at all.
+/// `pixelate` are built only from a coarse grid of block averages, each shifted by random
+/// noise; the detail inside a block is gone, not hidden. A block is half the area's short
+/// side, so a covered line of text keeps at most two rows of blocks, too few to draw a
+/// letter, and never smaller than a fiftieth of the photo's short side, so the editor's
+/// smaller preview shows the same blocks as the saved copy. `black` keeps nothing at all.
 public enum CoverRenderer {
     public enum Style: String, CaseIterable, Sendable {
         case black, blur, pixelate
@@ -36,10 +38,18 @@ public enum CoverRenderer {
     }
 
     /// Blocks across an area's short side.
-    static let blocksAcross = 6
-    static let minimumBlock = 8
+    static let blocksAcross = 2
+    /// The smallest block, as a share of the photo's short side.
+    static let minimumShare = 50
     /// Largest random shift, in 8-bit levels, added to each block.
     static let noise = 10
+
+    /// Side of one block, in pixels, for an area of `region` pixels in an image of `image` pixels.
+    static func blockSize(region: CGSize, image: CGSize) -> Int {
+        let fromArea = (Double(min(region.width, region.height)) / Double(blocksAcross)).rounded(.up)
+        let fromPhoto = (Double(min(image.width, image.height)) / Double(minimumShare)).rounded(.up)
+        return max(2, Int(fromArea), Int(fromPhoto))
+    }
 
     /// `regions` are normalized to the upright image, origin top-left.
     public static func render(source: URL, regions: [CGRect], style: Style = .black, to destination: URL) throws {
@@ -100,7 +110,7 @@ public enum CoverRenderer {
         /// Replaces the area with its coarse block averages plus noise: flat blocks, or
         /// blended smoothly between block centres for a blur.
         func mosaic(_ xs: Range<Int>, _ ys: Range<Int>, smooth: Bool, using random: inout SystemRandomNumberGenerator) {
-            let block = max(CoverRenderer.minimumBlock, Int((Double(min(xs.count, ys.count)) / Double(CoverRenderer.blocksAcross)).rounded(.up)))
+            let block = CoverRenderer.blockSize(region: CGSize(width: xs.count, height: ys.count), image: CGSize(width: width, height: height))
             let cols = (xs.count + block - 1) / block, rows = (ys.count + block - 1) / block
             var grid = [Double](repeating: 0, count: cols * rows * 3)
             for by in 0..<rows {

@@ -55,9 +55,9 @@ struct CoverStyleTests {
     @Test("Pixelate is flat within each block; blur has no flat block edges")
     func looks() throws {
         let p = pixels(try #require(CoverRenderer.covering(picture(inverted: false), regions: [region], style: .pixelate)))
-        // 120-pixel area: 20-pixel blocks; the first block runs 60..<80.
+        // 120-pixel area: 60-pixel blocks; the first block runs 60..<120.
         let first = p.data[60 * p.rowBytes + 60 * 4]
-        #expect((60..<80).allSatisfy { p.data[$0 * p.rowBytes + 79 * 4] == first })
+        #expect((60..<120).allSatisfy { p.data[$0 * p.rowBytes + 119 * 4] == first })
         #expect(CoverRenderer.Style.blur.pastTense == "blurred")
     }
 
