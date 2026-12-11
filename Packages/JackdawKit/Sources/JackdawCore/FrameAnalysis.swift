@@ -11,6 +11,12 @@ public enum FrameAnalysis {
         public var clippedHighlights: Float
         public var clippedShadows: Float
 
+        public init(bins: [Float], clippedHighlights: Float, clippedShadows: Float) {
+            self.bins = bins
+            self.clippedHighlights = clippedHighlights
+            self.clippedShadows = clippedShadows
+        }
+
         public static let empty = Histogram(bins: [], clippedHighlights: 0, clippedShadows: 0)
     }
 

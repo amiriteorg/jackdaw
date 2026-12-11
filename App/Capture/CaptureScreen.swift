@@ -34,6 +34,10 @@ struct CaptureScreen: View {
     @State private var liveActivity = RecordingActivityController()
     /// The camera is configured but no frames have come for a while.
     @State private var stalled = false
+    /// The manual controls are open, which dial is, and whether the focus dial is turning.
+    @State private var showManual = false
+    @State private var manualControl: ManualPanel.Control?
+    @State private var focusing = false
 
     enum Gate: String, Identifiable { case library, settings; var id: String { rawValue } }
 
@@ -57,7 +61,7 @@ struct CaptureScreen: View {
     var body: some View {
         ZStack {
             Theme.ground.ignoresSafeArea()
-            viewfinder
+            loupe
             if mode != .audio { LensSwitchCover(camera: camera) }
             if model.settings.showGrid, mode != .audio, camera.state == .ready, !discreet {
                 HorizonLevel().ignoresSafeArea()
@@ -69,6 +73,12 @@ struct CaptureScreen: View {
             if flash { Color.white.opacity(0.55).ignoresSafeArea().allowsHitTesting(false) }
             VStack(spacing: 0) {
                 hud
+                if showManual, mode == .photo, !discreet {
+                    HStack { HistogramView(camera: camera); Spacer() }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 4)
+                        .transition(.opacity)
+                }
                 if model.settings.showGrid, model.settings.recordSensors, mode != .audio, !discreet {
                     // The overlay reads the providers itself, so a new fix or heading redraws
                     // the overlay alone, not the whole capture screen.
@@ -208,6 +218,36 @@ struct CaptureScreen: View {
     }
 
     // MARK: - Viewfinder
+
+    /// The viewfinder, with focus peaking over it while the focus dial is open, magnified
+    /// while that dial turns (a loupe: the capture itself is not zoomed).
+    private var loupe: some View {
+        ZStack {
+            viewfinder
+            #if DEBUG
+            if CameraController.isFake, mode != .audio { FakeScene().allowsHitTesting(false) }
+            #endif
+            if manualControl == .focus, showManual, mode == .photo { PeakingOverlay(camera: camera) }
+        }
+        .scaleEffect(focusing ? 2.5 : 1)
+        .animation(.snappy(duration: 0.22), value: focusing)
+        .clipped()
+        .onChange(of: manualWants, initial: true) { _, wants in
+            camera.analysis = wants.analysis
+            camera.readoutLive = wants.live
+        }
+    }
+
+    /// What the manual controls need from the camera now.
+    private struct ManualWants: Equatable {
+        var analysis: FrameAnalyser.Wants
+        var live: Bool
+    }
+    private var manualWants: ManualWants {
+        let open = showManual && mode != .audio && scenePhase == .active && !showLibrary && !showSettings
+        return ManualWants(analysis: .init(histogram: open && mode == .photo, peaking: open && mode == .photo && manualControl == .focus),
+                           live: open)
+    }
 
     @ViewBuilder private var viewfinder: some View {
         switch mode {
@@ -363,6 +403,16 @@ struct CaptureScreen: View {
                 focus = nil
                 UISelectionFeedbackGenerator().selectionChanged()
             }
+            // Something is set by hand: say so on the viewfinder, a tap opens the controls.
+            if !camera.manual.isEmpty, !showManual {
+                Button {
+                    withAnimation(.snappy(duration: 0.28)) { showManual = true }
+                } label: {
+                    QuickTag(HUDTag("MANUAL", symbol: "dial.medium", tone: .accent))
+                }
+                .accessibilityLabel("Manual settings on")
+                .accessibilityHint("Opens the manual controls")
+            }
         }
         Menu {
             Toggle("Record location", isOn: $settings.recordLocation)
@@ -385,6 +435,13 @@ struct CaptureScreen: View {
 
     private var controls: some View {
         VStack(spacing: 14) {
+            // Manual controls: not while recording, so the settings signed with a recording
+            // are the ones it was made with.
+            if showManual, mode != .audio, !busy {
+                ManualPanel(camera: camera, selected: $manualControl, focusing: $focusing)
+                    .padding(.horizontal, 12)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
             // Zoom stays visible while recording: a pinch still zooms (on the same lens).
             if mode != .audio, !camera.lenses.isEmpty, !recorder.isRecording {
                 ZoomStops(camera: camera, orientation: orientation) { stop in
@@ -420,6 +477,15 @@ struct CaptureScreen: View {
     @ViewBuilder private var rightSlot: some View {
         if busy && mode != .photo {
             RoundTool(symbol: "eye.slash.fill", label: "Discreet mode", caption: "DARK") { setDiscreet(true) }.upright(orientation)
+        } else if mode != .audio, !busy, camera.state == .ready {
+            RoundTool(symbol: "dial.medium", label: "Manual controls", caption: "MANUAL",
+                      on: showManual || !camera.manual.isEmpty) {
+                withAnimation(.snappy(duration: 0.28)) {
+                    showManual.toggle()
+                    if !showManual { manualControl = nil }
+                }
+            }
+            .upright(orientation)
         } else {
             Color.clear
         }
@@ -896,11 +962,14 @@ private struct ZoomStops: View {
 
     private var lenses: [CameraController.Lens] { camera.lenses }
     private var zoom: Double { camera.zoom }
+    /// The main lens's focal length times the zoom against it.
+    private var millimetres: Double { (lenses.first { $0.factor == 1 }?.millimetres ?? 0) * zoom }
 
     var body: some View {
         let stops = ZoomPlanner.stops(lenses.map(\.zoomLens))
         // The stop in use: the largest at or below the zoom.
         let active = stops.last { $0 <= zoom * 1.002 } ?? stops.first
+        VStack(spacing: 2) {
         HStack(spacing: 10) {
             ForEach(stops, id: \.self) { stop in
                 let on = stop == active
@@ -914,8 +983,17 @@ private struct ZoomStops: View {
                         .frame(width: 44, height: 44)
                 }
                 .accessibilityLabel(Self.describe(stop, lenses: lenses))
-                .accessibilityValue(on ? "Zoom \(ZoomPlanner.label(zoom))×" : "")
+                .accessibilityValue(on ? "Zoom \(ZoomPlanner.label(zoom))×, \(FocalLength.label(millimetres))" : "")
                 .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+            // The focal length photographers compare lenses by, for the framing now.
+            if millimetres > 0 {
+                Text(FocalLength.label(millimetres))
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .foregroundStyle(Theme.secondary)
+                    .contentTransition(.numericText())
+                    .accessibilityHidden(true)
             }
         }
         .accessibilityElement(children: .contain)
@@ -1011,6 +1089,8 @@ private struct RoundTool: View {
     let symbol: String
     let label: String
     let caption: String
+    /// Pale when what it opens is on.
+    var on = false
     let action: () -> Void
 
     var body: some View {
@@ -1019,15 +1099,23 @@ private struct RoundTool: View {
                 Image(systemName: symbol).font(.system(size: 18, weight: .semibold))
                 Text(caption).font(.system(size: 9, weight: .bold, design: .monospaced))
             }
-            .foregroundStyle(Theme.primary)
+            .foregroundStyle(on ? Theme.onPale : Theme.primary)
             .frame(width: 60, height: 60)
-            .glass(Circle(), interactive: true)
+            .modifier(RoundBacking(on: on))
         }
         .accessibilityLabel(label)
+        .accessibilityAddTraits(on ? .isSelected : [])
         .accessibilityShowsLargeContentViewer {
             Image(systemName: symbol)
             Text(label)
         }
+    }
+}
+
+private struct RoundBacking: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View {
+        if on { content.background(Theme.eye, in: Circle()) } else { content.glass(Circle(), interactive: true) }
     }
 }
 
@@ -1145,3 +1233,27 @@ private struct DiscreetCover: View {
             .accessibilityAction(.default, onReveal)
     }
 }
+
+#if DEBUG
+/// The stand-in camera's view (debug builds, `-JackdawFakeCamera`): dusk over a few blocks.
+private struct FakeScene: View {
+    var body: some View {
+        Canvas { context, size in
+            context.fill(Path(CGRect(origin: .zero, size: size)),
+                         with: .linearGradient(Gradient(colors: [Color(red: 0.16, green: 0.2, blue: 0.3),
+                                                                 Color(red: 0.86, green: 0.55, blue: 0.36)]),
+                                               startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
+            let blocks: [(CGFloat, CGFloat, CGFloat)] = [(0.08, 0.55, 0.31), (0.35, 0.45, 0.54), (0.58, 0.61, 0.73), (0.77, 0.5, 0.94)]
+            for (left, top, right) in blocks {
+                let rect = CGRect(x: size.width * left, y: size.height * top, width: size.width * (right - left), height: size.height)
+                context.fill(Path(rect), with: .color(Color(white: 0.06)))
+                for row in stride(from: rect.minY + 18, to: size.height - 20, by: 30) {
+                    for column in stride(from: rect.minX + 10, to: rect.maxX - 12, by: 18) {
+                        context.fill(Path(CGRect(x: column, y: row, width: 8, height: 12)), with: .color(Color(red: 0.6, green: 0.5, blue: 0.3)))
+                    }
+                }
+            }
+        }
+    }
+}
+#endif

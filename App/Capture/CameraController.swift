@@ -30,6 +30,8 @@ final class CameraController {
         var factor: Double = 1
         /// The most digital zoom the lens allows.
         var maxDigital: Double = 1
+        /// 35 mm-equivalent focal length, from the lens's field of view.
+        var millimetres: Double = 0
 
         var zoomLens: ZoomPlanner.Lens { ZoomPlanner.Lens(id: id, factor: factor, maxDigital: maxDigital) }
     }
@@ -75,6 +77,47 @@ final class CameraController {
     /// Average input level while recording video, 0…1.
     private(set) var audioLevel: Float = 0
 
+    /// What is set by hand; empty is fully automatic.
+    private(set) var manual = ManualSettings()
+    /// Exposure, focus and white balance now, refreshed while `readoutLive` is on.
+    private(set) var readout: CameraReadout?
+    /// Brightness of the latest analysed frame, while the histogram is wanted.
+    private(set) var histogram: FrameAnalysis.Histogram = .empty
+    /// Sharp edges in the latest analysed frame, while peaking is wanted.
+    private(set) var peaking: PeakingGrid?
+    private var readoutTask: Task<Void, Never>?
+    /// Live values for the manual controls, a few times a second while they are on screen.
+    var readoutLive = false {
+        didSet {
+            guard readoutLive != oldValue else { return }
+            readoutTask?.cancel()
+            guard readoutLive else { return }
+            readoutTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    guard let self else { return }
+                    #if DEBUG
+                    if Self.isFake { return }
+                    #endif
+                    let now = await self.worker.readout()
+                    if now != self.readout { self.readout = now }
+                    try? await Task.sleep(for: .milliseconds(200))
+                }
+            }
+        }
+    }
+    /// Which frame overlays are wanted; frames are analysed only while one is.
+    var analysis = FrameAnalyser.Wants() {
+        didSet {
+            guard analysis != oldValue else { return }
+            worker.setAnalysis(analysis)
+            if !analysis.histogram { histogram = .empty }
+            if !analysis.peaking { peaking = nil }
+            #if DEBUG
+            if Self.isFake { fakeAnalysis() }
+            #endif
+        }
+    }
+
     /// Frames are flowing. False while iOS has interrupted the camera (another app, memory or
     /// heat pressure, a call) or after the capture service failed, even though `state` stays
     /// ready; the capture screen offers a restart when this stays false.
@@ -100,6 +143,13 @@ final class CameraController {
                 let reason = note.userInfo?[AVCaptureSessionInterruptionReasonKey] as? Int
                 MainActor.assumeIsolated { handle(reason) }
             })
+        }
+        worker.analyser.onResult { [weak self] histogram, peaking in
+            Task { @MainActor in
+                guard let self else { return }
+                if let histogram, self.analysis.histogram { self.histogram = histogram }
+                if let peaking, self.analysis.peaking { self.peaking = peaking }
+            }
         }
         on(AVCaptureSession.didStartRunningNotification) { [weak self] _ in
             self?.isStreaming = true
@@ -166,6 +216,9 @@ final class CameraController {
     func configure(forVideo: Bool, video: VideoFormat, appleLog: Bool = false, rawPhotos: Bool = false) async {
         self.appleLog = appleLog
         lastRequest = (forVideo, video, rawPhotos)
+        #if DEBUG
+        if Self.isFake { configureFake(); return }
+        #endif
         guard await Self.authorize(.video) else {
             state = .unavailable(Self.cameraOff)
             return
@@ -351,6 +404,89 @@ final class CameraController {
         worker.releaseFocus()
     }
 
+    // MARK: Manual
+
+    /// A shutter speed in seconds, or nil for automatic.
+    func setShutter(_ seconds: Double?) { updateManual { $0.shutter = seconds } }
+    /// An ISO, or nil for automatic.
+    func setISO(_ iso: Double?) { updateManual { $0.iso = iso } }
+    /// A lens position, 0 (nearest) to 1 (farthest), or nil for autofocus.
+    func setLensPosition(_ position: Float?) { updateManual { $0.lensPosition = position } }
+    /// White balance in Kelvin, or nil for automatic.
+    func setWhiteBalance(_ kelvin: Double?) { updateManual { $0.kelvin = kelvin } }
+    /// Everything back to automatic.
+    func resetManual() { updateManual { $0 = ManualSettings() } }
+
+    private func updateManual(_ change: (inout ManualSettings) -> Void) {
+        var next = manual
+        let wasManual = next.exposureIsManual
+        change(&next)
+        if next.exposureIsManual, !wasManual {
+            // Shutter or ISO priority starts from the exposure the camera had chosen.
+            if let readout { next.metered = .init(duration: readout.duration, iso: readout.iso) }
+            exposureBias = 0
+        }
+        if !next.exposureIsManual { next.metered = nil }
+        manual = next
+        var exposure: (duration: Double, iso: Double)?
+        if let readout, let metered = next.metered {
+            exposure = ManualExposure.resolve(shutter: next.shutter, iso: next.iso, metered: (metered.duration, metered.iso),
+                                              durations: readout.durations, isos: readout.isos)
+        }
+        worker.setManual(.init(exposure: exposure, lensPosition: next.lensPosition, kelvin: next.kelvin))
+        #if DEBUG
+        if Self.isFake, var shown = readout {
+            if let exposure { shown.duration = exposure.duration; shown.iso = exposure.iso }
+            if let position = next.lensPosition { shown.lensPosition = position }
+            readout = shown
+        }
+        #endif
+    }
+
+    #if DEBUG
+    /// `-JackdawFakeCamera` (debug builds only): a stand-in camera for the Simulator, which
+    /// has none, so the controls can be seen, tested and photographed. Nothing is captured.
+    static let isFake = ProcessInfo.processInfo.arguments.contains("-JackdawFakeCamera")
+
+    private func configureFake() {
+        lenses = [Lens(id: "ultra", label: ".5", name: "Ultra Wide", factor: 0.5, maxDigital: 2, millimetres: 13),
+                  Lens(id: "wide", label: "1", name: "Wide", factor: 1, maxDigital: 4, millimetres: 24),
+                  Lens(id: "tele", label: "4", name: "Telephoto", factor: 4, maxDigital: 5, millimetres: 100)]
+        currentLensID = "wide"
+        rawSupported = true
+        rawAvailable = true
+        biasRange = -8...8
+        if readout == nil {
+            readout = CameraReadout(duration: 1.0 / 120, iso: 64, lensPosition: 0.62, kelvin: 5200,
+                                    durations: (1.0 / 45000)...1, isos: 32...3072,
+                                    canFocusManually: true, canExposeManually: true, canLockWhiteBalance: true)
+        }
+        state = .ready
+        isStreaming = true
+    }
+
+    /// A plausible histogram (a dusk scene) and peaking along the stand-in scene's edges.
+    private func fakeAnalysis() {
+        if analysis.histogram {
+            let bins = (0..<64).map { i -> Float in
+                let x = Float(i) / 63
+                return 0.6 * exp(-pow((x - 0.18) / 0.08, 2)) + 0.35 * exp(-pow((x - 0.55) / 0.18, 2)) + 0.004
+            }
+            let sum = bins.reduce(0, +)
+            histogram = .init(bins: bins.map { $0 / sum }, clippedHighlights: 0.02, clippedShadows: 0)
+        }
+        if analysis.peaking {
+            let columns = 96, rows = 128
+            var mask = [UInt8](repeating: 0, count: columns * rows)
+            for (left, top, right) in [(8, 70, 30), (34, 58, 52), (56, 78, 70), (74, 64, 90)] {
+                for x in left...right { mask[top * columns + x] = 255 }
+                for y in top..<rows { mask[y * columns + left] = 255; mask[y * columns + right] = 255 }
+            }
+            peaking = PeakingGrid(columns: columns, rows: rows, mask: mask)
+        }
+    }
+    #endif
+
     func setExposureBias(_ bias: Float) {
         let clamped = min(max(bias, biasRange.lowerBound), biasRange.upperBound)
         exposureBias = clamped
@@ -417,6 +553,88 @@ final class CameraController {
     }
 }
 
+/// Exposure, focus and white balance as they are now, and what the camera allows.
+struct CameraReadout: Equatable, Sendable {
+    var duration: Double
+    var iso: Double
+    var lensPosition: Float
+    var kelvin: Double
+    var durations: ClosedRange<Double>
+    var isos: ClosedRange<Double>
+    var canFocusManually: Bool
+    var canExposeManually: Bool
+    var canLockWhiteBalance: Bool
+}
+
+/// What the photographer set by hand; nil is automatic. With only one of shutter and ISO
+/// set, the other follows from `metered`, the camera's exposure when manual began.
+struct ManualSettings: Equatable, Sendable {
+    struct Metered: Equatable, Sendable { var duration: Double; var iso: Double }
+    var shutter: Double?
+    var iso: Double?
+    var lensPosition: Float?
+    var kelvin: Double?
+    var metered: Metered?
+
+    var exposureIsManual: Bool { shutter != nil || iso != nil }
+    var isEmpty: Bool { !exposureIsManual && lensPosition == nil && kelvin == nil }
+}
+
+/// Focus peaking from the latest analysed frame: `columns` × `rows`, 255 where an edge is sharp.
+struct PeakingGrid: Equatable, Sendable {
+    var columns: Int
+    var rows: Int
+    var mask: [UInt8]
+}
+
+/// Reads frames from a video data output, a few times a second, for the histogram and focus
+/// peaking. Only while something on screen wants them.
+final class FrameAnalyser: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, Sendable {
+    struct Wants: Equatable, Sendable {
+        var histogram = false
+        var peaking = false
+        var any: Bool { histogram || peaking }
+    }
+    typealias Delivery = @Sendable (FrameAnalysis.Histogram?, PeakingGrid?) -> Void
+
+    private let state = Mutex<(wants: Wants, last: UInt64)>((Wants(), 0))
+    private let delivery = Mutex<Delivery?>(nil)
+    /// About eight analyses a second: smooth enough to read, light on the battery.
+    private static let interval: UInt64 = 120_000_000
+
+    var wants: Wants { state.withLock { $0.wants } }
+    func set(_ wants: Wants) { state.withLock { $0.wants = wants } }
+    func onResult(_ deliver: @escaping Delivery) { delivery.withLock { $0 = deliver } }
+
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        let now = DispatchTime.now().uptimeNanoseconds
+        guard let wants = state.withLock({ s -> Wants? in
+            guard s.wants.any, now &- s.last >= Self.interval else { return nil }
+            s.last = now
+            return s.wants
+        }), let pixels = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        CVPixelBufferLockBaseAddress(pixels, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pixels, .readOnly) }
+        let planar = CVPixelBufferIsPlanar(pixels)
+        guard let base = planar ? CVPixelBufferGetBaseAddressOfPlane(pixels, 0) : CVPixelBufferGetBaseAddress(pixels) else { return }
+        let width = planar ? CVPixelBufferGetWidthOfPlane(pixels, 0) : CVPixelBufferGetWidth(pixels)
+        let height = planar ? CVPixelBufferGetHeightOfPlane(pixels, 0) : CVPixelBufferGetHeight(pixels)
+        let rowBytes = planar ? CVPixelBufferGetBytesPerRowOfPlane(pixels, 0) : CVPixelBufferGetBytesPerRow(pixels)
+        let luma = UnsafeRawBufferPointer(start: base, count: rowBytes * height)
+        let histogram = wants.histogram
+            ? FrameAnalysis.histogram(luma: luma, width: width, height: height, rowBytes: rowBytes, step: max(2, width / 240))
+            : nil
+        var peaking: PeakingGrid?
+        if wants.peaking {
+            let (columns, rows) = width >= height ? (128, 96) : (96, 128)
+            peaking = PeakingGrid(columns: columns, rows: rows,
+                                  mask: FrameAnalysis.peaking(luma: luma, width: width, height: height, rowBytes: rowBytes,
+                                                              columns: columns, rows: rows))
+        }
+        delivery.withLock { $0 }?(histogram, peaking)
+    }
+}
+
 enum CameraError: LocalizedError {
     case notStreaming
     var errorDescription: String? {
@@ -445,6 +663,19 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
     let queue = DispatchQueue(label: "org.amirite.jackdaw.camera")
     private let photoOutput = AVCapturePhotoOutput()
     private let movieOutput = AVCaptureMovieFileOutput()
+    /// Frames for the histogram and focus peaking, in photo mode.
+    private let analysisOutput = AVCaptureVideoDataOutput()
+    private let analysisQueue = DispatchQueue(label: "org.amirite.jackdaw.analysis", qos: .userInitiated)
+    let analyser = FrameAnalyser()
+    /// Exposure, focus and white balance set by hand, already resolved; held across rebuilds.
+    struct ManualApply: Sendable {
+        var exposure: (duration: Double, iso: Double)?
+        var lensPosition: Float?
+        var kelvin: Double?
+    }
+    private var manualApply = ManualApply()
+    /// The latest manual change not yet applied; one apply is queued at a time.
+    private let pendingManual = Mutex<ManualApply?>(nil)
     private var videoInput: AVCaptureDeviceInput?
     private var audioInput: AVCaptureDeviceInput?
     private var photoHandlers: [Int64: PhotoHandler] = [:]
@@ -534,7 +765,8 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
             default: factor.rounded() >= 2 ? factor.rounded() : (factor * 10).rounded() / 10
             }
             return CameraController.Lens(id: device.uniqueID, label: label, name: name, factor: nominal,
-                                         maxDigital: Double(device.maxAvailableVideoZoomFactor))
+                                         maxDigital: Double(device.maxAvailableVideoZoomFactor),
+                                         millimetres: FocalLength.equivalent(horizontalFieldOfView: Double(device.activeFormat.videoFieldOfView)))
         }
     }
 
@@ -604,6 +836,7 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
         configuredForVideo = forVideo
         configuredOptions = (video, appleLog)
         if !session.isRunning { session.startRunning() }
+        if !forVideo { preparePhotoSettings() }
 
         // Some ProRes configurations are accepted but never stream. Never leave the user
         // with a camera that can't record: fall back to HEVC and say so.
@@ -663,6 +896,8 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
                 session.sessionPreset = session.canSetSessionPreset(.hd4K3840x2160) ? .hd4K3840x2160 : .high
             }
             if session.outputs.contains(photoOutput) { session.removeOutput(photoOutput) }
+            // The movie output is the only frame consumer while recording video.
+            if session.outputs.contains(analysisOutput) { session.removeOutput(analysisOutput) }
             if !session.outputs.contains(movieOutput), session.canAddOutput(movieOutput) { session.addOutput(movieOutput) }
             if audioInput == nil, AVCaptureDevice.authorizationStatus(for: .audio) == .authorized {
                 addAudioInput(to: session)
@@ -676,6 +911,22 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
             if !session.outputs.contains(photoOutput), session.canAddOutput(photoOutput) { session.addOutput(photoOutput) }
             photoOutput.maxPhotoQualityPrioritization = .quality
             if photoOutput.isAutoDeferredPhotoDeliverySupported { photoOutput.isAutoDeferredPhotoDeliveryEnabled = false }
+            // The shutter takes the frame of the moment it was pressed (still one exposure,
+            // from the frames the camera already holds), and the next shot can start before
+            // the last one is saved.
+            if photoOutput.isZeroShutterLagSupported { photoOutput.isZeroShutterLagEnabled = true }
+            if photoOutput.isResponsiveCaptureSupported { photoOutput.isResponsiveCaptureEnabled = true }
+            if !session.outputs.contains(analysisOutput), session.canAddOutput(analysisOutput) {
+                analysisOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange]
+                analysisOutput.alwaysDiscardsLateVideoFrames = true
+                analysisOutput.deliversPreviewSizedOutputBuffers = true
+                analysisOutput.setSampleBufferDelegate(analyser, queue: analysisQueue)
+                session.addOutput(analysisOutput)
+            }
+            if let connection = analysisOutput.connection(with: .video) {
+                if connection.isVideoRotationAngleSupported(90) { connection.videoRotationAngle = 90 }
+                connection.isEnabled = analyser.wants.any
+            }
         }
         return nil
     }
@@ -839,6 +1090,94 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
         device.setExposureTargetBias(min(max(held.bias, device.minExposureTargetBias), device.maxExposureTargetBias))
         device.unlockForConfiguration()
         userFocus = held
+        applyManual()
+    }
+
+    // MARK: Manual exposure, focus and white balance
+
+    /// Keeps only the latest change and applies it on the next queue turn, so a dial turned
+    /// fast never queues up stale values.
+    func setManual(_ manual: ManualApply) {
+        let idle = pendingManual.withLock { pending -> Bool in
+            defer { pending = manual }
+            return pending == nil
+        }
+        guard idle else { return }
+        queue.async {
+            guard let latest = self.pendingManual.withLock({ pending -> ManualApply? in
+                defer { pending = nil }
+                return pending
+            }) else { return }
+            self.manualApply = latest
+            self.applyManual()
+        }
+    }
+
+    /// Holds what is set by hand on the current camera, within what it can do; hands back to
+    /// automatic what isn't. On `queue`.
+    private func applyManual() {
+        guard let device = videoInput?.device, (try? device.lockForConfiguration()) != nil else { return }
+        defer { device.unlockForConfiguration() }
+        let format = device.activeFormat
+        if let exposure = manualApply.exposure, device.isExposureModeSupported(.custom) {
+            let duration = min(max(exposure.duration, format.minExposureDuration.seconds), format.maxExposureDuration.seconds)
+            let iso = min(max(Float(exposure.iso), format.minISO), format.maxISO)
+            device.setExposureModeCustom(duration: CMTime(seconds: duration, preferredTimescale: 1_000_000_000), iso: iso)
+        } else if device.exposureMode == .custom {
+            let mode: AVCaptureDevice.ExposureMode = userFocus.locked ? .autoExpose : .continuousAutoExposure
+            if device.isExposureModeSupported(mode) { device.exposureMode = mode }
+        }
+        if let position = manualApply.lensPosition, device.isLockingFocusWithCustomLensPositionSupported {
+            device.setFocusModeLocked(lensPosition: min(max(position, 0), 1))
+        } else if device.focusMode == .locked, !userFocus.locked, device.isFocusModeSupported(.continuousAutoFocus) {
+            device.focusMode = .continuousAutoFocus
+        }
+        if let kelvin = manualApply.kelvin, device.isWhiteBalanceModeSupported(.locked) {
+            var gains = device.deviceWhiteBalanceGains(for: .init(temperature: Float(kelvin), tint: 0))
+            let top = device.maxWhiteBalanceGain
+            gains.redGain = min(max(gains.redGain, 1), top)
+            gains.greenGain = min(max(gains.greenGain, 1), top)
+            gains.blueGain = min(max(gains.blueGain, 1), top)
+            device.setWhiteBalanceModeLocked(with: gains)
+        } else if device.whiteBalanceMode == .locked, device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
+            device.whiteBalanceMode = .continuousAutoWhiteBalance
+        }
+    }
+
+    /// The camera's exposure, focus and white balance now.
+    func readout() async -> CameraReadout? {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                guard let device = self.videoInput?.device else { return continuation.resume(returning: nil) }
+                let format = device.activeFormat
+                let lens = device.isVirtualDevice ? (device.activePrimaryConstituent ?? device) : device
+                let kelvin = Double(device.temperatureAndTintValues(for: device.deviceWhiteBalanceGains).temperature)
+                let low = format.minExposureDuration.seconds, high = format.maxExposureDuration.seconds
+                continuation.resume(returning: CameraReadout(
+                    duration: lens.exposureDuration.seconds, iso: Double(lens.iso), lensPosition: lens.lensPosition,
+                    kelvin: kelvin.isFinite ? kelvin : 5500,
+                    durations: low...max(low, high), isos: Double(format.minISO)...Double(max(format.minISO, format.maxISO)),
+                    canFocusManually: device.isLockingFocusWithCustomLensPositionSupported,
+                    canExposeManually: device.isExposureModeSupported(.custom),
+                    canLockWhiteBalance: device.isWhiteBalanceModeSupported(.locked)
+                ))
+            }
+        }
+    }
+
+    /// Turns frame analysis on or off; its connection runs only while something reads it.
+    func setAnalysis(_ wants: FrameAnalyser.Wants) {
+        analyser.set(wants)
+        queue.async { self.analysisOutput.connection(with: .video)?.isEnabled = wants.any }
+    }
+
+    /// Readies the photo pipeline for the next shot ahead of time, so the first press after
+    /// opening the camera isn't slower than the rest.
+    private func preparePhotoSettings() {
+        guard photoOutput.connection(with: .video) != nil else { return }
+        var settings = [AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])]
+        if let raw = rawFormat { settings.append(AVCapturePhotoSettings(rawPixelFormatType: raw)) }
+        photoOutput.setPreparedPhotoSettingsArray(settings) { _, _ in }
     }
 
     private func resetFocus(_ device: AVCaptureDevice) {
@@ -848,6 +1187,7 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
         if device.isExposureModeSupported(.continuousAutoExposure) { device.exposureMode = .continuousAutoExposure }
         device.setExposureTargetBias(0)
         device.unlockForConfiguration()
+        applyManual()
     }
 
     func releaseFocus() {
@@ -871,11 +1211,14 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
             if device.isExposurePointOfInterestSupported { device.exposurePointOfInterest = point }
             // Lock by focusing once at the point and then holding (.autoFocus / .autoExpose
             // settle and stay); unlocked, keep tracking continuously from that point.
+            // What is set by hand stays: a tap then only places the other.
             let focus: AVCaptureDevice.FocusMode = lock ? .autoFocus : .continuousAutoFocus
             let exposure: AVCaptureDevice.ExposureMode = lock ? .autoExpose : .continuousAutoExposure
-            if device.isFocusModeSupported(focus) { device.focusMode = focus }
-            if device.isExposureModeSupported(exposure) { device.exposureMode = exposure }
-            device.setExposureTargetBias(0)
+            if self.manualApply.lensPosition == nil, device.isFocusModeSupported(focus) { device.focusMode = focus }
+            if self.manualApply.exposure == nil {
+                if device.isExposureModeSupported(exposure) { device.exposureMode = exposure }
+                device.setExposureTargetBias(0)
+            }
             device.unlockForConfiguration()
         }
     }
@@ -985,7 +1328,17 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
             "lens_position": String(format: "%.3f", lens.lensPosition),
             "focus_exposure": device.focusMode == .continuousAutoFocus ? "auto" : "locked at point"
         ]
-        if abs(device.exposureTargetBias) >= 0.05 { out["exposure_bias_ev"] = String(format: "%+.1f", device.exposureTargetBias) }
+        if abs(device.exposureTargetBias) >= 0.05, device.exposureMode != .custom {
+            out["exposure_bias_ev"] = String(format: "%+.1f", device.exposureTargetBias)
+        }
+        // What was set by hand, so the file says which values were the photographer's.
+        if device.exposureMode == .custom { out["exposure_mode"] = "manual (shutter speed and ISO set by hand)" }
+        if manualApply.lensPosition != nil, device.focusMode == .locked { out["focus_mode"] = "manual (lens position set by hand)" }
+        if let kelvin = manualApply.kelvin, device.whiteBalanceMode == .locked {
+            out["white_balance"] = "locked at \(Int(kelvin)) K"
+        } else {
+            out["white_balance"] = "auto"
+        }
         // Digital zoom enlarges a crop of the sensor; say so, since it is not optical.
         if crop > 1.005 { out["digital_zoom"] = String(format: "%.2fx crop of this lens", crop) }
         return out
