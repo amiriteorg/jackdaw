@@ -1001,43 +1001,56 @@ private struct FocusIndicator: View {
 /// stop in use shows the exact zoom. Pinching the viewfinder zooms between them.
 /// Reads the zoom from the controller itself, so a pinch redraws these buttons alone, not
 /// the whole capture screen. A tick marks each stop the zoom passes.
+/// Dragging along the stops opens the zoom dial in their place.
 private struct ZoomStops: View {
     let camera: CameraController
     let orientation: DeviceOrientation
     let select: (Double) -> Void
-    /// Dragging along the stops zooms smoothly, like a dial: left zooms in. `true` at the end.
+    /// Dragging along the stops zooms smoothly on the dial; `true` at the end.
     let scrub: (Double, Bool) -> Void
     @State private var scrubStart: Double?
+    @State private var rowWidth: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var lenses: [CameraController.Lens] { camera.lenses }
     private var zoom: Double { camera.zoom }
     /// The main lens's focal length times the zoom against it.
     private var millimetres: Double { (lenses.first { $0.factor == 1 }?.millimetres ?? 0) * zoom }
+    private var scrubbing: Bool { scrubStart != nil }
+    /// The dial spans the controls, less a margin each side.
+    private var trackWidth: CGFloat { min(max(rowWidth - 32, 220), 420) }
+    /// The bead's centre travels the track less the bead's own width.
+    private var dial: ZoomDial { ZoomDial(range: camera.zoomRange, width: Double(trackWidth - ZoomDialView.bead)) }
+    /// The step of the dial's scale the zoom is on, for a tick of feedback; nil when not dragging.
+    private var dialStep: Int? {
+        guard scrubbing else { return nil }
+        return ZoomDialView.step(of: zoom, on: dial)
+    }
 
     var body: some View {
         let stops = ZoomPlanner.stops(lenses.map(\.zoomLens))
         // The stop in use: the largest at or below the zoom.
         let active = stops.last { $0 <= zoom * 1.002 } ?? stops.first
         VStack(spacing: 2) {
-        HStack(spacing: 10) {
-            ForEach(stops, id: \.self) { stop in
-                let on = stop == active
-                Button { select(stop) } label: {
-                    Text(on ? ZoomPlanner.label(zoom) + "×" : ZoomPlanner.label(stop))
-                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(on ? Theme.onPale : Theme.primary)
-                        // Only the label turns: animating a turn of Liquid Glass makes it
-                        // balloon mid-turn.
-                        .upright(orientation)
-                        .frame(width: 40, height: 40)
-                        .modifier(StopBacking(on: on))
-                        .frame(width: 44, height: 44)
+            HStack(spacing: 10) {
+                ForEach(stops, id: \.self) { stop in
+                    let on = stop == active
+                    Button { select(stop) } label: {
+                        Text(on ? ZoomPlanner.label(zoom) + "×" : ZoomPlanner.label(stop))
+                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(on ? Theme.onPale : Theme.primary)
+                            // Only the label turns: animating a turn of Liquid Glass makes it
+                            // balloon mid-turn.
+                            .upright(orientation)
+                            .frame(width: 40, height: 40)
+                            .modifier(StopBacking(on: on))
+                            .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel(Self.describe(stop, lenses: lenses))
+                    .accessibilityValue(on ? "Zoom \(ZoomPlanner.label(zoom))×, \(FocalLength.label(millimetres))" : "")
+                    .accessibilityAddTraits(on ? .isSelected : [])
                 }
-                .accessibilityLabel(Self.describe(stop, lenses: lenses))
-                .accessibilityValue(on ? "Zoom \(ZoomPlanner.label(zoom))×, \(FocalLength.label(millimetres))" : "")
-                .accessibilityAddTraits(on ? .isSelected : [])
             }
-        }
             // The focal length photographers compare lenses by, for the framing now.
             if millimetres > 0 {
                 Text(FocalLength.label(millimetres))
@@ -1047,41 +1060,38 @@ private struct ZoomStops: View {
                     .accessibilityHidden(true)
             }
         }
-        // While dragging, the zoom reads large above the stops: the drag is the dial.
-        .overlay(alignment: .top) {
-            if scrubStart != nil {
-                Text("\(ZoomPlanner.label(zoom))×  \(FocalLength.label(millimetres))")
-                    .font(.system(size: 15, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(Theme.primary)
-                    .padding(.horizontal, 14)
-                    .frame(height: 36)
-                    .glass(Capsule(), tint: Theme.ground)
-                    .offset(y: -48)
-                    .transition(.opacity)
+        // While dragging, the stops give way to the dial. The buttons stay, unseen, so the
+        // drag that opened the dial carries on.
+        .opacity(scrubbing ? 0 : 1)
+        .scaleEffect(scrubbing && !reduceMotion ? 0.9 : 1)
+        .frame(maxWidth: .infinity)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
+        .overlay {
+            if scrubbing {
+                ZoomDialView(dial: dial, zoom: zoom, stops: stops, millimetres: millimetres, orientation: orientation)
+                    .frame(width: trackWidth)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.85)))
                     .allowsHitTesting(false)
             }
         }
-        .animation(.easeOut(duration: 0.15), value: scrubStart == nil)
+        .animation(.snappy(duration: 0.22), value: scrubbing)
         .contentShape(Rectangle())
         .simultaneousGesture(DragGesture(minimumDistance: 14).onChanged { value in
             let start = scrubStart ?? zoom
             scrubStart = start
-            scrub(scrubbed(from: start, by: value.translation.width), false)
+            scrub(dial.dragged(from: start, by: Double(value.translation.width)), false)
         }.onEnded { value in
             let start = scrubStart ?? zoom
             scrubStart = nil
-            scrub(scrubbed(from: start, by: value.translation.width), true)
+            scrub(dial.dragged(from: start, by: Double(value.translation.width)), true)
         })
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Zoom")
         .sensoryFeedback(.selection, trigger: stops.last { $0 <= zoom * 1.002 })
-    }
-
-    /// A doubling of zoom for every 90 points dragged, within the lenses' reach.
-    private func scrubbed(from start: Double, by distance: CGFloat) -> Double {
-        let widest = lenses.map(\.factor).min() ?? 1
-        let longest = lenses.map { $0.factor * $0.maxDigital }.max() ?? 1
-        return min(max(start * pow(2, Double(-distance) / 90), widest), min(longest, 25))
+        // A light tick for each step of the scale the bead passes, as on a detented ring.
+        .sensoryFeedback(trigger: dialStep) { old, new in
+            old != nil && new != nil ? .impact(weight: .light, intensity: 0.5) : nil
+        }
     }
 
     /// The stop in use is the pale of the eye; the others are glass.
@@ -1095,6 +1105,108 @@ private struct ZoomStops: View {
     static func describe(_ stop: Double, lenses: [CameraController.Lens]) -> String {
         if let lens = lenses.first(where: { abs($0.factor - stop) < 0.01 }) { return "\(ZoomPlanner.label(stop))×, \(lens.name) lens" }
         return "\(ZoomPlanner.label(stop))×, crop of the main lens"
+    }
+}
+
+/// The zoom dial, shown while dragging along the zoom stops: a glass track marked on a log
+/// scale with the lenses named on it, and a bead of clear glass that carries the zoom and
+/// slides with the finger. On iOS 26 bead and track are one piece of Liquid Glass: the bead
+/// swells out of the track and the two flow together as it moves.
+private struct ZoomDialView: View {
+    static let bead: CGFloat = 54
+    static let track: CGFloat = 38
+    /// Scale marks per doubling of zoom.
+    static let perDoubling = 4.0
+
+    let dial: ZoomDial
+    let zoom: Double
+    let stops: [Double]
+    let millimetres: Double
+    let orientation: DeviceOrientation
+
+    /// The mark of the scale nearest `zoom`.
+    static func step(of zoom: Double, on dial: ZoomDial) -> Int {
+        guard zoom > 0, dial.range.lowerBound > 0 else { return 0 }
+        return Int((log2(zoom / dial.range.lowerBound) * perDoubling).rounded())
+    }
+
+    var body: some View {
+        // The bead's centre, in the track's coordinates.
+        let x = Self.bead / 2 + CGFloat(dial.position(of: zoom))
+        ZStack(alignment: .leading) {
+            GlassGroup(spacing: 18) {
+                ZStack(alignment: .leading) {
+                    // Tinted enough to read over a bright scene, light enough to stay glass.
+                    Color.clear
+                        .frame(height: Self.track)
+                        .glass(Capsule(), tint: Theme.ground.opacity(0.55))
+                    // The bead is frosted lighter than the track, so it reads as the part
+                    // that moves.
+                    Color.clear
+                        .frame(width: Self.bead, height: Self.bead)
+                        .glass(Circle(), tint: Theme.eye.opacity(0.22))
+                        .offset(x: x - Self.bead / 2)
+                }
+            }
+            scale(beadAt: x)
+                .frame(height: Self.track)
+            Text(ZoomPlanner.label(zoom) + "×")
+                .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                .foregroundStyle(Theme.primary)
+                .upright(orientation)
+                .frame(width: Self.bead, height: Self.bead)
+                .offset(x: x - Self.bead / 2)
+        }
+        .frame(height: Self.bead)
+        // The focal length rides above the bead.
+        .overlay(alignment: .topLeading) {
+            if millimetres > 0 {
+                Text(FocalLength.label(millimetres))
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(Theme.primary)
+                    .padding(.horizontal, 9)
+                    .frame(height: 22)
+                    .glass(Capsule(), tint: Theme.ground.opacity(0.55))
+                    .fixedSize()
+                    .frame(width: 96)
+                    .offset(x: x - 48, y: -32)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    /// Marks every quarter doubling, a longer mark and the name at each zoom stop. Marks the
+    /// bead has passed are brighter; the bead's own room is kept clear.
+    private func scale(beadAt x: CGFloat) -> some View {
+        Canvas { context, size in
+            let mid = size.height / 2
+            let lower = dial.range.lowerBound
+            guard lower > 0 else { return }
+            /// Fades a mark out as the bead comes over it.
+            func clearance(_ px: CGFloat) -> Double { min(max(Double(abs(px - x) - Self.bead / 2) / 10, 0), 1) }
+            func mark(_ px: CGFloat, from top: CGFloat, to bottom: CGFloat, width: CGFloat, color: Color) {
+                var path = Path()
+                path.move(to: CGPoint(x: px, y: top))
+                path.addLine(to: CGPoint(x: px, y: bottom))
+                context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: width, lineCap: .round))
+            }
+            let marks = Int((log2(dial.range.upperBound / lower) * Self.perDoubling).rounded(.down))
+            for i in 0...max(marks, 0) {
+                let px = Self.bead / 2 + CGFloat(dial.position(of: lower * pow(2, Double(i) / Self.perDoubling)))
+                let tone = (px <= x ? Theme.primary : Theme.secondary).opacity(0.6 * clearance(px))
+                mark(px, from: mid - 9, to: mid - 4, width: 1, color: tone)
+            }
+            for stop in stops where dial.range.contains(stop) {
+                let px = Self.bead / 2 + CGFloat(dial.position(of: stop))
+                let fade = clearance(px)
+                guard fade > 0 else { continue }
+                mark(px, from: mid - 11, to: mid - 2, width: 1.5, color: Theme.primary.opacity(fade))
+                context.draw(Text(ZoomPlanner.label(stop))
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(Theme.primary.opacity(0.9 * fade)),
+                             at: CGPoint(x: px, y: mid + 8))
+            }
+        }
     }
 }
 

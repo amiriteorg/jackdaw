@@ -120,6 +120,21 @@ extension View {
     }
 }
 
+/// Glass shapes that sit close together render as one: on iOS 26 they blend where they
+/// meet, like drops of liquid. Before iOS 26, the content as it is.
+struct GlassGroup<Content: View>: View {
+    var spacing: CGFloat = 12
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: spacing) { content }
+        } else {
+            content
+        }
+    }
+}
+
 /// A steel-glass card.
 struct Card<Content: View>: View {
     var padding: CGFloat = 16

@@ -136,3 +136,39 @@ public struct VirtualZoom: Equatable, Sendable {
         return zoom(forDevice: own)...zoom(forDevice: min(own * ZoomPlanner.digitalCap, maxDeviceZoom))
     }
 }
+
+/// The zoom as a dial: the zoom range laid out across `width` points on a log scale, so each
+/// doubling takes the same distance and the zoom stops sit where they read.
+public struct ZoomDial: Equatable, Sendable {
+    public let range: ClosedRange<Double>
+    public let width: Double
+
+    public init(range: ClosedRange<Double>, width: Double) {
+        self.range = range
+        self.width = width
+    }
+
+    private var span: Double { log2(range.upperBound / range.lowerBound) }
+
+    /// Where `zoom` sits, 0 (widest) to `width` (longest).
+    public func position(of zoom: Double) -> Double {
+        guard span > 0, range.lowerBound > 0 else { return 0 }
+        let clamped = min(max(zoom, range.lowerBound), range.upperBound)
+        return log2(clamped / range.lowerBound) / span * width
+    }
+
+    /// The zoom at a position along the dial.
+    public func zoom(at position: Double) -> Double {
+        guard width > 0 else { return range.lowerBound }
+        // The ends exactly, so the end of the dial is the end of the range.
+        if position >= width { return range.upperBound }
+        if position <= 0 { return range.lowerBound }
+        return range.lowerBound * pow(2, position / width * span)
+    }
+
+    /// The zoom after a drag of `distance` points that began at `start`: right zooms in, as
+    /// the stops read left to right, and the mark under the finger stays under it.
+    public func dragged(from start: Double, by distance: Double) -> Double {
+        zoom(at: position(of: start) + distance)
+    }
+}

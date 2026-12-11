@@ -276,6 +276,13 @@ final class CameraController {
 
     private var currentLens: Lens? { lenses.first { $0.id == currentLensID } }
 
+    /// The zoom range the lenses cover now: the virtual camera's (one lens while recording),
+    /// or the physical lenses'.
+    var zoomRange: ClosedRange<Double> {
+        if let virtualZoom { return virtualRange(virtualZoom) }
+        return ZoomPlanner.range(lenses.map(\.zoomLens))
+    }
+
     /// Follows a pinch. Requests are merged on the camera queue and eased in, so the picture
     /// tracks the fingers; the caller doesn't wait. On the virtual camera the zoom simply
     /// moves across its lenses. On physical lenses (RAW) the lens changes as the zoom crosses
