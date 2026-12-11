@@ -174,10 +174,8 @@ struct CaptureScreen: View {
             if busy { dropMarker() }
         }
         // Pre-roll listens only while the dictaphone is on screen, idle and in front.
-        .task(id: model.settings.preRoll && mode == .audio && !busy && !showLibrary && !showSettings
-                  && pinFor == nil && scenePhase == .active) {
-            if model.settings.preRoll && mode == .audio && !busy && !showLibrary && !showSettings
-                && pinFor == nil && scenePhase == .active {
+        .task(id: preRollWanted) {
+            if preRollWanted {
                 // Let a recording that just stopped release the session first.
                 try? await Task.sleep(for: .milliseconds(300))
                 if !Task.isCancelled, !busy { recorder.armPreRoll(seconds: 10) }
@@ -200,6 +198,13 @@ struct CaptureScreen: View {
             }
             if phase == .active { Task { await configureForMode(); await model.processInbox() } }
         }
+    }
+
+    /// Pre-roll listens only while the dictaphone is on screen, idle and in front. (A named
+    /// property: inline, the condition was too much for the type checker in the body.)
+    private var preRollWanted: Bool {
+        guard model.settings.preRoll, mode == .audio, !busy else { return false }
+        return !showLibrary && !showSettings && pinFor == nil && scenePhase == .active
     }
 
     // MARK: - Viewfinder
