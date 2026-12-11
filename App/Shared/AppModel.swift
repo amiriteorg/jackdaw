@@ -61,7 +61,8 @@ final class AppModel {
         NotificationCenter.default.addObserver(
             forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in await self?.processInbox() }
+            // A launch while the phone was locked couldn't read the library: read it now.
+            Task { @MainActor in await self?.reload(); await self?.processInbox() }
         }
     }
 
@@ -140,6 +141,9 @@ final class AppModel {
     }
 
     func reload() async {
+        // While the phone is locked the records can't be read and would all be skipped;
+        // keep what is shown until protectedDataDidBecomeAvailable reloads.
+        guard UIApplication.shared.isProtectedDataAvailable else { return }
         items = (try? await store.all()) ?? []
         pendingCount = await inbox.pending().count
     }
