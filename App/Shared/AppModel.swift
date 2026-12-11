@@ -381,8 +381,8 @@ final class AppModel {
     }
 
     func exportBundle(_ items: [EvidenceItem]) async throws -> URL {
-        guard let identity else { throw CocoaError(.featureUnsupported) }
-        let exporter = EvidenceBundleExporter(store: store, signerChainPEM: identity.certificateChainPEM, appVersion: appVersion)
+        guard identity != nil else { throw CocoaError(.featureUnsupported) }
+        let exporter = EvidenceBundleExporter(store: store, appVersion: appVersion)
         let work = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(UUID().uuidString)", isDirectory: true)
         let folder = try await exporter.makeBundle(items: items, in: work)
         let zip = try await Task.detached {

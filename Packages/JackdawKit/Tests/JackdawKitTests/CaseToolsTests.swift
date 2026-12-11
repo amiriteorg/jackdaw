@@ -234,7 +234,7 @@ struct TextRecognizerTests {
         }
         #expect(item.caseText.contains("EXIT 12"))
 
-        let exporter = EvidenceBundleExporter(store: store, signerChainPEM: identity.certificateChainPEM, appVersion: "0.1.0")
+        let exporter = EvidenceBundleExporter(store: store, appVersion: "0.1.0")
         let bundle = try await exporter.makeBundle(items: [item], in: dir.appendingPathComponent("out"))
         let sums = try String(contentsOf: bundle.appendingPathComponent("SHA256SUMS"), encoding: .utf8)
         let line = try #require(sums.split(separator: "\n").first { $0.hasSuffix("recognized-text.txt") })

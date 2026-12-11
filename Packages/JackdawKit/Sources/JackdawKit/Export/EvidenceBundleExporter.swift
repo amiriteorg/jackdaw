@@ -6,7 +6,8 @@ import Foundation
 ///     Jackdaw-Export-<timestamp>/
 ///       README.txt              how to verify
 ///       SHA256SUMS              `shasum -a 256 -c SHA256SUMS`
-///       signer-chain.pem        the certificate chain that signed the media
+///       signer-chain.pem        the certificate chains that signed the media, read
+///                               from each file's own signature
 ///       bundle.json             exporter, time, item index
 ///       <item>/<signed media>   the original signed file, byte for byte
 ///       <item>/item.json        metadata and custody log
@@ -15,12 +16,13 @@ import Foundation
 ///       <item>/recognized-text.txt (photo, when its text was read)
 public struct EvidenceBundleExporter: Sendable {
     public let store: EvidenceStore
-    public let signerChainPEM: String
     public let appVersion: String
 
-    public init(store: EvidenceStore, signerChainPEM: String, appVersion: String) {
+    /// The bundle's certificates come from the files themselves, not from the phone's current
+    /// identity: a certificate reissued later (with another name, say) was never used on
+    /// earlier captures and doesn't belong in their export.
+    public init(store: EvidenceStore, appVersion: String) {
         self.store = store
-        self.signerChainPEM = signerChainPEM
         self.appVersion = appVersion
     }
 
@@ -49,6 +51,7 @@ public struct EvidenceBundleExporter: Sendable {
 
         var sums: [(String, String)] = []
         var index: [[String: String]] = []
+        var chains: [[Data]] = []
 
         for item in items {
             let source = store.mediaURL(for: item)
@@ -61,6 +64,8 @@ public struct EvidenceBundleExporter: Sendable {
             try fm.createDirectory(at: folder, withIntermediateDirectories: true)
 
             try fm.copyItem(at: source, to: folder.appendingPathComponent(item.fileName))
+            let chain = SignerCertificate.chain(ofFileAt: source, mimeType: item.mimeType)
+            if !chain.isEmpty, !chains.contains(chain) { chains.append(chain) }
             sums.append((item.sha256, "\(folderName)/\(item.fileName)"))
 
             var exported = item
@@ -118,7 +123,9 @@ public struct EvidenceBundleExporter: Sendable {
             }
         }
 
-        try write(Data(signerChainPEM.utf8), to: bundle, name: "signer-chain.pem", sums: &sums, prefix: nil)
+        if !chains.isEmpty {
+            try write(Data(chains.map(SignerCertificate.pem).joined(separator: "\n").utf8), to: bundle, name: "signer-chain.pem", sums: &sums, prefix: nil)
+        }
         let meta: [String: Any] = [
             "exporter": "Jackdaw \(appVersion)",
             "exported_at": now.formatted(.iso8601),
@@ -175,9 +182,11 @@ public struct EvidenceBundleExporter: Sendable {
        Any edit to the pixels or audio after capture breaks the signature.
 
     3. The signer is a self-signed certificate held in the capturing device's Secure
-       Enclave (see signer-chain.pem). Validators will report it as "untrusted"
-       because it is not on the C2PA trust list. That says who vouches for the signer,
-       not whether the file was altered: an altered file fails the hash checks above.
+       Enclave (signer-chain.pem holds the chains read from the files' own signatures).
+       Validators will report it as "untrusted" because it is not on the C2PA trust
+       list. That says who vouches for the signer, not whether the file was altered:
+       an altered file fails its Content Credentials check in step 2. SHA256SUMS in
+       step 1 is not signed, so on its own it only catches accidental damage.
 
     item.json holds the capture metadata and its history. transcript.txt, where present,
     is a machine transcript and is not part of the signed recording. recognized-text.txt,

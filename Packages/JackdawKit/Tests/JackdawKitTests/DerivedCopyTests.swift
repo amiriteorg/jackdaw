@@ -68,7 +68,7 @@ struct DerivedCopyTests {
             unsignedFile: rendered, format: .jpeg, source: source, edit: "1 area covered", regions: 1, appVersion: "0.1"
         )
 
-        let bundle = try await EvidenceBundleExporter(store: store, signerChainPEM: identity.certificateChainPEM, appVersion: "0.1")
+        let bundle = try await EvidenceBundleExporter(store: store, appVersion: "0.1")
             .makeBundle(items: [copy], in: dir.appendingPathComponent("out"))
         let files = try FileManager.default.subpathsOfDirectory(atPath: bundle.path)
             .filter { $0.hasSuffix(".json") || $0.hasSuffix(".txt") }

@@ -42,7 +42,7 @@ struct EvidenceFlowTests {
     @Test("Export bundle has a checkable SHA256SUMS and logs the export")
     func export() async throws {
         let item = try await capture()
-        let exporter = EvidenceBundleExporter(store: store, signerChainPEM: identity.certificateChainPEM, appVersion: "0.1.0")
+        let exporter = EvidenceBundleExporter(store: store, appVersion: "0.1.0")
         let bundle = try await exporter.makeBundle(items: [item], in: dir.appendingPathComponent("out"))
 
         let sums = try String(contentsOf: bundle.appendingPathComponent("SHA256SUMS"), encoding: .utf8)
@@ -63,6 +63,21 @@ struct EvidenceFlowTests {
         #expect(updated.custody.last?.action == .exported)
     }
 
+    @Test("The export carries the certificates that signed its files, not the phone's current one")
+    func exportCarriesSigningChain() async throws {
+        let item = try await capture()
+        // Later the phone reissues its certificate, with a name, for the same key.
+        let named = SigningIdentity.SubjectInfo(commonName: "Real Name", organization: "Org", country: "GB")
+        let reissued = try SigningIdentity.makeCertificateChain(for: identity.privateKey, subject: named)
+        let exporter = EvidenceBundleExporter(store: store, appVersion: "0.1.0")
+        let bundle = try await exporter.makeBundle(items: [item], in: dir.appendingPathComponent("out"))
+        let pem = try String(contentsOf: bundle.appendingPathComponent("signer-chain.pem"), encoding: .utf8)
+        let signedWith = SigningIdentity.pemBlocks(identity.certificateChainPEM)
+        let current = SigningIdentity.pemBlocks(reissued)
+        #expect(SigningIdentity.pemBlocks(pem) == signedWith)
+        #expect(!SigningIdentity.pemBlocks(pem).contains(current[0]))
+    }
+
     @Test("Export refuses a file that changed after capture")
     func exportDetectsChange() async throws {
         let item = try await capture()
@@ -71,7 +86,7 @@ struct EvidenceFlowTests {
         bytes[bytes.count - 10] ^= 0x01
         try bytes.write(to: url)
 
-        let exporter = EvidenceBundleExporter(store: store, signerChainPEM: identity.certificateChainPEM, appVersion: "0.1.0")
+        let exporter = EvidenceBundleExporter(store: store, appVersion: "0.1.0")
         await #expect(throws: EvidenceStoreError.self) {
             _ = try await exporter.makeBundle(items: [item], in: dir.appendingPathComponent("out"))
         }

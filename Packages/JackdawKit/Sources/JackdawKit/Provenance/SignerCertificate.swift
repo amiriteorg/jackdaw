@@ -11,26 +11,48 @@ import Security
 enum SignerCertificate {
     /// The leaf certificate (DER) of the active manifest's signature, or nil if it can't be read.
     static func leaf(of reader: Reader, manifestLabel: String) -> Data? {
+        chain(of: reader, manifestLabel: manifestLabel).first
+    }
+
+    /// The certificate chain (DER, leaf first) a file's active manifest was signed with;
+    /// empty when the file carries no readable signature.
+    static func chain(ofFileAt url: URL, mimeType: String) -> [Data] {
+        guard let context = try? C2PAContext(settings: C2PASettings(json: ProvenanceVerifier.offlineSettings),
+                                             httpResolver: { _ in throw URLError(.notConnectedToInternet) }),
+              let stream = try? Stream(readFrom: url),
+              let reader = try? Reader(context: context, format: mimeType, stream: stream),
+              let json = try? reader.json(),
+              let label = (try? ProvenanceVerifier.report(fromReaderJSON: json))?.activeManifestLabel
+        else { return [] }
+        return chain(of: reader, manifestLabel: label)
+    }
+
+    static func chain(of reader: Reader, manifestLabel: String) -> [Data] {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("sig-\(UUID().uuidString).cose")
         defer { try? FileManager.default.removeItem(at: file) }
         do {
             let stream = try Stream(writeTo: file)
             try reader.resource(uri: "self#jumbf=/c2pa/\(manifestLabel)/c2pa.signature", to: stream)
         } catch {
-            return nil
+            return []
         }
         // The reader hands back the whole manifest store (JUMBF); the signature is the CBOR
         // content of the active manifest's `c2pa.signature` box.
         guard let store = try? Data(contentsOf: file),
               let cose = JUMBF.content(in: [UInt8](store), path: ["c2pa", manifestLabel, "c2pa.signature"], type: "cbor")
-        else { return nil }
-        return leaf(fromCOSESign1: Data(cose))
+        else { return [] }
+        return chain(fromCOSESign1: Data(cose))
     }
 
     /// The first certificate of `x5chain` in a COSE_Sign1 structure, protected header first.
     static func leaf(fromCOSESign1 data: Data) -> Data? {
+        chain(fromCOSESign1: data).first
+    }
+
+    /// The `x5chain` certificates (leaf first) of a COSE_Sign1 structure.
+    static func chain(fromCOSESign1 data: Data) -> [Data] {
         var reader = CBOR(bytes: [UInt8](data))
-        guard case .array(let parts)? = reader.next()?.untagged, parts.count == 4 else { return nil }
+        guard case .array(let parts)? = reader.next()?.untagged, parts.count == 4 else { return [] }
         var headers: [CBOR.Value] = []
         if case .bytes(let protected) = parts[0] {
             var inner = CBOR(bytes: protected)
@@ -41,13 +63,26 @@ enum SignerCertificate {
             guard case .map(let entries) = header else { continue }
             for (key, value) in entries where key == .int(33) {
                 switch value {
-                case .bytes(let der): return Data(der)
-                case .array(let chain): if case .bytes(let der)? = chain.first { return Data(der) }
+                case .bytes(let der): return [Data(der)]
+                case .array(let chain):
+                    let certificates = chain.compactMap { item -> Data? in
+                        if case .bytes(let der) = item { return Data(der) }
+                        return nil
+                    }
+                    if !certificates.isEmpty { return certificates }
                 default: continue
                 }
             }
         }
-        return nil
+        return []
+    }
+
+    /// DER certificates as PEM.
+    static func pem(_ certificates: [Data]) -> String {
+        certificates.map { der in
+            let body = der.base64EncodedString(options: [.lineLength64Characters, .endLineWithLineFeed])
+            return "-----BEGIN CERTIFICATE-----\n\(body)\n-----END CERTIFICATE-----\n"
+        }.joined()
     }
 
     /// The public key of a DER certificate, in its external (X9.63) form.
