@@ -417,8 +417,10 @@ final class JackdawUITests: XCTestCase {
         app.buttons["Record"].tap()
         app.tap()
         XCTAssertTrue(app.buttons["Stop"].waitForExistence(timeout: 10), "recording did not start")
-        let alert = app.alerts.firstMatch
-        XCTAssertTrue(alert.waitForExistence(timeout: 10), "the recording did not end when media services were reset")
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 10), "the recording did not end when media services were reset")
+        // What was recorded is kept: the title says it stopped, not that the capture failed.
+        let alert = app.alerts["Recording stopped"]
+        XCTAssertTrue(alert.exists, "the alert is titled \(app.alerts.firstMatch.label)")
         snap("media-reset-alert")
         alert.buttons.firstMatch.tap()
         XCTAssertTrue(app.buttons["Record"].waitForExistence(timeout: 5), "the dictaphone still shows as recording")

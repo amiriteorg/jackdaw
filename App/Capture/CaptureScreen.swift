@@ -526,7 +526,7 @@ struct CaptureScreen: View {
         let message = "The recording stopped early (\(failure.localizedDescription)). What was recorded is saved and being signed."
         submit(url, kind: kind, format: format,
                context: model.captureContext(at: capturedAt, location: fix, duration: duration, settings: settings, markers: marks, environment: env),
-               saved: nil, onQueued: { error = message })
+               saved: nil, onQueued: { errorTitle = "Recording stopped"; error = message })
     }
 
     /// Hands a capture to the model. Says it is saved only once it is queued for signing, and
