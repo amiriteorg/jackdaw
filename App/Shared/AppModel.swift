@@ -330,6 +330,7 @@ final class AppModel {
     private func signCopy(of item: EvidenceItem, at rendered: URL, format: MediaFormat, kind: String, edit: String,
                           regions: Int = 0, method: String = ManifestFactory.DerivedMethod.cover, details: [String: String] = [:],
                           render: @escaping @Sendable () async throws -> TimeInterval?) async throws -> EvidenceItem {
+        let wipesBefore = wipes
         if identity == nil { await loadIdentity() }
         guard let identity else { throw CocoaError(.featureUnsupported) }
         let ingestor = EvidenceIngestor(
@@ -337,12 +338,21 @@ final class AppModel {
         )
         do {
             let duration = try await Task.detached(priority: .userInitiated) { try await render() }.value
+            try throwIfWiped(since: wipesBefore)
             let copy = try await ingestor.ingestDerived(
                 unsignedFile: rendered, format: format, source: item, edit: edit, regions: regions, appVersion: appVersion,
                 duration: duration, method: method, details: details
             )
             try? await update(item.id) {
                 $0.appendCustody(CustodyEvent(.derived, detail: "\(kind) copy made, SHA-256 \(copy.sha256.prefix(16).uppercased())"))
+            }
+            if wipes != wipesBefore {
+                // The copy (signed with the destroyed key) and the history note were written
+                // after the wipe: they go too.
+                try? await store.delete(id: copy.id)
+                try? await store.delete(id: item.id)
+                await reload()
+                throw CancellationError()
             }
             await reload()
             return copy
@@ -381,15 +391,35 @@ final class AppModel {
     }
 
     func exportBundle(_ items: [EvidenceItem]) async throws -> URL {
+        let wipesBefore = wipes
         guard let identity else { throw CocoaError(.featureUnsupported) }
         let exporter = EvidenceBundleExporter(store: store, signerChainPEM: identity.certificateChainPEM, appVersion: appVersion)
         let work = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(UUID().uuidString)", isDirectory: true)
-        let folder = try await exporter.makeBundle(items: items, in: work)
-        let zip = try await Task.detached {
-            try EvidenceBundleExporter.zip(folder, to: work.appendingPathComponent("\(folder.lastPathComponent).zip"))
-        }.value
-        await reload()
-        return zip
+        do {
+            let folder = try await exporter.makeBundle(items: items, in: work)
+            try throwIfWiped(since: wipesBefore)
+            let zip = try await Task.detached {
+                try EvidenceBundleExporter.zip(folder, to: work.appendingPathComponent("\(folder.lastPathComponent).zip"))
+            }.value
+            try throwIfWiped(since: wipesBefore)
+            await reload()
+            return zip
+        } catch {
+            if wipes != wipesBefore {
+                // A wipe ran meanwhile: what this wrote since (the bundle in tmp, the export
+                // note in each item's history) goes too.
+                try? FileManager.default.removeItem(at: work)
+                for item in items { try? await store.delete(id: item.id) }
+                await reload()
+            }
+            throw error
+        }
+    }
+
+    /// Work under way when a wipe runs must not leave anything behind. Throws when one has
+    /// run since `wipesBefore`; the caller removes what it wrote.
+    private func throwIfWiped(since wipesBefore: Int) throws {
+        if wipes != wipesBefore { throw CancellationError() }
     }
 
     /// Erases all evidence, queued captures, scratch and export files, and the signing
