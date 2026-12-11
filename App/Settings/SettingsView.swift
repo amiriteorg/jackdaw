@@ -127,6 +127,8 @@ struct SettingsView: View {
                 }
             }
         }
+        // Closing settings locks them (and the library) again.
+        .onDisappear { model.appLock.relock() }
     }
 }
 

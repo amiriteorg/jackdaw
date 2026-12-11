@@ -183,7 +183,8 @@ struct LibraryView: View {
             .refreshable { await model.processInbox(); await model.reload() }
         }
         // Export copies whose share sheet never showed (the library closed first) go now.
-        .onDisappear { model.cleanUpTemporaryFiles() }
+        // Closing the library locks it again: the PIN opens it once, not until the app leaves.
+        .onDisappear { model.cleanUpTemporaryFiles(); model.appLock.relock() }
     }
 
     // Selection only while editing; otherwise rows navigate normally.

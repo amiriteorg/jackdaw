@@ -503,6 +503,32 @@ final class JackdawUITests: XCTestCase {
         snap("after-ten-wrong-pins")
     }
 
+    func testLibraryLocksAgainWhenClosed() {
+        app.buttons["Settings"].tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        let setPIN = app.buttons["Set app PIN"]
+        scrollTo(setPIN)
+        setPIN.tap()
+        enterNewPIN("4821")
+        app.buttons["Done"].tap()
+
+        // Setting the PIN opened the lock; closing Settings closes it again.
+        XCTAssertTrue(libraryButton.waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 1)  // let the sheet finish closing
+        libraryButton.tap()
+        XCTAssertTrue(app.staticTexts["Enter PIN"].waitForExistence(timeout: 5), "library opened without the PIN after Settings closed")
+        app.typeText("4821")
+        app.buttons["Unlock"].tap()
+        XCTAssertTrue(app.navigationBars["Library"].waitForExistence(timeout: 10))
+        app.buttons["Done"].tap()
+
+        Thread.sleep(forTimeInterval: 1)
+        libraryButton.tap()
+        XCTAssertTrue(app.staticTexts["Enter PIN"].waitForExistence(timeout: 5), "library opened without the PIN after it was closed")
+        snap("relocked")
+        app.buttons["Cancel"].tap()
+    }
+
     func testFiveWrongPINsMakeTheNextOneWait() {
         app.buttons["Settings"].tap()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
