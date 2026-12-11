@@ -190,7 +190,7 @@ struct EvidenceDetailView: View {
                 if item.derivedFrom == nil, let location = item.location {
                     let coordinates = String(format: "%.6f, %.6f", location.latitude, location.longitude)
                     Menu {
-                        Button { UIPasteboard.general.string = coordinates } label: { Label("Copy coordinates", systemImage: "doc.on.doc") }
+                        Button { Clipboard.copy(coordinates) } label: { Label("Copy coordinates", systemImage: "doc.on.doc") }
                         Button { confirmMaps = true } label: { Label("Open in Maps…", systemImage: "map") }
                     } label: {
                         Label("Place", systemImage: "mappin.and.ellipse")

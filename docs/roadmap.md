@@ -36,27 +36,30 @@ Fixed after the December audit (code review of capture, library and security, th
 - **Capture:** failed queueing reported as saved, lock-screen photos labelled RAW but JPEG, stale settings after a ProRes fallback, "AAC" signed for silent video, partial recordings losing their settings, pre-roll files signed as recordings, failed resumes after interruptions, late video markers, wrong messages with the camera denied.
 - **New:** capture into a chosen folder, optional screen flash, a confirmation and VoiceOver announcement for every capture, a first-run screen, sharing advice, large content viewer on the viewfinder.
 
+## Release 1.5 — Pro camera
+- **Manual controls:** one glass band of Focus, Shutter, ISO, White balance and EV; each opens a dial that snaps to stops, with shutter and ISO priority (the other follows the metered exposure, EV shifts it) and AUTO to hand a value back. Values set by hand are signed into the file.
+- **Focus and exposure aids:** focus peaking and a loupe while focusing by hand, a live histogram, zebras over highlights about to clip while an exposure dial is open, and a sun beside the focus box for the exposure drag. The focus box now sits on the point tapped (it was drawn beside it).
+- **Zoom:** focal lengths in mm, and dragging along the stops opens a Liquid Glass dial (right zooms in). Camera Control on iPhone 16 and later: the system zoom slider, an exposure slider, and the press takes the shot.
+- **Video:** 24, 25 or 30 fps. **Speed:** the photo just taken shows beside the shutter at once.
+- **Look:** clocks in plain SF digits, the dictaphone a glass lens with the voice running through it, and glass buttons that no longer balloon when the phone turns.
+- **Security, from the 1.4 review:** a keychain that can't be read no longer turns the PIN off (and can't lose it); after a duress wipe the second PIN is the only PIN, so Settings no longer gives it away; copies stay on the phone and expire; discreet mode hides the Live Activity; files other apps hand over are removed once copied and wiped with Documents and Caches; ELA refuses a huge photo before decoding it.
+
 Still to do:
-- **Zoom dial on the stops.**
 - **Lock-screen camera:** it shoots JPEG through the multi-lens camera; decide whether it should take RAW on a single lens again.
-- **Pro controls, in the spirit of dedicated pro camera apps (not copying one):** manual focus with focus peaking, live histogram, zebras, shutter and ISO dials, a visible exposure slider next to the focus box, and the RAW / JPEG / HEIC choice in one tap.
+- **Pro controls:** focus peaking in video, 60 fps, and the RAW / JPEG / HEIC choice in one tap.
 - **Bystander protection:** an optional mode that saves a face-blurred, separately signed copy with each photo, and masks faces in the viewfinder; faces in video blurred into a signed copy.
 
 ## Security findings from the 1.4 review (not yet fixed)
-- Files opened in Jackdaw from other apps stay in `Documents/Inbox`, outside the wipe and inside iCloud backup.
-- The wipe misses unimported lock-screen sessions, the pasteboard, the in-memory case index, `Documents` and `Caches`.
+- The wipe misses unimported lock-screen sessions, the pasteboard and the in-memory case index.
 - The app-switcher cover can sit under open sheets; use a separate window on resign-active.
-- A keychain read error turns the PIN off; only "not found" should mean no PIN.
 - The wrong-PIN wait follows the wall clock; count the attempt before checking it, and time waits from boot.
 - The PIN only gates the screen and its hash can be brute-forced offline; tie it to a Secure Enclave key that wraps a library key, or say so plainly.
-- After a duress wipe, Settings still shows that a second PIN exists.
 - Unsigned captures, the inbox, exports and temporary copies use weaker or default file protection; add the default `NSFileProtectionComplete` entitlement.
-- Copies go to the shared pasteboard with no expiry and reach Universal Clipboard; use local-only, expiring items.
 - Clean and covered copies are signed with the phone's key, so anonymous publications can be linked to each other and to the phone; offer a one-time key or an unsigned copy.
 - Trimmed video uses passthrough export and may keep the cut part hidden behind an edit list; re-encode or check the sample tables.
 - Some c2pa results marked invalid are read as valid when the old status list is empty.
 - With location off, true-north attitude and heading can narrow down where a capture was made; record magnetic data only.
-- Smaller: Live Activity stays up in discreet mode; Verify decodes a whole image before its size check; a blocked timestamp isn't shown; the app's transitive packages aren't pinned.
+- Smaller: a blocked timestamp isn't shown; the app's transitive packages aren't pinned.
 
 ## Release 1.5 — Consumer Mode, PDF Proof Dossiers, Voice Redaction & Encrypted Backup
 - **Dual-mode workspace:** Everyday Protection mode alongside Pro Investigator mode, with Condition Walkthrough presets (Move-In, Rental Car, Insurance Claim, Marketplace Sale).

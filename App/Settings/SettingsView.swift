@@ -91,7 +91,7 @@ struct SettingsView: View {
                     } header: {
                         Text("Protection")
                     } footer: {
-                        Text("The PIN guards the library and settings, never the camera. The second PIN opens the app already cleared.")
+                        Text("The PIN guards the library and settings, never the camera. The second PIN opens the app already cleared, and from then on it is the only PIN.")
                     }
 
                     Section("About") {

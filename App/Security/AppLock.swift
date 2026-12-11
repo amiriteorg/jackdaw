@@ -15,20 +15,36 @@ final class AppLock {
     private(set) var lastFailure: Date?
     static let maxFailedAttempts = 10
 
+    /// The keychain couldn't be read (as before the first unlock after a restart), so whether
+    /// there is a PIN is unknown. Unknown is treated as set: the library stays locked, and
+    /// nothing is written over the stored PIN until it can be read.
+    private(set) var unreadable = false
+
     private static let service = "org.amirite.jackdaw.pin"
 
     init() {
-        if let stored = Self.load() {
+        reload()
+    }
+
+    /// Reads the PIN from the keychain again. Only "not found" means there is no PIN.
+    private func reload() {
+        switch Self.load() {
+        case .found(let stored):
             lock = PINLock(unlock: stored.unlock, duress: stored.duress)
             failedAttempts = stored.failedAttempts ?? 0
             lastFailure = stored.lastFailure
+            unreadable = false
+        case .missing:
+            unreadable = false
+        case .unreadable:
+            unreadable = true
         }
     }
 
-    var isEnabled: Bool { lock.isEnabled }
+    var isEnabled: Bool { lock.isEnabled || unreadable }
     var hasDuress: Bool { lock.duress != nil }
     /// True when opening the library or settings needs the PIN first.
-    var needsPIN: Bool { lock.isEnabled && !isUnlocked }
+    var needsPIN: Bool { isEnabled && !isUnlocked }
 
     func relock() { isUnlocked = false }
 
@@ -46,6 +62,9 @@ final class AppLock {
     /// Checks a PIN off the main thread (PBKDF2 is deliberately slow). While a wait is
     /// running nothing is checked and nothing is counted.
     func check(_ pin: String) async -> PINLock.Outcome {
+        if unreadable { reload() }
+        // Still unreadable: no PIN can be checked, and none is counted as wrong.
+        guard !unreadable else { return .wrong }
         guard retryAt == nil else { return .wrong }
         let lock = lock
         let outcome = await Task.detached { lock.check(pin) }.value
@@ -77,6 +96,14 @@ final class AppLock {
         save()
     }
 
+    /// After a duress wipe: the second PIN becomes the only PIN. It was given away, so the
+    /// app must keep opening to it, and Settings mustn't show that there was a second one.
+    func promoteDuressPIN() {
+        guard let duress = lock.duress else { return }
+        lock = PINLock(unlock: duress, duress: nil)
+        save()
+    }
+
     func removePIN() {
         lock = PINLock()
         failedAttempts = 0
@@ -95,6 +122,8 @@ final class AppLock {
     /// Updates the keychain item in place. Deleting and re-adding would leave a moment with
     /// no PIN stored at all: the app quitting then would open the library to anyone.
     private func save() {
+        // Never over a PIN that couldn't be read: that would remove or replace it.
+        guard !unreadable else { return }
         let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Self.service]
         guard lock.isEnabled else {
             SecItemDelete(base as CFDictionary)
@@ -109,17 +138,25 @@ final class AppLock {
         SecItemAdd(add as CFDictionary, nil)
     }
 
-    private static func load() -> Stored? {
+    private enum Read { case found(Stored), missing, unreadable }
+
+    private static func load() -> Read {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecReturnData as String: true
         ]
         var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
-              let data = item as? Data,
-              let stored = try? JSONDecoder().decode(Stored.self, from: data) else { return nil }
-        return stored
+        #if DEBUG
+        // UI tests: a keychain that can't be read, as before the first unlock after a restart.
+        if ProcessInfo.processInfo.arguments.contains("-JackdawKeychainUnreadable") { return .unreadable }
+        #endif
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        if status == errSecItemNotFound { return .missing }
+        // Any other failure, or a record that doesn't decode, is a PIN that can't be read.
+        guard status == errSecSuccess, let data = item as? Data,
+              let stored = try? JSONDecoder().decode(Stored.self, from: data) else { return .unreadable }
+        return .found(stored)
     }
 
     private struct Stored: Codable {

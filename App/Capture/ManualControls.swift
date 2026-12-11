@@ -411,22 +411,56 @@ struct PeakingOverlay: View {
 
     var body: some View {
         Canvas { context, size in
-            guard let grid = camera.peaking, grid.columns > 0, grid.rows > 0 else { return }
-            // The preview fills the view, cropping the frame's longer side: do the same.
-            let scale = max(size.width / CGFloat(grid.columns), size.height / CGFloat(grid.rows))
-            let originX = (size.width - CGFloat(grid.columns) * scale) / 2
-            let originY = (size.height - CGFloat(grid.rows) * scale) / 2
-            var path = Path()
-            for row in 0..<grid.rows {
-                for column in 0..<grid.columns where grid.mask[row * grid.columns + column] != 0 {
-                    path.addRect(CGRect(x: originX + CGFloat(column) * scale + scale * 0.25,
-                                        y: originY + CGFloat(row) * scale + scale * 0.25,
-                                        width: scale * 0.5, height: scale * 0.5))
-                }
-            }
-            context.fill(path, with: .color(Theme.attention))
+            guard let grid = camera.peaking, let cells = grid.cells(in: size, inset: 0.25) else { return }
+            context.fill(cells, with: .color(Theme.attention))
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+/// Zebras: diagonal stripes over highlights about to clip to white, while an exposure dial
+/// is open, so a blown sky or face shows before the shot. Dark stripes, since they lie on
+/// white.
+struct ZebraOverlay: View {
+    let camera: CameraController
+
+    var body: some View {
+        Canvas { context, size in
+            guard let grid = camera.zebras, let cells = grid.cells(in: size, inset: 0) else { return }
+            context.clip(to: cells)
+            var stripes = Path()
+            let pitch: CGFloat = 7
+            var x = -size.height
+            while x < size.width {
+                stripes.move(to: CGPoint(x: x, y: size.height))
+                stripes.addLine(to: CGPoint(x: x + size.height, y: 0))
+                x += pitch
+            }
+            context.stroke(stripes, with: .color(Theme.onPale.opacity(0.75)), lineWidth: 2.5)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+extension MaskGrid {
+    /// The marked cells as one path over a view of `size`, cropped the way the preview fills
+    /// the view (the frame's longer side is cut); each cell shrunk by `inset` of its width on
+    /// every side. Nil when nothing is marked.
+    func cells(in size: CGSize, inset: CGFloat) -> Path? {
+        guard columns > 0, rows > 0, mask.count == columns * rows, mask.contains(where: { $0 != 0 }) else { return nil }
+        let scale = max(size.width / CGFloat(columns), size.height / CGFloat(rows))
+        let originX = (size.width - CGFloat(columns) * scale) / 2
+        let originY = (size.height - CGFloat(rows) * scale) / 2
+        var path = Path()
+        for row in 0..<rows {
+            for column in 0..<columns where mask[row * columns + column] != 0 {
+                path.addRect(CGRect(x: originX + CGFloat(column) * scale + scale * inset,
+                                    y: originY + CGFloat(row) * scale + scale * inset,
+                                    width: scale * (1 - 2 * inset), height: scale * (1 - 2 * inset)))
+            }
+        }
+        return path
     }
 }

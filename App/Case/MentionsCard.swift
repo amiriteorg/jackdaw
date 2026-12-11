@@ -49,7 +49,7 @@ struct EntityRow: View {
             }
             Spacer(minLength: 4)
             Button {
-                UIPasteboard.general.string = copyValue
+                Clipboard.copy(copyValue)
                 copied = true
                 Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
             } label: {

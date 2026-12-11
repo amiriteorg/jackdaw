@@ -87,6 +87,13 @@ struct CameraPreview: UIViewRepresentable {
 
         private func report(_ point: CGPoint, lock: Bool) {
             guard let view else { return }
+            #if DEBUG
+            // The stand-in camera has no device to convert to; the view's own fraction will do.
+            if CameraController.isFake, view.bounds.width > 0, view.bounds.height > 0 {
+                parent?.onFocus?(CGPoint(x: point.x / view.bounds.width, y: point.y / view.bounds.height), point, lock)
+                return
+            }
+            #endif
             let device = view.previewLayer.captureDevicePointConverted(fromLayerPoint: point)
             guard (0...1).contains(device.x), (0...1).contains(device.y) else { return }
             parent?.onFocus?(device, point, lock)

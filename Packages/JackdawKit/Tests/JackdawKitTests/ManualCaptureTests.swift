@@ -99,4 +99,26 @@ struct ManualCaptureTests {
         #expect(sharp.filter { $0 == 255 }.count <= 12)
         #expect(soft.allSatisfy { $0 == 0 })
     }
+
+    @Test("Zebras mark the cells about to clip to white, and only those")
+    func zebras() {
+        // Left half blown out (250), right half bright but holding detail (230).
+        let width = 64, height = 48
+        var bytes = [UInt8](repeating: 230, count: width * height)
+        for y in 0..<height { for x in 0..<(width / 2) { bytes[y * width + x] = 250 } }
+        let mask = bytes.withUnsafeBytes { FrameAnalysis.zebra(luma: $0, width: width, height: height, rowBytes: width, columns: 8, rows: 6) }
+        #expect(mask.count == 48)
+        for row in 0..<6 {
+            #expect((0..<4).allSatisfy { mask[row * 8 + $0] == 255 }, "row \(row) left")
+            #expect((4..<8).allSatisfy { mask[row * 8 + $0] == 0 }, "row \(row) right")
+        }
+        // Rows padded past the width are read by rowBytes, not width.
+        var padded = [UInt8](repeating: 0, count: 80 * height)
+        for y in 0..<height { for x in 0..<width { padded[y * 80 + x] = 252 } }
+        let full = padded.withUnsafeBytes { FrameAnalysis.zebra(luma: $0, width: width, height: height, rowBytes: 80, columns: 8, rows: 6) }
+        #expect(full.allSatisfy { $0 == 255 })
+        // Too small a buffer for the size given: nothing, rather than a read past the end.
+        let short = [UInt8](repeating: 255, count: 10).withUnsafeBytes { FrameAnalysis.zebra(luma: $0, width: width, height: height, rowBytes: width, columns: 8, rows: 6) }
+        #expect(short.isEmpty)
+    }
 }

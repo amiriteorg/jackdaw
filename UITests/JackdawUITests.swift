@@ -175,6 +175,21 @@ final class JackdawUITests: XCTestCase {
         XCTAssertTrue(eventually { (dial.value as? String ?? "").contains("automatic") }, "AUTO didn't hand it back")
     }
 
+    /// A tap on the viewfinder puts the focus box on the point touched, not beside it.
+    func testFocusBoxSitsWhereTapped() {
+        app.terminate()
+        app.launchArguments = ["-JackdawUITestReset", "-JackdawFakeCamera"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Manual controls"].waitForExistence(timeout: 10), "the camera didn't come up")
+        let point = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.35))
+        point.tap()
+        let box = app.descendants(matching: .any)["Focus point"]
+        XCTAssertTrue(box.waitForExistence(timeout: 3), "no focus box")
+        let tapped = point.screenPoint
+        XCTAssertEqual(box.frame.midX, tapped.x, accuracy: 3, "box \(box.frame), tap \(tapped)")
+        XCTAssertEqual(box.frame.midY, tapped.y, accuracy: 3, "box \(box.frame), tap \(tapped)")
+    }
+
     /// Polls `condition` until it holds or `timeout` passes.
     func eventually(timeout: TimeInterval = 5, _ condition: () -> Bool) -> Bool {
         let end = Date().addingTimeInterval(timeout)
@@ -648,6 +663,20 @@ final class JackdawUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Library"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Nothing here yet"].waitForExistence(timeout: 5), "second PIN did not clear the library")
         snap("after-second-pin")
+
+        // From then on the second PIN is the app's only PIN: it opens Settings, and Settings
+        // doesn't give away that a second PIN was ever set.
+        app.buttons["Done"].tap()
+        Thread.sleep(forTimeInterval: 1)
+        app.buttons["Settings"].tap()
+        XCTAssertTrue(app.staticTexts["Enter PIN"].waitForExistence(timeout: 5))
+        app.typeText("0000")
+        app.buttons["Unlock"].tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 10), "the second PIN no longer opens the app")
+        let setSecond = app.buttons["Set second PIN"]
+        scrollTo(setSecond)
+        XCTAssertTrue(setSecond.exists, "Settings still shows a second PIN after the duress wipe")
+        XCTAssertFalse(app.buttons["Remove second PIN"].exists, "Settings still offers to remove a second PIN")
     }
 
     func testTenWrongPINsClearTheLibraryWhenEnabled() {
@@ -687,6 +716,39 @@ final class JackdawUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Library"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Nothing here yet"].waitForExistence(timeout: 5), "ten wrong PINs did not clear the library")
         snap("after-ten-wrong-pins")
+    }
+
+    /// A keychain that can't be read (before the first unlock after a restart, say) is not a
+    /// keychain without a PIN: the library stays locked, and the PIN survives.
+    func testUnreadableKeychainKeepsTheLibraryLocked() {
+        app.buttons["Settings"].tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        let setPIN = app.buttons["Set app PIN"]
+        scrollTo(setPIN)
+        setPIN.tap()
+        enterNewPIN("4821")
+        app.buttons["Done"].tap()
+
+        app.terminate()
+        app.launchArguments = ["-JackdawKeychainUnreadable"]
+        app.launch()
+        XCTAssertTrue(libraryButton.waitForExistence(timeout: 10))
+        Thread.sleep(forTimeInterval: 1)
+        libraryButton.tap()
+        XCTAssertTrue(app.staticTexts["Enter PIN"].waitForExistence(timeout: 5), "the library opened without a PIN while the keychain couldn't be read")
+        snap("keychain-unreadable")
+        app.buttons["Cancel"].tap()
+
+        app.terminate()
+        app.launchArguments = []
+        app.launch()
+        XCTAssertTrue(libraryButton.waitForExistence(timeout: 10))
+        Thread.sleep(forTimeInterval: 1)
+        libraryButton.tap()
+        XCTAssertTrue(app.staticTexts["Enter PIN"].waitForExistence(timeout: 5), "the PIN was lost")
+        app.typeText("4821")
+        app.buttons["Unlock"].tap()
+        XCTAssertTrue(app.navigationBars["Library"].waitForExistence(timeout: 10), "the PIN no longer unlocks")
     }
 
     func testLibraryLocksAgainWhenClosed() {
