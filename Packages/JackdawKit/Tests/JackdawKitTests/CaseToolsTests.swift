@@ -53,6 +53,14 @@ struct LinkCleanerTests {
         #expect(LinkCleaner.clean("ftp://example.com/x") == nil)
         #expect(LinkCleaner.clean("javascript:alert(1)") == nil)
     }
+
+    @Test("A highlighted-text directive after an element id goes; the id stays")
+    func fragmentDirectiveAfterAnchor() throws {
+        let result = try #require(LinkCleaner.clean("https://example.com/p#section:~:text=hello"))
+        #expect(result.url.absoluteString == "https://example.com/p#section")
+        #expect(result.removed == ["#:~:text"])
+        #expect(LinkCleaner.clean("https://example.com/p#top:~:text=a&text=b")?.url.absoluteString == "https://example.com/p#top")
+    }
 }
 
 @Suite("Phone numbers")

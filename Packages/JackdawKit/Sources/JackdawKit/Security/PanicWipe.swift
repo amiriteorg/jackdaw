@@ -70,10 +70,23 @@ public struct PINLock: Sendable {
     public var isEnabled: Bool { unlock != nil }
 
     /// Both hashes are always derived, so the time a check takes doesn't tell someone
-    /// watching whether the duress PIN, the real one or a wrong one was entered.
+    /// watching whether the duress PIN, the real one or a wrong one was entered. Without a
+    /// second PIN a stand-in is derived in its place, so the time doesn't tell whether one
+    /// is set either.
     public func check(_ pin: String) -> Outcome {
-        let isDuress = duress.map { Self.matches(pin, $0) } ?? false
-        let isUnlock = unlock.map { Self.matches(pin, $0) } ?? false
+        check(pin, matching: Self.matches)
+    }
+
+    /// `check` with the comparison passed in, so tests can see what is derived.
+    func check(_ pin: String, matching matches: (String, Hash) -> Bool) -> Outcome {
+        guard let ascii = Self.normalized(pin) else { return .wrong }
+        // Earlier versions hashed a PIN as typed: one typed in another script is tried that
+        // way too. Every form is tried against both hashes, whatever matches.
+        let forms = ascii == pin ? [ascii] : [ascii, pin]
+        let duressHash = duress ?? Self.standIn(rounds: unlock?.rounds ?? Self.defaultRounds)
+        let duressMatched = forms.map { matches($0, duressHash) }.contains(true)
+        let isDuress = duress != nil && duressMatched
+        let isUnlock = unlock.map { hash in forms.map { matches($0, hash) }.contains(true) } ?? false
         if isDuress { return .duress }
         if isUnlock { return .unlocked }
         return .wrong
@@ -95,10 +108,38 @@ public struct PINLock: Sendable {
         return max(0, delay - elapsed)
     }
 
-    public static func hash(_ pin: String, rounds: Int = 210_000) -> Hash {
+    public static let defaultRounds = 210_000
+
+    /// A hash no PIN matches, with a random salt and digest, to derive against when there is
+    /// no second PIN.
+    static func standIn(rounds: Int) -> Hash {
+        Hash(salt: randomBytes(16), digest: randomBytes(32), rounds: rounds)
+    }
+
+    private static func randomBytes(_ count: Int) -> Data {
+        var bytes = Data(count: count)
+        bytes.withUnsafeMutableBytes { _ = SecRandomCopyBytes(kSecRandomDefault, count, $0.baseAddress!) }
+        return bytes
+    }
+
+    /// The PIN in ASCII digits, or nil when it holds anything but decimal digits. Digits of
+    /// any script (Arabic-Indic, full-width, Devanagari…) read as 0–9, so a PIN set on one
+    /// keyboard opens from another. Other numerals (½, ², Ⅻ) are refused.
+    public static func normalized(_ pin: String) -> String? {
+        var ascii = ""
+        for scalar in pin.unicodeScalars {
+            guard scalar.properties.generalCategory == .decimalNumber,
+                  let value = scalar.properties.numericValue, value >= 0, value <= 9 else { return nil }
+            ascii.append(String(Int(value)))
+        }
+        return ascii
+    }
+
+    /// Hashes the PIN in ASCII digits (see `normalized`).
+    public static func hash(_ pin: String, rounds: Int = defaultRounds) -> Hash {
         var salt = Data(count: 16)
         salt.withUnsafeMutableBytes { _ = SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!) }
-        return Hash(salt: salt, digest: derive(pin, salt: salt, rounds: rounds), rounds: rounds)
+        return Hash(salt: salt, digest: derive(normalized(pin) ?? pin, salt: salt, rounds: rounds), rounds: rounds)
     }
 
     static func matches(_ pin: String, _ hash: Hash) -> Bool {

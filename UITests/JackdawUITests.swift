@@ -503,6 +503,97 @@ final class JackdawUITests: XCTestCase {
         snap("after-ten-wrong-pins")
     }
 
+    func testLibraryLocksAgainWhenClosed() {
+        app.buttons["Settings"].tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        let setPIN = app.buttons["Set app PIN"]
+        scrollTo(setPIN)
+        setPIN.tap()
+        enterNewPIN("4821")
+        app.buttons["Done"].tap()
+
+        // Setting the PIN opened the lock; closing Settings closes it again.
+        XCTAssertTrue(libraryButton.waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 1)  // let the sheet finish closing
+        libraryButton.tap()
+        XCTAssertTrue(app.staticTexts["Enter PIN"].waitForExistence(timeout: 5), "library opened without the PIN after Settings closed")
+        app.typeText("4821")
+        app.buttons["Unlock"].tap()
+        XCTAssertTrue(app.navigationBars["Library"].waitForExistence(timeout: 10))
+        app.buttons["Done"].tap()
+
+        Thread.sleep(forTimeInterval: 1)
+        libraryButton.tap()
+        XCTAssertTrue(app.staticTexts["Enter PIN"].waitForExistence(timeout: 5), "library opened without the PIN after it was closed")
+        snap("relocked")
+        app.buttons["Cancel"].tap()
+    }
+
+    func testClearingResetsTheTimestampServer() {
+        app.buttons["Settings"].tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        let timestamp = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Trusted timestamp'")).firstMatch
+        scrollTo(timestamp)
+        timestamp.tap()
+        let server = app.textFields["Server"]
+        XCTAssertTrue(server.waitForExistence(timeout: 5))
+        server.tap()
+        let current = server.value as? String ?? ""
+        server.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count + 2))
+        server.typeText("https://tsa.newsroom.example/")
+        snap("custom-timestamp-server")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        let custom = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'tsa.newsroom.example'")).firstMatch
+        XCTAssertTrue(custom.waitForExistence(timeout: 5), "custom server not set")
+
+        let hold = app.buttons["Hold to clear everything"]
+        scrollTo(hold)
+        hold.press(forDuration: 2.6)
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 10))
+        app.alerts.firstMatch.buttons.firstMatch.tap()
+        let timestampRow = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Trusted timestamp'")).firstMatch
+        for _ in 0..<4 where !timestampRow.isHittable { app.swipeDown() }
+        XCTAssertTrue(timestampRow.waitForExistence(timeout: 5))
+        XCTAssertFalse(custom.exists, "clearing kept the custom timestamp server")
+        snap("cleared-settings")
+    }
+
+    /// A certificate name kept in preferences by an earlier version moves to Jackdaw's own,
+    /// backup-excluded storage: it outlives the launch argument that supplied it.
+    func testSignerNameMovesOutOfPreferences() {
+        app.terminate()
+        app.launchArguments = ["-JackdawUITestReset", "-signerName", "Legacy Name"]
+        app.launch()
+        XCTAssertTrue(libraryButton.waitForExistence(timeout: 5))
+        app.terminate()
+        app.launchArguments = []
+        app.launch()
+        app.buttons["Settings"].tap()
+        let identity = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Identity'")).firstMatch
+        scrollTo(identity)
+        XCTAssertTrue(identity.label.contains("Legacy Name"), "certificate name was not kept: \(identity.label)")
+    }
+
+    /// The viewer and the details screen write the date the user's region's way.
+    func testDatesFollowTheRegion() {
+        seededLibrary(["-AppleLanguages", "(en)", "-AppleLocale", "en_GB"])
+        app.buttons["Show as grid"].tap()
+        let photo = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'photo'")).firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 10))
+        photo.tap()
+        XCTAssertTrue(intactBadge.waitForExistence(timeout: 10))
+        // en_GB: "Thu, 10 Dec 2026"; en_US would be "Thu, Dec 10, 2026".
+        let british = app.staticTexts.matching(NSPredicate(format: "label MATCHES '^[A-Z][a-z]{2},? [0-9]{1,2} [A-Z][a-z]{2,3} [0-9]{4}$'")).firstMatch
+        let american = app.staticTexts.matching(NSPredicate(format: "label MATCHES '^[A-Z][a-z]{2}, [A-Z][a-z]{2,3} [0-9]{1,2}, [0-9]{4}$'")).firstMatch
+        snap("gallery-en-GB")
+        XCTAssertFalse(american.exists, "viewer date is in US style")
+        XCTAssertTrue(british.exists, "viewer date does not follow the region")
+        app.buttons["Details"].tap()
+        let long = app.staticTexts.matching(NSPredicate(format: "label MATCHES '^[A-Z][a-z]+day,? [0-9]{1,2} [A-Z][a-z]+ [0-9]{4}$'")).firstMatch
+        XCTAssertTrue(long.waitForExistence(timeout: 10), "details date does not follow the region")
+        snap("details-en-GB")
+    }
+
     func testFiveWrongPINsMakeTheNextOneWait() {
         app.buttons["Settings"].tap()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
@@ -600,6 +691,18 @@ final class JackdawUITests: XCTestCase {
         let text = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '4471'")).firstMatch
         XCTAssertTrue(text.waitForExistence(timeout: 120), "no text read from the photo")
         snap("text-in-photo")
+
+        // The library's search finds the photo by the text read from it.
+        app.navigationBars.buttons["Library"].tap()
+        app.buttons["All"].tap()
+        let search = app.searchFields.firstMatch
+        if !search.waitForExistence(timeout: 2) { app.swipeDown() }
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("4471")
+        let rows = app.buttons.matching(NSPredicate(format: "label CONTAINS ' KB' OR label CONTAINS ' MB'"))
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5), "search did not find the photo by its text")
+        snap("search-photo-text")
     }
 
     func testControlsStayUsableWithThePhoneOnItsSide() {

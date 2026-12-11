@@ -46,7 +46,8 @@ struct LibraryView: View {
     static func matches(_ item: EvidenceItem, _ query: String) -> Bool {
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return true }
-        return [item.title, item.notes, item.transcript?.text ?? "", item.sha256, item.folder ?? ""]
+        // caseText: title, notes, transcript and text read from a photo.
+        return [item.caseText, item.sha256, item.folder ?? ""]
             .contains { $0.localizedCaseInsensitiveContains(q) }
     }
 
@@ -183,7 +184,8 @@ struct LibraryView: View {
             .refreshable { await model.processInbox(); await model.reload() }
         }
         // Export copies whose share sheet never showed (the library closed first) go now.
-        .onDisappear { model.cleanUpTemporaryFiles() }
+        // Closing the library locks it again: the PIN opens it once, not until the app leaves.
+        .onDisappear { model.cleanUpTemporaryFiles(); model.appLock.relock() }
     }
 
     // Selection only while editing; otherwise rows navigate normally.

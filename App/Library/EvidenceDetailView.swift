@@ -16,6 +16,8 @@ struct EvidenceDetailView: View {
     @State private var exportURL: URL?
     @State private var exporting = false
     @State private var exportError: String?
+    /// A clean copy that couldn't be made: its own alert, since nothing was exported.
+    @State private var cleanCopyError: String?
     @State private var playback: PlayerModel?
     @State private var peaks: [Float] = []
     @State private var facts: [(String, String)] = []
@@ -118,6 +120,9 @@ struct EvidenceDetailView: View {
             .alert("Export failed", isPresented: Binding(get: { exportError != nil }, set: { if !$0 { exportError = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: { Text(exportError ?? "") }
+            .alert("Couldn't make a clean copy", isPresented: Binding(get: { cleanCopyError != nil }, set: { if !$0 { cleanCopyError = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: { Text(cleanCopyError ?? "") }
             .task {
                 notes = item.notes
                 let url = model.mediaURL(for: item)
@@ -456,7 +461,7 @@ struct EvidenceDetailView: View {
             savedCopy = copy.id
             shareOriginal = model.mediaURL(for: copy)
         } catch {
-            exportError = error.localizedDescription
+            cleanCopyError = error.localizedDescription
         }
     }
 

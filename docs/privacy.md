@@ -1,20 +1,28 @@
 # Jackdaw privacy policy
 
-Effective 8 December 2026.
+Effective 11 December 2026.
 
 Jackdaw has no accounts, no analytics, no advertising and no servers of its own. We do not
 collect, receive or store any data about you or anything you capture.
 
 ## What stays on your iPhone
 
-Photos, video, recordings, transcripts, notes, folders, the signing key and the settings are
-kept only in Jackdaw's own storage on your iPhone. They are excluded from iCloud backup. They
-leave the device only when you share or export them yourself.
+Photos, video, recordings, transcripts, notes and folders are kept only in Jackdaw's own
+storage on your iPhone, and so are the name, organization and country in your signing
+certificate and the timestamp server you choose. All of these are excluded from iCloud and
+computer backups. They leave the device only when you share or export them yourself. The
+signing key is kept in the iPhone's Secure Enclave (below). Your other preferences, such as the
+capture formats and the on/off switches in Settings, are kept in iOS's standard app
+preferences, which are part of your iPhone's backups; they hold nothing you captured and no
+name.
 
 - **Signing key.** Created in the Secure Enclave and never exported.
 - **Location.** Off by default. When you turn it on, the position at capture time (and, when
   you are moving, your speed and direction of travel) is written into that capture's signed
-  Content Credentials and nowhere else. If you choose **Open in
+  Content Credentials and its record in Jackdaw's library (in the signing queue until it is
+  signed), and nowhere else on the device. It
+  leaves the device with that capture: in the file itself, and in the record and sensor file
+  of an evidence bundle you export. Clean copies leave it out. If you choose **Open in
   Maps** on an item, Jackdaw asks first and then hands only its coordinates to Apple Maps,
   which loads the area from Apple's servers under Apple's own privacy policy.
 - **Motion and environmental sensors.** The viewfinder level reads the phone's tilt while the
@@ -27,8 +35,10 @@ leave the device only when you share or export them yourself.
   a photo's text. Names, phone numbers, addresses and links are found in your notes,
   transcripts and that text on the device, to show which captures are connected. Nothing is
   looked up online, and links are never opened.
-- **Clearing.** Deleting an item removes it from the device. "Hold to clear everything" removes
-  all items and the signing key.
+- **Clearing.** Deleting an item removes it from the device. "Hold to clear everything", the
+  second PIN and (when you turn it on) ten wrong PINs remove all items, captures waiting to be
+  signed, exports and the signing key, and reset the certificate's name, organization and
+  country and the timestamp server to the defaults. The PIN stays.
 
 ## The one network request
 

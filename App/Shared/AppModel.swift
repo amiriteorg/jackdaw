@@ -16,6 +16,9 @@ final class AppModel {
     private(set) var lastSigningError: String?
     /// Counts wipes, so a signing pass that was running when one happened can tell.
     private var wipes = 0
+    /// Names of files and folders in tmp that a copy or export is still writing; clean-up
+    /// leaves them alone.
+    @ObservationIgnored private var temporaryInUse: Set<String> = []
     /// Names, numbers and links found across the library, and which captures share them.
     /// Built on the device from titles, notes, transcripts and text read from photos.
     private(set) var caseIndex: CaseIndex?
@@ -58,7 +61,8 @@ final class AppModel {
         NotificationCenter.default.addObserver(
             forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in await self?.processInbox() }
+            // A launch while the phone was locked couldn't read the library: read it now.
+            Task { @MainActor in await self?.reload(); await self?.processInbox() }
         }
     }
 
@@ -137,6 +141,9 @@ final class AppModel {
     }
 
     func reload() async {
+        // While the phone is locked the records can't be read and would all be skipped;
+        // keep what is shown until protectedDataDidBecomeAvailable reloads.
+        guard UIApplication.shared.isProtectedDataAvailable else { return }
         items = (try? await store.all()) ?? []
         pendingCount = await inbox.pending().count
     }
@@ -261,7 +268,7 @@ final class AppModel {
     /// Renders `item` with `regions` covered in `style` and signs the result as a new item.
     func makeCoveredCopy(of item: EvidenceItem, regions: [CGRect], style: CoverRenderer.Style = .black) async throws -> EvidenceItem {
         if identity == nil { await loadIdentity() }
-        guard let identity else { throw CocoaError(.featureUnsupported) }
+        guard let identity else { throw SigningKeyUnavailable(reason: identityError) }
         let source = mediaURL(for: item)
         let rendered = Self.copyURL(extension: "jpg")
         let count = regions.count
@@ -330,19 +337,31 @@ final class AppModel {
     private func signCopy(of item: EvidenceItem, at rendered: URL, format: MediaFormat, kind: String, edit: String,
                           regions: Int = 0, method: String = ManifestFactory.DerivedMethod.cover, details: [String: String] = [:],
                           render: @escaping @Sendable () async throws -> TimeInterval?) async throws -> EvidenceItem {
+        let wipesBefore = wipes
+        temporaryInUse.insert(rendered.lastPathComponent)
+        defer { temporaryInUse.remove(rendered.lastPathComponent) }
         if identity == nil { await loadIdentity() }
-        guard let identity else { throw CocoaError(.featureUnsupported) }
+        guard let identity else { throw SigningKeyUnavailable(reason: identityError) }
         let ingestor = EvidenceIngestor(
             store: store, signer: ProvenanceSigner(identity: identity, timestampAuthority: settings.timestampAuthority)
         )
         do {
             let duration = try await Task.detached(priority: .userInitiated) { try await render() }.value
+            try throwIfWiped(since: wipesBefore)
             let copy = try await ingestor.ingestDerived(
                 unsignedFile: rendered, format: format, source: item, edit: edit, regions: regions, appVersion: appVersion,
                 duration: duration, method: method, details: details
             )
             try? await update(item.id) {
                 $0.appendCustody(CustodyEvent(.derived, detail: "\(kind) copy made, SHA-256 \(copy.sha256.prefix(16).uppercased())"))
+            }
+            if wipes != wipesBefore {
+                // The copy (signed with the destroyed key) and the history note were written
+                // after the wipe: they go too.
+                try? await store.delete(id: copy.id)
+                try? await store.delete(id: item.id)
+                await reload()
+                throw CancellationError()
             }
             await reload()
             return copy
@@ -375,26 +394,52 @@ final class AppModel {
         let fm = FileManager.default
         let tmp = fm.temporaryDirectory
         let entries = (try? fm.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil)) ?? []
-        for entry in entries where ["export-", "received", "verification-"].contains(where: entry.lastPathComponent.hasPrefix) {
+        for entry in entries where ["export-", "received", "verification-"].contains(where: entry.lastPathComponent.hasPrefix)
+            && !temporaryInUse.contains(entry.lastPathComponent) {
             try? fm.removeItem(at: entry)
         }
     }
 
     func exportBundle(_ items: [EvidenceItem]) async throws -> URL {
-        guard identity != nil else { throw CocoaError(.featureUnsupported) }
+        let wipesBefore = wipes
+        if identity == nil { await loadIdentity() }
+        guard identity != nil else { throw SigningKeyUnavailable(reason: identityError) }
+        // The bundle's certificates come from the files' own signatures.
         let exporter = EvidenceBundleExporter(store: store, appVersion: appVersion)
         let work = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(UUID().uuidString)", isDirectory: true)
-        let folder = try await exporter.makeBundle(items: items, in: work)
-        let zip = try await Task.detached {
-            try EvidenceBundleExporter.zip(folder, to: work.appendingPathComponent("\(folder.lastPathComponent).zip"))
-        }.value
-        await reload()
-        return zip
+        temporaryInUse.insert(work.lastPathComponent)
+        defer { temporaryInUse.remove(work.lastPathComponent) }
+        do {
+            let folder = try await exporter.makeBundle(items: items, in: work)
+            try throwIfWiped(since: wipesBefore)
+            let zip = try await Task.detached {
+                try EvidenceBundleExporter.zip(folder, to: work.appendingPathComponent("\(folder.lastPathComponent).zip"))
+            }.value
+            try throwIfWiped(since: wipesBefore)
+            await reload()
+            return zip
+        } catch {
+            if wipes != wipesBefore {
+                // A wipe ran meanwhile: what this wrote since (the bundle in tmp, the export
+                // note in each item's history) goes too.
+                try? FileManager.default.removeItem(at: work)
+                for item in items { try? await store.delete(id: item.id) }
+                await reload()
+            }
+            throw error
+        }
+    }
+
+    /// Work under way when a wipe runs must not leave anything behind. Throws when one has
+    /// run since `wipesBefore`; the caller removes what it wrote.
+    private func throwIfWiped(since wipesBefore: Int) throws {
+        if wipes != wipesBefore { throw CancellationError() }
     }
 
     /// Erases all evidence, queued captures, scratch and export files, and the signing
-    /// key, and resets the certificate name (it can identify the journalist). The PIN
-    /// stays, so after a duress wipe the app looks exactly as before, only empty.
+    /// key, and resets the certificate's name, organization and country and the timestamp
+    /// server (they can identify the journalist). The PIN stays, so after a duress wipe the
+    /// app looks exactly as before, only empty.
     @discardableResult
     func panicWipe() async -> PanicWipe.Report {
         wipes += 1
@@ -404,10 +449,7 @@ final class AppModel {
         let report = await Task.detached {
             PanicWipe.wipe(directories: directories) { try identityStore.destroyKey() }
         }.value
-        let anon = SigningIdentity.SubjectInfo.anonymous
-        settings.signerName = anon.commonName
-        settings.signerOrganization = anon.organization
-        settings.signerCountry = anon.country
+        settings.resetIdentifying()
         identity = nil
         ThumbnailCache.shared.clear()
         try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
@@ -418,5 +460,16 @@ final class AppModel {
 
     func reissueCertificate() async {
         await loadIdentity()
+    }
+}
+
+/// The signing key (and so its certificate) isn't loaded: nothing can be signed, and an
+/// export can't include the certificate.
+struct SigningKeyUnavailable: LocalizedError {
+    var reason: String?
+
+    var errorDescription: String? {
+        "Jackdaw's signing key isn't available, so this can't be signed or exported. Unlock the iPhone and try again."
+            + (reason.map { " (\($0))" } ?? "")
     }
 }
