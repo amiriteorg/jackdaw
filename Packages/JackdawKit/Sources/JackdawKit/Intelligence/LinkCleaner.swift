@@ -84,9 +84,11 @@ public enum LinkCleaner {
             }
             parts.queryItems = kept.isEmpty ? nil : kept
         }
-        // Text fragments (#:~:text=) say what the sharer highlighted; drop them too.
-        if let fragment = parts.fragment, fragment.hasPrefix(":~:") {
-            parts.fragment = nil
+        // Text fragments (#:~:text=) say what the sharer highlighted; drop them too. The
+        // directive can follow an element id (#section:~:text=), which stays.
+        if let fragment = parts.fragment, let directive = fragment.range(of: ":~:") {
+            let anchor = fragment[..<directive.lowerBound]
+            parts.fragment = anchor.isEmpty ? nil : String(anchor)
             removed.append("#:~:text")
         }
         return Result(url: parts.url ?? current, unwrapped: unwrapped, removed: removed)
