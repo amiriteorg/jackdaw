@@ -549,6 +549,12 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
         let sameOptions = configuredOptions.map { $0.video == video && $0.log == appleLog } ?? false
         let sameKind = (seamless != nil) == (videoInput?.device.isVirtualDevice == true)
         if configuredForVideo == forVideo, sameOptions, sameKind, !force, let current = videoInput?.device {
+            // Microphone access given since the pipeline was built: add the microphone now.
+            if forVideo, audioInput == nil, AVCaptureDevice.authorizationStatus(for: .audio) == .authorized {
+                session.beginConfiguration()
+                addAudioInput(to: session)
+                session.commitConfiguration()
+            }
             if !session.isRunning { session.startRunning() }
             return .success(info(devices: devices, current: current))
         }
@@ -649,11 +655,8 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
             }
             if session.outputs.contains(photoOutput) { session.removeOutput(photoOutput) }
             if !session.outputs.contains(movieOutput), session.canAddOutput(movieOutput) { session.addOutput(movieOutput) }
-            if audioInput == nil, AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
-               let mic = AVCaptureDevice.default(for: .audio),
-               let input = try? AVCaptureDeviceInput(device: mic), session.canAddInput(input) {
-                session.addInput(input)
-                audioInput = input
+            if audioInput == nil, AVCaptureDevice.authorizationStatus(for: .audio) == .authorized {
+                addAudioInput(to: session)
             }
 
         } else {
@@ -666,6 +669,15 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
             if photoOutput.isAutoDeferredPhotoDeliverySupported { photoOutput.isAutoDeferredPhotoDeliveryEnabled = false }
         }
         return nil
+    }
+
+    /// Adds the microphone. Call between beginConfiguration and commitConfiguration, with
+    /// microphone access given.
+    private func addAudioInput(to session: AVCaptureSession) {
+        guard let mic = AVCaptureDevice.default(for: .audio),
+              let input = try? AVCaptureDeviceInput(device: mic), session.canAddInput(input) else { return }
+        session.addInput(input)
+        audioInput = input
     }
 
 #if compiler(>=6.4)  // Pro Video Storage API: iOS 27 SDK (Xcode 27)
@@ -1106,7 +1118,9 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
             let dims = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
             described["resolution"] = "\(dims.width)x\(dims.height)"
         }
-        described["audio"] = "AAC 48 kHz (system default for movie files)"
+        // No microphone input (access off, or none): the movie has no sound track, so say none.
+        described["audio"] = audioInput != nil && movieOutput.connection(with: .audio)?.isEnabled == true
+            ? "AAC 48 kHz (system default for movie files)" : "none (no microphone input: access off or no microphone)"
         if let note = fallbackNote { described["format_fallback"] = note }
         return described
     }
