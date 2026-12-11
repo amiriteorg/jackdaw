@@ -140,6 +140,44 @@ final class JackdawUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Start"].exists, "the first-run screen came back")
     }
 
+    /// Manual controls on the stand-in camera (the Simulator has none): a turned shutter
+    /// dial sets the speed by hand, the viewfinder says so, and AUTO hands it back.
+    func testManualShutterIsSetAndHandedBack() {
+        app.terminate()
+        app.launchArguments = ["-JackdawUITestReset", "-JackdawFakeCamera"]
+        app.launch()
+        let manual = app.buttons["Manual controls"]
+        XCTAssertTrue(manual.waitForExistence(timeout: 10), "no manual controls button")
+        manual.tap()
+        let shutter = app.buttons["Shutter speed"]
+        XCTAssertTrue(shutter.waitForExistence(timeout: 5), "the manual controls didn't open")
+        XCTAssertTrue((shutter.value as? String ?? "").contains("automatic"))
+        shutter.tap()
+        let dial = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Automatic, '")).firstMatch
+        XCTAssertTrue(dial.waitForExistence(timeout: 5), "no shutter dial")
+        dial.swipeLeft()
+        XCTAssertTrue(eventually { (shutter.value as? String ?? "").contains("set by hand") }, "the dial didn't set a speed")
+        snap("manual-shutter")
+        manual.tap()
+        let tag = app.buttons["Manual settings on"]
+        XCTAssertTrue(tag.waitForExistence(timeout: 5), "the viewfinder doesn't say a setting is manual")
+        tag.tap()
+        XCTAssertTrue(shutter.waitForExistence(timeout: 5))
+        shutter.tap()
+        app.buttons["Automatic"].tap()
+        XCTAssertTrue(eventually { (shutter.value as? String ?? "").contains("automatic") }, "AUTO didn't hand it back")
+    }
+
+    /// Polls `condition` until it holds or `timeout` passes.
+    func eventually(timeout: TimeInterval = 5, _ condition: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end {
+            if condition() { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        return condition()
+    }
+
     func testGridOpensItems() {
         recordAudio(seconds: 2)
         openLibrary()
