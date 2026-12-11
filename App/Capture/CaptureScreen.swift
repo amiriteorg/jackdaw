@@ -233,8 +233,15 @@ struct CaptureScreen: View {
 
     // MARK: - Viewfinder
 
-    /// The viewfinder, with focus peaking over it while the focus dial is open, magnified
-    /// while that dial turns (a loupe: the capture itself is not zoomed).
+    /// Zebras while a dial that changes exposure is open.
+    private var zebrasWanted: Bool {
+        guard showManual, mode == .photo, let control = manualControl else { return false }
+        return [.shutter, .iso, .bias].contains(control)
+    }
+
+    /// The viewfinder, with focus peaking over it while the focus dial is open (magnified
+    /// while that dial turns: a loupe, the capture itself is not zoomed) and zebras while an
+    /// exposure dial is.
     private var loupe: some View {
         GeometryReader { proxy in
             ZStack {
@@ -243,6 +250,7 @@ struct CaptureScreen: View {
                 if CameraController.isFake, mode != .audio { FakeScene().allowsHitTesting(false) }
                 #endif
                 if manualControl == .focus, showManual, mode == .photo { PeakingOverlay(camera: camera) }
+                if zebrasWanted { ZebraOverlay(camera: camera) }
             }
             // Magnified around the point last tapped, or the middle; with Reduce Motion, no
             // zoom (peaking still shows what is sharp).
@@ -268,7 +276,8 @@ struct CaptureScreen: View {
     }
     private var manualWants: ManualWants {
         let open = showManual && mode != .audio && scenePhase == .active && !showLibrary && !showSettings
-        return ManualWants(analysis: .init(histogram: open && mode == .photo, peaking: open && mode == .photo && manualControl == .focus),
+        return ManualWants(analysis: .init(histogram: open && mode == .photo, peaking: open && mode == .photo && manualControl == .focus,
+                                           zebras: open && zebrasWanted),
                            live: open)
     }
 

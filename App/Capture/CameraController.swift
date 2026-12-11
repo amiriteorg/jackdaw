@@ -93,7 +93,9 @@ final class CameraController {
     /// Brightness of the latest analysed frame, while the histogram is wanted.
     private(set) var histogram: FrameAnalysis.Histogram = .empty
     /// Sharp edges in the latest analysed frame, while peaking is wanted.
-    private(set) var peaking: PeakingGrid?
+    private(set) var peaking: MaskGrid?
+    /// Highlights about to clip to white in the latest analysed frame, while zebras are wanted.
+    private(set) var zebras: MaskGrid?
     private var readoutTask: Task<Void, Never>?
     /// Live values for the manual controls, a few times a second while they are on screen.
     var readoutLive = false {
@@ -121,6 +123,7 @@ final class CameraController {
             worker.setAnalysis(analysis)
             if !analysis.histogram { histogram = .empty }
             if !analysis.peaking { peaking = nil }
+            if !analysis.zebras { zebras = nil }
             #if DEBUG
             if Self.isFake { fakeAnalysis() }
             #endif
@@ -162,11 +165,12 @@ final class CameraController {
         }, fullscreen: { [weak self] full in
             Task { @MainActor in self?.cameraControlFullscreen = full }
         }))
-        worker.analyser.onResult { [weak self] histogram, peaking in
+        worker.analyser.onResult { [weak self] histogram, peaking, zebras in
             Task { @MainActor in
                 guard let self else { return }
                 if let histogram, self.analysis.histogram { self.histogram = histogram }
                 if let peaking, self.analysis.peaking { self.peaking = peaking }
+                if let zebras, self.analysis.zebras { self.zebras = zebras }
             }
         }
         on(AVCaptureSession.didStartRunningNotification) { [weak self] _ in
@@ -532,7 +536,14 @@ final class CameraController {
                 for x in left...right { mask[top * columns + x] = 255 }
                 for y in top..<rows { mask[y * columns + left] = 255; mask[y * columns + right] = 255 }
             }
-            peaking = PeakingGrid(columns: columns, rows: rows, mask: mask)
+            peaking = MaskGrid(columns: columns, rows: rows, mask: mask)
+        }
+        if analysis.zebras {
+            // A patch of bright sky over the right-hand towers.
+            let columns = 96, rows = 128
+            var mask = [UInt8](repeating: 0, count: columns * rows)
+            for y in 18..<40 { for x in 58..<88 where (x - 73) * (x - 73) + (y - 29) * (y - 29) * 2 < 200 { mask[y * columns + x] = 255 } }
+            zebras = MaskGrid(columns: columns, rows: rows, mask: mask)
         }
     }
     #endif
@@ -638,21 +649,23 @@ struct ManualSettings: Equatable, Sendable {
 }
 
 /// Focus peaking from the latest analysed frame: `columns` × `rows`, 255 where an edge is sharp.
-struct PeakingGrid: Equatable, Sendable {
+/// A coarse grid over the frame: 255 marks a cell (sharp for peaking, clipping for zebras).
+struct MaskGrid: Equatable, Sendable {
     var columns: Int
     var rows: Int
     var mask: [UInt8]
 }
 
-/// Reads frames from a video data output, a few times a second, for the histogram and focus
-/// peaking. Only while something on screen wants them.
+/// Reads frames from a video data output, a few times a second, for the histogram, focus
+/// peaking and zebras. Only while something on screen wants them.
 final class FrameAnalyser: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, Sendable {
     struct Wants: Equatable, Sendable {
         var histogram = false
         var peaking = false
-        var any: Bool { histogram || peaking }
+        var zebras = false
+        var any: Bool { histogram || peaking || zebras }
     }
-    typealias Delivery = @Sendable (FrameAnalysis.Histogram?, PeakingGrid?) -> Void
+    typealias Delivery = @Sendable (FrameAnalysis.Histogram?, MaskGrid?, MaskGrid?) -> Void
 
     private let state = Mutex<(wants: Wants, last: UInt64)>((Wants(), 0))
     private let delivery = Mutex<Delivery?>(nil)
@@ -681,14 +694,21 @@ final class FrameAnalyser: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         let histogram = wants.histogram
             ? FrameAnalysis.histogram(luma: luma, width: width, height: height, rowBytes: rowBytes, step: max(2, width / 240))
             : nil
-        var peaking: PeakingGrid?
+        var peaking: MaskGrid?
         if wants.peaking {
             let (columns, rows) = width >= height ? (128, 96) : (96, 128)
-            peaking = PeakingGrid(columns: columns, rows: rows,
+            peaking = MaskGrid(columns: columns, rows: rows,
                                   mask: FrameAnalysis.peaking(luma: luma, width: width, height: height, rowBytes: rowBytes,
                                                               columns: columns, rows: rows))
         }
-        delivery.withLock { $0 }?(histogram, peaking)
+        var zebras: MaskGrid?
+        if wants.zebras {
+            let (columns, rows) = width >= height ? (128, 96) : (96, 128)
+            zebras = MaskGrid(columns: columns, rows: rows,
+                              mask: FrameAnalysis.zebra(luma: luma, width: width, height: height, rowBytes: rowBytes,
+                                                        columns: columns, rows: rows))
+        }
+        delivery.withLock { $0 }?(histogram, peaking, zebras)
     }
 }
 

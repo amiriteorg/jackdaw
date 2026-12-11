@@ -78,4 +78,32 @@ public enum FrameAnalysis {
         }
         return mask
     }
+
+    /// Zebras: a `columns` × `rows` grid of the frame where 255 marks a cell in which at least
+    /// `share` of the sampled pixels are at or above `threshold` (full-range luma, 0…255):
+    /// highlights about to clip to white. 0 the rest.
+    public static func zebra(luma: UnsafeRawBufferPointer, width: Int, height: Int, rowBytes: Int,
+                             columns: Int, rows: Int, threshold: UInt8 = 245, share: Double = 0.3) -> [UInt8] {
+        guard width > 0, height > 0, columns > 0, rows > 0, rowBytes >= width,
+              luma.count >= rowBytes * (height - 1) + width else { return [] }
+        var mask = [UInt8](repeating: 0, count: columns * rows)
+        let cellW = max(1, width / columns), cellH = max(1, height / rows)
+        // A 4 × 4 lattice of samples in each cell.
+        let samples = 4
+        let needed = Int((Double(samples * samples) * share).rounded(.up))
+        for r in 0..<rows {
+            for c in 0..<columns {
+                var bright = 0
+                for sy in 0..<samples {
+                    let y = min(height - 1, r * cellH + (sy * 2 + 1) * cellH / (samples * 2))
+                    for sx in 0..<samples {
+                        let x = min(width - 1, c * cellW + (sx * 2 + 1) * cellW / (samples * 2))
+                        if luma[y * rowBytes + x] >= threshold { bright += 1 }
+                    }
+                }
+                if bright >= needed { mask[r * columns + c] = 255 }
+            }
+        }
+        return mask
+    }
 }
