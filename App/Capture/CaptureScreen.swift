@@ -444,9 +444,15 @@ struct CaptureScreen: View {
             }
             // Zoom stays visible while recording: a pinch still zooms (on the same lens).
             if mode != .audio, !camera.lenses.isEmpty, !recorder.isRecording {
-                ZoomStops(camera: camera, orientation: orientation) { stop in
+                ZoomStops(camera: camera, orientation: orientation, select: { stop in
                     Task { await camera.setZoom(stop, final: true, forVideo: mode == .video, video: model.settings.videoFormat) }
-                }
+                }, scrub: { zoom, ended in
+                    if ended {
+                        Task { await camera.setZoom(zoom, final: true, forVideo: mode == .video, video: model.settings.videoFormat) }
+                    } else {
+                        camera.pinch(to: zoom)
+                    }
+                })
             }
             if !busy {
                 ModePicker(mode: Binding(get: { router.mode }, set: { router.mode = $0 }))
@@ -959,6 +965,9 @@ private struct ZoomStops: View {
     let camera: CameraController
     let orientation: DeviceOrientation
     let select: (Double) -> Void
+    /// Dragging along the stops zooms smoothly, like a dial: left zooms in. `true` at the end.
+    let scrub: (Double, Bool) -> Void
+    @State private var scrubStart: Double?
 
     private var lenses: [CameraController.Lens] { camera.lenses }
     private var zoom: Double { camera.zoom }
@@ -996,9 +1005,26 @@ private struct ZoomStops: View {
                     .accessibilityHidden(true)
             }
         }
+        .contentShape(Rectangle())
+        .simultaneousGesture(DragGesture(minimumDistance: 14).onChanged { value in
+            let start = scrubStart ?? zoom
+            scrubStart = start
+            scrub(scrubbed(from: start, by: value.translation.width), false)
+        }.onEnded { value in
+            let start = scrubStart ?? zoom
+            scrubStart = nil
+            scrub(scrubbed(from: start, by: value.translation.width), true)
+        })
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Zoom")
         .sensoryFeedback(.selection, trigger: stops.last { $0 <= zoom * 1.002 })
+    }
+
+    /// A doubling of zoom for every 90 points dragged, within the lenses' reach.
+    private func scrubbed(from start: Double, by distance: CGFloat) -> Double {
+        let widest = lenses.map(\.factor).min() ?? 1
+        let longest = lenses.map { $0.factor * $0.maxDigital }.max() ?? 1
+        return min(max(start * pow(2, Double(-distance) / 90), widest), min(longest, 25))
     }
 
     /// The stop in use is the pale of the eye; the others are glass.
