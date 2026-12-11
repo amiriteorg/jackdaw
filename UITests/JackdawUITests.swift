@@ -407,6 +407,106 @@ final class JackdawUITests: XCTestCase {
         snap("recovered-history")
     }
 
+    func testRecordingCutOffByAMediaServicesResetIsKeptAndSaysSo() {
+        // iOS resets its media services mid-recording (`-JackdawUITestMediaReset` posts the
+        // notice 2 s in): the recorder is gone, so the recording must end, not show as running.
+        app.terminate()
+        app.launchArguments = ["-JackdawUITestReset", "-JackdawUITestMediaReset"]
+        app.launch()
+        app.buttons["AUDIO"].tap()
+        app.buttons["Record"].tap()
+        app.tap()
+        XCTAssertTrue(app.buttons["Stop"].waitForExistence(timeout: 10), "recording did not start")
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 10), "the recording did not end when media services were reset")
+        // What was recorded is kept: the title says it stopped, not that the capture failed.
+        let alert = app.alerts["Recording stopped"]
+        XCTAssertTrue(alert.exists, "the alert is titled \(app.alerts.firstMatch.label)")
+        snap("media-reset-alert")
+        alert.buttons.firstMatch.tap()
+        XCTAssertTrue(app.buttons["Record"].waitForExistence(timeout: 5), "the dictaphone still shows as recording")
+
+        openLibrary()
+        waitForSignedItem().tap()
+        XCTAssertTrue(intactBadge.waitForExistence(timeout: 10), "the partial recording did not verify")
+        let ended = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'recording stopped early'")).firstMatch
+        for _ in 0..<8 where !ended.exists { app.swipeUp() }
+        snap("media-reset-detail")
+        XCTAssertTrue(ended.exists, "the file does not say how it ended")
+        // And it keeps the settings it was recorded with, not only how it ended.
+        let encoding = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'linear PCM'")).firstMatch
+        for _ in 0..<4 where !encoding.exists { app.swipeDown() }
+        XCTAssertTrue(encoding.exists, "the partial recording lost its capture settings")
+    }
+
+    func testShutterWithTheCameraOffSaysWhy() {
+        app.terminate()
+        app.resetAuthorizationStatus(for: .camera)
+        addTeardownBlock { [app] in app?.resetAuthorizationStatus(for: .camera) }
+        app.launchArguments = ["-JackdawUITestReset"]
+        app.launch()
+        // Answer the camera prompt with no, before the permissions monitor can say yes.
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let deny = springboard.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Don'")).firstMatch
+        XCTAssertTrue(deny.waitForExistence(timeout: 10), "no camera prompt")
+        deny.tap()
+        let off = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Camera access is off'")).firstMatch
+        XCTAssertTrue(off.waitForExistence(timeout: 5), "the viewfinder does not say the camera is off")
+
+        app.buttons["Take photo"].tap()
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 10), "the shutter said nothing")
+        snap("camera-off-shutter")
+        let why = alert.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Camera access is off'")).firstMatch
+        XCTAssertTrue(why.exists, "the shutter did not say the camera is off")
+        alert.buttons.firstMatch.tap()
+        XCTAssertTrue(off.waitForExistence(timeout: 5), "the viewfinder lost the reason the camera is off")
+    }
+
+    func testDiscreetModeReadsAsOneControl() {
+        app.buttons["AUDIO"].tap()
+        app.buttons["Record"].tap()
+        app.tap()
+        XCTAssertTrue(app.buttons["Discreet mode"].waitForExistence(timeout: 10), "recording did not start")
+        app.buttons["Discreet mode"].tap()
+        // VoiceOver hears one thing: what the dark screen is and that it brings the controls back.
+        let cover = app.buttons["Screen dark, still recording"]
+        XCTAssertTrue(cover.waitForExistence(timeout: 5), "the dark screen has no clear label")
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Discreet mode.'")).count, 0,
+                       "the dark screen carries a second, conflicting label")
+        snap("discreet")
+        cover.doubleTap()
+        XCTAssertTrue(app.buttons["Stop"].waitForExistence(timeout: 5), "double tap did not bring the controls back")
+        app.buttons["Stop"].tap()
+    }
+
+    func testVideoWithTheMicrophoneOffSaysNoSound() {
+        app.terminate()
+        app.resetAuthorizationStatus(for: .microphone)
+        addTeardownBlock { [app] in app?.resetAuthorizationStatus(for: .microphone) }
+        app.launchArguments = ["-JackdawUITestReset"]
+        app.launch()
+        app.buttons["VIDEO"].tap()
+        // Allow the camera if asked; refuse the microphone.
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        var refused = false
+        for _ in 0..<2 where !refused {
+            let prompt = springboard.alerts.firstMatch
+            guard prompt.waitForExistence(timeout: 5) else { break }
+            if prompt.label.localizedCaseInsensitiveContains("microphone") {
+                prompt.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Don'")).firstMatch.tap()
+                refused = true
+            } else {
+                prompt.buttons["Allow"].tap()
+            }
+        }
+        XCTAssertTrue(refused, "no microphone prompt")
+        let tag = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'No sound'")).firstMatch
+        XCTAssertTrue(tag.waitForExistence(timeout: 5), "video mode does not say it records no sound")
+        snap("no-sound")
+        tag.tap()
+        XCTAssertTrue(app.buttons["Allow microphone in Settings…"].waitForExistence(timeout: 5), "no way to Settings")
+    }
+
     func testDictaphoneStartedAtLaunchIsNotTakenForAnInterruptedOne() {
         // Siri's "Start recording" on a cold launch: the recording starts while launch
         // recovery looks for recordings the last run left behind, in the same folder.

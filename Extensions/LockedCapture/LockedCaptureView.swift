@@ -30,7 +30,8 @@ struct LockedCaptureView: View {
                                 .font(.system(size: 15, weight: .semibold, design: .monospaced)).foregroundStyle(.red)
                         }
                     } else {
-                        Text(video ? "VIDEO · STAB OFF" : (camera.rawSupported ? "RAW" : "JPEG"))
+                        // What the camera in use will capture: the multi-lens camera has no RAW.
+                        Text(video ? "VIDEO · STAB OFF" : (camera.rawAvailable ? "RAW" : "JPEG"))
                         Text("SIGNED AT UNLOCK")
                     }
                     Spacer()
@@ -86,21 +87,21 @@ struct LockedCaptureView: View {
                     let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
                     if size > 0 {
                         save(kind: .video, format: .quickTime, url: url, at: capturedAt, duration: nil,
-                             settings: ["ended": "recording stopped early: \(failure.localizedDescription)"])
+                             settings: RecordingEndedEarly.partialSettings(after: failure))
                     }
                     error = failure.localizedDescription
                 }
             }
         } else {
-            let raw = camera.rawSupported
+            let raw = camera.rawAvailable
             let url = folder.appendingPathComponent("photo-\(UUID().uuidString).\(raw ? "dng" : "jpg")")
             UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
             withAnimation(.easeOut(duration: 0.08)) { flash = true }
             Task { try? await Task.sleep(for: .milliseconds(90)); withAnimation { flash = false } }
             camera.capturePhoto(raw: raw, to: url) { result in
                 switch result {
-                case .success(let (format, settings)):
-                    save(kind: .photo, format: format, url: url, at: capturedAt, duration: nil, settings: settings)
+                case .success(let (file, format, settings)):
+                    save(kind: .photo, format: format, url: file, at: capturedAt, duration: nil, settings: settings)
                 case .failure(let failure):
                     error = failure.localizedDescription
                 }
