@@ -98,7 +98,7 @@ final class AudioRecorder: NSObject {
             preRoll = nil
             isPreRolling = false
             if !samples.isEmpty, rate == Self.sampleRate {
-                let file = url.deletingPathExtension().appendingPathExtension("preroll.wav")
+                let file = Self.tempURL(for: url, suffix: "preroll")
                 if (try? PreRoll.write(samples, sampleRate: rate, to: file, settings: Self.fileSettings)) != nil {
                     preRollFile = (file, Double(samples.count) / rate)
                 }
@@ -222,10 +222,19 @@ final class AudioRecorder: NSObject {
         }
     }
 
+    /// A file made on the way to the recording at `url`, kept apart from the recordings so
+    /// launch recovery never takes it for one.
+    private static func tempURL(for url: URL, suffix: String) -> URL {
+        let folder = ScratchRecovery.tempFolder(in: url.deletingLastPathComponent())
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder.appendingPathComponent(url.deletingPathExtension().lastPathComponent)
+            .appendingPathExtension("\(suffix).wav")
+    }
+
     /// Puts the pre-roll in front of the recording, in place. Returns the joined length, or
     /// nil (recording kept as it was) if the join failed.
     private func joinPreRoll(_ file: URL, seconds: TimeInterval, to url: URL) -> TimeInterval? {
-        let joined = url.deletingPathExtension().appendingPathExtension("joined.wav")
+        let joined = Self.tempURL(for: url, suffix: "joined")
         do {
             let length = try AudioEditor.joinWAV(file, url, to: joined)
             _ = try FileManager.default.replaceItemAt(url, withItemAt: joined)

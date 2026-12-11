@@ -39,7 +39,9 @@ final class AppModel {
         // not running, and a recording cut short by a crash must survive until the next launch.
         scratch = support.appendingPathComponent("Recording", isDirectory: true)
         try? fm.createDirectory(at: scratch, withIntermediateDirectories: true)
-        interruptedAtLaunch = (try? fm.contentsOfDirectory(at: scratch, includingPropertiesForKeys: nil)) ?? []
+        interruptedAtLaunch = [scratch, ScratchRecovery.tempFolder(in: scratch)].flatMap {
+            (try? fm.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)) ?? []
+        }
         // Captures stay on this device: no iCloud backup of originals or keys.
         var supportURL = support
         try? fm.createDirectory(at: support, withIntermediateDirectories: true)
@@ -95,34 +97,10 @@ final class AppModel {
     /// stopped (crash, memory pressure, dead battery). Repair what can be repaired and queue
     /// it for signing, marked as recovered, rather than lose it.
     func recoverInterruptedCaptures() async {
-        let fm = FileManager.default
         let files = interruptedAtLaunch
         interruptedAtLaunch = []
-        for file in files {
-            let size = (try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-            guard size > 0 else { try? fm.removeItem(at: file); continue }
-            let created = (try? file.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date()
-            var settings = ["origin": "recovered after the app stopped during recording"]
-            var duration: TimeInterval?
-            let kind: EvidenceItem.Kind
-            let format: MediaFormat
-            switch file.pathExtension.lowercased() {
-            case "wav":
-                kind = .audio; format = .wav
-                if let seconds = try? RecordingRecovery.repairWAV(at: file) {
-                    duration = seconds
-                    settings["recovery"] = "WAV header sizes rewritten to match the samples on disk; samples untouched"
-                }
-            case "mov":
-                kind = .video; format = .quickTime
-                settings["recovery"] = "file kept as written (fragmented movie)"
-            case "dng": kind = .photo; format = .dng
-            case "jpg": kind = .photo; format = .jpeg
-            default: continue
-            }
-            let context = captureContext(at: created, location: nil, duration: duration, settings: settings)
-            _ = try? await inbox.enqueue(file: file, kind: kind, format: format, context: context)
-        }
+        let here = captureContext(at: Date(), location: nil, settings: [:])
+        await ScratchRecovery.recoverInterrupted(files, into: inbox, device: (here.deviceModel, here.systemVersion, here.appVersion))
     }
 
     func loadIdentity() async {
