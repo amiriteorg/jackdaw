@@ -28,6 +28,9 @@ final class AppSettings {
     var clearAfterFailedPINs: Bool { didSet { defaults.set(clearAfterFailedPINs, forKey: "clearAfterFailedPINs") } }
     /// Record ProRes 422 in Apple Log (flat, for grading). ProRes RAW is always log.
     var appleLog: Bool { didSet { defaults.set(appleLog, forKey: "appleLog") } }
+    /// Video frames per second: 24 (film), 25 (PAL regions) or 30.
+    var videoFrameRate: Int { didSet { defaults.set(videoFrameRate, forKey: "videoFrameRate") } }
+    static let frameRates = [24, 25, 30]
     /// Show an active recording in the Dynamic Island and on the Lock Screen.
     var liveActivity: Bool { didSet { defaults.set(liveActivity, forKey: "liveActivity") } }
     /// The volume buttons work as the shutter (also with gloves, and when the screen is dark).
@@ -83,6 +86,7 @@ final class AppSettings {
         showGrid = defaults.object(forKey: "showGrid") as? Bool ?? false
         clearAfterFailedPINs = defaults.object(forKey: "clearAfterFailedPINs") as? Bool ?? false
         appleLog = defaults.object(forKey: "appleLog") as? Bool ?? false
+        videoFrameRate = (defaults.object(forKey: "videoFrameRate") as? Int).flatMap { Self.frameRates.contains($0) ? $0 : nil } ?? 30
         liveActivity = defaults.object(forKey: "liveActivity") as? Bool ?? true
         volumeShutter = defaults.object(forKey: "volumeShutter") as? Bool ?? true
         recordLocation = defaults.object(forKey: "recordLocation") as? Bool ?? false

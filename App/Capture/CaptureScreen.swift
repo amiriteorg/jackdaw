@@ -34,6 +34,13 @@ struct CaptureScreen: View {
     @State private var liveActivity = RecordingActivityController()
     /// The camera is configured but no frames have come for a while.
     @State private var stalled = false
+    /// The manual controls are open, which dial is, and whether the focus dial is turning.
+    @State private var showManual = false
+    @State private var manualControl: ManualPanel.Control?
+    @State private var focusing = false
+    /// The photo just taken, shown beside the shutter at once, before it is signed.
+    @State private var lastShot: UIImage?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     enum Gate: String, Identifiable { case library, settings; var id: String { rawValue } }
 
@@ -46,7 +53,7 @@ struct CaptureScreen: View {
     private var mode: CaptureMode { router.mode }
     /// The settings that decide how the camera pipeline is built.
     private var formatKey: String {
-        "\(model.settings.videoFormat.rawValue)|\(model.settings.photoFormat.rawValue)|\(model.settings.appleLog)"
+        "\(model.settings.videoFormat.rawValue)|\(model.settings.photoFormat.rawValue)|\(model.settings.appleLog)|\(model.settings.videoFrameRate)"
     }
     private var busy: Bool { camera.isRecording || recorder.isRecording }
     private var sensorsWanted: Bool {
@@ -57,7 +64,7 @@ struct CaptureScreen: View {
     var body: some View {
         ZStack {
             Theme.ground.ignoresSafeArea()
-            viewfinder
+            loupe
             if mode != .audio { LensSwitchCover(camera: camera) }
             if model.settings.showGrid, mode != .audio, camera.state == .ready, !discreet {
                 HorizonLevel().ignoresSafeArea()
@@ -69,6 +76,12 @@ struct CaptureScreen: View {
             if flash { Color.white.opacity(0.55).ignoresSafeArea().allowsHitTesting(false) }
             VStack(spacing: 0) {
                 hud
+                if showManual, mode == .photo, !discreet {
+                    HStack { HistogramView(camera: camera); Spacer() }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 4)
+                        .transition(.opacity)
+                }
                 if model.settings.showGrid, model.settings.recordSensors, mode != .audio, !discreet {
                     // The overlay reads the providers itself, so a new fix or heading redraws
                     // the overlay alone, not the whole capture screen.
@@ -207,7 +220,57 @@ struct CaptureScreen: View {
         return !showLibrary && !showSettings && pinFor == nil && scenePhase == .active
     }
 
+    /// A thumbnail of a photo file, from the preview the file carries (JPEG and DNG both do).
+    nonisolated static func preview(of file: URL) -> UIImage? {
+        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageIfAbsent: true,
+                  kCGImageSourceCreateThumbnailWithTransform: true,
+                  kCGImageSourceThumbnailMaxPixelSize: 160
+              ] as CFDictionary) else { return nil }
+        return UIImage(cgImage: image)
+    }
+
     // MARK: - Viewfinder
+
+    /// The viewfinder, with focus peaking over it while the focus dial is open, magnified
+    /// while that dial turns (a loupe: the capture itself is not zoomed).
+    private var loupe: some View {
+        GeometryReader { proxy in
+            ZStack {
+                viewfinder
+                #if DEBUG
+                if CameraController.isFake, mode != .audio { FakeScene().allowsHitTesting(false) }
+                #endif
+                if manualControl == .focus, showManual, mode == .photo { PeakingOverlay(camera: camera) }
+            }
+            // Magnified around the point last tapped, or the middle; with Reduce Motion, no
+            // zoom (peaking still shows what is sharp).
+            .scaleEffect(focusing && !reduceMotion ? 2.5 : 1, anchor: loupeAnchor(in: proxy.size))
+            .animation(.snappy(duration: 0.22), value: focusing)
+        }
+        .clipped()
+        .onChange(of: manualWants, initial: true) { _, wants in
+            camera.analysis = wants.analysis
+            camera.readoutLive = wants.live
+        }
+    }
+
+    private func loupeAnchor(in size: CGSize) -> UnitPoint {
+        guard let point = focus?.point, size.width > 0, size.height > 0 else { return .center }
+        return UnitPoint(x: min(max(point.x / size.width, 0), 1), y: min(max(point.y / size.height, 0), 1))
+    }
+
+    /// What the manual controls need from the camera now.
+    private struct ManualWants: Equatable {
+        var analysis: FrameAnalyser.Wants
+        var live: Bool
+    }
+    private var manualWants: ManualWants {
+        let open = showManual && mode != .audio && scenePhase == .active && !showLibrary && !showSettings
+        return ManualWants(analysis: .init(histogram: open && mode == .photo, peaking: open && mode == .photo && manualControl == .focus),
+                           live: open)
+    }
 
     @ViewBuilder private var viewfinder: some View {
         switch mode {
@@ -335,11 +398,15 @@ struct CaptureScreen: View {
                     ForEach(VideoFormat.allCases) { Text($0.label).tag($0) }
                 }
                 if settings.videoFormat == .proRes { Toggle("Apple Log", isOn: $settings.appleLog) }
+                Picker("Frame rate", selection: $settings.videoFrameRate) {
+                    ForEach(AppSettings.frameRates, id: \.self) { Text("\($0) fps").tag($0) }
+                }
                 Divider()
                 Toggle("Grid and level", isOn: $settings.showGrid)
             } label: {
                 HStack(spacing: 6) {
-                    QuickTag(HUDTag(camera.videoCodecLabel.isEmpty ? "VIDEO" : camera.videoCodecLabel.uppercased(), trailing: "chevron.down"))
+                    QuickTag(HUDTag((camera.videoCodecLabel.isEmpty ? "VIDEO" : camera.videoCodecLabel.uppercased()) + " · \(settings.videoFrameRate)",
+                                    trailing: "chevron.down"))
                     if camera.logActive { HUDTag("LOG") }
                 }
             }
@@ -363,6 +430,17 @@ struct CaptureScreen: View {
                 focus = nil
                 UISelectionFeedbackGenerator().selectionChanged()
             }
+            // Something is set by hand: say so on the viewfinder, a tap opens the controls.
+            if !camera.manual.isEmpty, !showManual {
+                Button {
+                    withAnimation(.snappy(duration: 0.28)) { showManual = true }
+                } label: {
+                    QuickTag(HUDTag(ManualPanel.summary(camera), symbol: "dial.medium", tone: .accent))
+                }
+                .accessibilityLabel("Manual settings on")
+                .accessibilityValue(ManualPanel.summary(camera))
+                .accessibilityHint("Opens the manual controls")
+            }
         }
         Menu {
             Toggle("Record location", isOn: $settings.recordLocation)
@@ -385,13 +463,28 @@ struct CaptureScreen: View {
 
     private var controls: some View {
         VStack(spacing: 14) {
+            // Manual controls: not while recording, so the settings signed with a recording
+            // are the ones it was made with.
+            if showManual, mode != .audio, !busy {
+                ManualPanel(camera: camera, selected: $manualControl, focusing: $focusing)
+                    .padding(.horizontal, 12)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
             // Zoom stays visible while recording: a pinch still zooms (on the same lens).
             if mode != .audio, !camera.lenses.isEmpty, !recorder.isRecording {
-                ZoomStops(camera: camera, orientation: orientation) { stop in
+                ZoomStops(camera: camera, orientation: orientation, select: { stop in
                     Task { await camera.setZoom(stop, final: true, forVideo: mode == .video, video: model.settings.videoFormat) }
-                }
+                }, scrub: { zoom, ended in
+                    if ended {
+                        Task { await camera.setZoom(zoom, final: true, forVideo: mode == .video, video: model.settings.videoFormat) }
+                    } else {
+                        camera.pinch(to: zoom)
+                    }
+                })
             }
-            if !busy {
+            // While the manual controls are open, they take the mode picker's place; the
+            // MANUAL tool closes them again.
+            if !busy, !showManual {
                 ModePicker(mode: Binding(get: { router.mode }, set: { router.mode = $0 }))
             }
             HStack {
@@ -412,14 +505,27 @@ struct CaptureScreen: View {
         if busy && mode != .photo {
             RoundTool(symbol: "flag.fill", label: "Mark", caption: "MARK") { dropMarker() }.upright(orientation)
         } else {
-            LibraryButton(latest: model.appLock.needsPIN ? nil : model.items.first, pending: model.pendingCount) { open(.library) }
+            LibraryButton(latest: model.appLock.needsPIN ? nil : model.items.first,
+                          shot: model.appLock.needsPIN ? nil : lastShot,
+                          pending: model.pendingCount) { open(.library) }
                 .upright(orientation)
+                // Once the photo is signed, the library's own thumbnail takes over.
+                .onChange(of: model.items.first?.id) { _, _ in lastShot = nil }
         }
     }
 
     @ViewBuilder private var rightSlot: some View {
         if busy && mode != .photo {
             RoundTool(symbol: "eye.slash.fill", label: "Discreet mode", caption: "DARK") { setDiscreet(true) }.upright(orientation)
+        } else if mode != .audio, !busy, camera.state == .ready {
+            RoundTool(symbol: "dial.medium", label: "Manual controls", caption: "MANUAL",
+                      on: showManual || !camera.manual.isEmpty) {
+                withAnimation(.snappy(duration: 0.28)) {
+                    showManual.toggle()
+                    if !showManual { manualControl = nil }
+                }
+            }
+            .upright(orientation)
         } else {
             Color.clear
         }
@@ -443,7 +549,8 @@ struct CaptureScreen: View {
         guard !camera.isRecording else { return }
         switch mode {
         case .photo: await camera.configure(forVideo: false, video: model.settings.videoFormat, rawPhotos: model.settings.photoFormat == .raw)
-        case .video: await camera.configure(forVideo: true, video: model.settings.videoFormat, appleLog: model.settings.appleLog)
+        case .video: await camera.configure(forVideo: true, video: model.settings.videoFormat, appleLog: model.settings.appleLog,
+                                            frameRate: model.settings.videoFrameRate)
         case .audio: camera.stop()
         }
     }
@@ -511,9 +618,14 @@ struct CaptureScreen: View {
             }
             switch result {
             case .success(let (file, format, settings)):
-                submit(file, kind: .photo, format: format,
-                       context: model.captureContext(at: capturedAt, location: fix, settings: settings, environment: env),
-                       saved: "Photo saved · signing")
+                let context = model.captureContext(at: capturedAt, location: fix, settings: settings, environment: env)
+                Task {
+                    // A small preview from the file's own embedded thumbnail: a few
+                    // milliseconds, off the main thread, before the file moves to the queue.
+                    let preview = await Task.detached(priority: .userInitiated) { Self.preview(of: file) }.value
+                    withAnimation(.snappy(duration: 0.25)) { lastShot = preview }
+                    submit(file, kind: .photo, format: format, context: context, saved: "Photo saved · signing")
+                }
             case .failure(let failure):
                 #if DEBUG
                 print("JACKDAW-ERROR", failure)
@@ -583,6 +695,7 @@ struct CaptureScreen: View {
                         saved: String? = nil, onQueued: (() -> Void)? = nil) {
         model.submit(file: url, kind: kind, format: format, context: context) { failure in
             if let failure {
+                lastShot = nil
                 errorTitle = "Not queued for signing"
                 error = "Saving it to the signing queue failed (\(failure.localizedDescription)). The capture is kept on this iPhone and Jackdaw will try again."
             } else if let onQueued {
@@ -893,14 +1006,20 @@ private struct ZoomStops: View {
     let camera: CameraController
     let orientation: DeviceOrientation
     let select: (Double) -> Void
+    /// Dragging along the stops zooms smoothly, like a dial: left zooms in. `true` at the end.
+    let scrub: (Double, Bool) -> Void
+    @State private var scrubStart: Double?
 
     private var lenses: [CameraController.Lens] { camera.lenses }
     private var zoom: Double { camera.zoom }
+    /// The main lens's focal length times the zoom against it.
+    private var millimetres: Double { (lenses.first { $0.factor == 1 }?.millimetres ?? 0) * zoom }
 
     var body: some View {
         let stops = ZoomPlanner.stops(lenses.map(\.zoomLens))
         // The stop in use: the largest at or below the zoom.
         let active = stops.last { $0 <= zoom * 1.002 } ?? stops.first
+        VStack(spacing: 2) {
         HStack(spacing: 10) {
             ForEach(stops, id: \.self) { stop in
                 let on = stop == active
@@ -914,13 +1033,54 @@ private struct ZoomStops: View {
                         .frame(width: 44, height: 44)
                 }
                 .accessibilityLabel(Self.describe(stop, lenses: lenses))
-                .accessibilityValue(on ? "Zoom \(ZoomPlanner.label(zoom))×" : "")
+                .accessibilityValue(on ? "Zoom \(ZoomPlanner.label(zoom))×, \(FocalLength.label(millimetres))" : "")
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
+            // The focal length photographers compare lenses by, for the framing now.
+            if millimetres > 0 {
+                Text(FocalLength.label(millimetres))
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundStyle(Theme.secondary)
+                    .contentTransition(.numericText())
+                    .accessibilityHidden(true)
+            }
+        }
+        // While dragging, the zoom reads large above the stops: the drag is the dial.
+        .overlay(alignment: .top) {
+            if scrubStart != nil {
+                Text("\(ZoomPlanner.label(zoom))×  \(FocalLength.label(millimetres))")
+                    .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(Theme.primary)
+                    .padding(.horizontal, 14)
+                    .frame(height: 36)
+                    .glass(Capsule(), tint: Theme.ground)
+                    .offset(y: -48)
+                    .transition(.opacity)
+                    .allowsHitTesting(false)
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: scrubStart == nil)
+        .contentShape(Rectangle())
+        .simultaneousGesture(DragGesture(minimumDistance: 14).onChanged { value in
+            let start = scrubStart ?? zoom
+            scrubStart = start
+            scrub(scrubbed(from: start, by: value.translation.width), false)
+        }.onEnded { value in
+            let start = scrubStart ?? zoom
+            scrubStart = nil
+            scrub(scrubbed(from: start, by: value.translation.width), true)
+        })
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Zoom")
         .sensoryFeedback(.selection, trigger: stops.last { $0 <= zoom * 1.002 })
+    }
+
+    /// A doubling of zoom for every 90 points dragged, within the lenses' reach.
+    private func scrubbed(from start: Double, by distance: CGFloat) -> Double {
+        let widest = lenses.map(\.factor).min() ?? 1
+        let longest = lenses.map { $0.factor * $0.maxDigital }.max() ?? 1
+        return min(max(start * pow(2, Double(-distance) / 90), widest), min(longest, 25))
     }
 
     /// The stop in use is the pale of the eye; the others are glass.
@@ -1011,6 +1171,8 @@ private struct RoundTool: View {
     let symbol: String
     let label: String
     let caption: String
+    /// Pale when what it opens is on.
+    var on = false
     let action: () -> Void
 
     var body: some View {
@@ -1019,11 +1181,12 @@ private struct RoundTool: View {
                 Image(systemName: symbol).font(.system(size: 18, weight: .semibold))
                 Text(caption).font(.system(size: 9, weight: .bold, design: .monospaced))
             }
-            .foregroundStyle(Theme.primary)
+            .foregroundStyle(on ? Theme.eye : Theme.primary)
             .frame(width: 60, height: 60)
-            .glass(Circle(), interactive: true)
+            .modifier(RoundBacking(on: on))
         }
         .accessibilityLabel(label)
+        .accessibilityAddTraits(on ? .isSelected : [])
         .accessibilityShowsLargeContentViewer {
             Image(systemName: symbol)
             Text(label)
@@ -1031,15 +1194,35 @@ private struct RoundTool: View {
     }
 }
 
+/// Glass; when on, ringed in the eye's pale (a filled pale disc beside the shutter would
+/// compete with it).
+private struct RoundBacking: ViewModifier {
+    let on: Bool
+    func body(content: Content) -> some View {
+        content
+            .glass(Circle(), interactive: true)
+            .overlay { if on { Circle().strokeBorder(Theme.eye, lineWidth: 2) } }
+    }
+}
+
 private struct LibraryButton: View {
     let latest: EvidenceItem?
+    /// The photo just taken, before it is signed.
+    var shot: UIImage?
     let pending: Int
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             ZStack(alignment: .topTrailing) {
-                Thumbnail(item: latest)
+                Group {
+                    if let shot {
+                        Image(uiImage: shot).resizable().scaledToFill()
+                            .transition(.scale(scale: 0.6).combined(with: .opacity))
+                    } else {
+                        Thumbnail(item: latest)
+                    }
+                }
                     .frame(width: 52, height: 52)
                     .clipShape(RoundedRectangle(cornerRadius: 6))
                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.rim, lineWidth: 1))
@@ -1145,3 +1328,27 @@ private struct DiscreetCover: View {
             .accessibilityAction(.default, onReveal)
     }
 }
+
+#if DEBUG
+/// The stand-in camera's view (debug builds, `-JackdawFakeCamera`): dusk over a few blocks.
+private struct FakeScene: View {
+    var body: some View {
+        Canvas { context, size in
+            context.fill(Path(CGRect(origin: .zero, size: size)),
+                         with: .linearGradient(Gradient(colors: [Color(red: 0.16, green: 0.2, blue: 0.3),
+                                                                 Color(red: 0.86, green: 0.55, blue: 0.36)]),
+                                               startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
+            let blocks: [(CGFloat, CGFloat, CGFloat)] = [(0.08, 0.55, 0.31), (0.35, 0.45, 0.54), (0.58, 0.61, 0.73), (0.77, 0.5, 0.94)]
+            for (left, top, right) in blocks {
+                let rect = CGRect(x: size.width * left, y: size.height * top, width: size.width * (right - left), height: size.height)
+                context.fill(Path(rect), with: .color(Color(white: 0.06)))
+                for row in stride(from: rect.minY + 18, to: size.height - 20, by: 30) {
+                    for column in stride(from: rect.minX + 10, to: rect.maxX - 12, by: 18) {
+                        context.fill(Path(CGRect(x: column, y: row, width: 8, height: 12)), with: .color(Color(red: 0.6, green: 0.5, blue: 0.3)))
+                    }
+                }
+            }
+        }
+    }
+}
+#endif

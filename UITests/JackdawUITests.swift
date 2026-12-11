@@ -140,6 +140,51 @@ final class JackdawUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Start"].exists, "the first-run screen came back")
     }
 
+    /// Manual controls on the stand-in camera (the Simulator has none): a turned shutter
+    /// dial sets the speed by hand, the viewfinder says so, and AUTO hands it back.
+    func testManualShutterIsSetAndHandedBack() {
+        app.terminate()
+        app.launchArguments = ["-JackdawUITestReset", "-JackdawFakeCamera"]
+        app.launch()
+        let manual = app.buttons["Manual controls"]
+        XCTAssertTrue(manual.waitForExistence(timeout: 10), "no manual controls button")
+        manual.tap()
+        let chip = app.buttons["Shutter speed"]
+        XCTAssertTrue(chip.waitForExistence(timeout: 5), "the manual controls didn't open")
+        XCTAssertTrue((chip.value as? String ?? "").contains("automatic"))
+        chip.tap()
+        // The dial takes the strip's place; it names its control and says how it is set.
+        let dial = app.otherElements["Shutter speed"]
+        XCTAssertTrue(dial.waitForExistence(timeout: 5), "no shutter dial")
+        XCTAssertTrue((dial.value as? String ?? "").contains("automatic"))
+        // Drag across the tick row (the lower part of the dial), as a thumb would.
+        dial.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.75))
+            .press(forDuration: 0.05, thenDragTo: dial.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.75)))
+        XCTAssertTrue(eventually { (dial.value as? String ?? "").contains("set by hand") },
+                      "the dial didn't set a speed: \(dial.value as? String ?? "–"), frame \(dial.frame)")
+        snap("manual-shutter")
+        app.buttons["All controls"].tap()
+        XCTAssertTrue(eventually { (chip.value as? String ?? "").contains("set by hand") })
+        manual.tap()
+        let tag = app.buttons["Manual settings on"]
+        XCTAssertTrue(tag.waitForExistence(timeout: 5), "the viewfinder doesn't say a setting is manual")
+        tag.tap()
+        XCTAssertTrue(chip.waitForExistence(timeout: 5))
+        chip.tap()
+        app.buttons["Automatic shutter speed"].tap()
+        XCTAssertTrue(eventually { (dial.value as? String ?? "").contains("automatic") }, "AUTO didn't hand it back")
+    }
+
+    /// Polls `condition` until it holds or `timeout` passes.
+    func eventually(timeout: TimeInterval = 5, _ condition: () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end {
+            if condition() { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        return condition()
+    }
+
     func testGridOpensItems() {
         recordAudio(seconds: 2)
         openLibrary()

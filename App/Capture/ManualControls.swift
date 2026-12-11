@@ -1,0 +1,432 @@
+import JackdawCore
+import SwiftUI
+
+/// The camera's manual controls: focus, shutter, ISO, white balance and exposure
+/// compensation, each a chip that opens a dial. What is set by hand reads bright; what the
+/// camera chooses reads dim, live, so the photographer always sees the exposure.
+struct ManualPanel: View {
+    enum Control: String, CaseIterable, Identifiable {
+        case focus, shutter, iso, whiteBalance, bias
+        var id: String { rawValue }
+        var caption: String {
+            switch self {
+            case .focus: "Focus"
+            case .shutter: "Shutter"
+            case .iso: "ISO"
+            case .whiteBalance: "WB"
+            case .bias: "EV"
+            }
+        }
+        var name: String {
+            switch self {
+            case .focus: "Focus"
+            case .shutter: "Shutter speed"
+            case .iso: "ISO"
+            case .whiteBalance: "White balance"
+            case .bias: "Exposure compensation"
+            }
+        }
+    }
+
+    let camera: CameraController
+    @Binding var selected: Control?
+    /// The focus dial is moving: the viewfinder magnifies while it does.
+    @Binding var focusing: Bool
+
+    /// One band at a time: the strip of chips, or the open dial in its place.
+    var body: some View {
+        Group {
+            if let selected, let readout = camera.readout {
+                HStack(spacing: 4) {
+                    Button { self.selected = nil } label: {
+                        chipFace(selected, on: true).frame(width: 78)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("All controls")
+                    .accessibilityHint("Closes the \(selected.name.lowercased()) dial")
+                    dial(for: selected, readout: readout)
+                }
+                .transition(.opacity.combined(with: .scale(scale: 0.97)))
+            } else {
+                HStack(spacing: 2) {
+                    ForEach(Control.allCases) { chip($0) }
+                }
+                .transition(.opacity.combined(with: .scale(scale: 0.97)))
+            }
+        }
+        .padding(4)
+        .glass(Capsule(), tint: Theme.ground)
+        .animation(.snappy(duration: 0.26), value: selected)
+    }
+
+    // MARK: Chips
+
+    private func chip(_ control: Control) -> some View {
+        let manual = isManual(control)
+        return Button { selected = control } label: {
+            chipFace(control, on: false).frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.plain)
+        .disabled(!available(control))
+        .opacity(available(control) ? 1 : 0.4)
+        .accessibilityLabel(control.name)
+        .accessibilityValue("\(spokenValue(control)), \(manual ? "set by hand" : "automatic")")
+        .accessibilityHint(available(control) ? "" : "Shutter and ISO are both set by hand: there is no automatic exposure to adjust")
+        .accessibilityShowsLargeContentViewer { Text("\(control.caption) \(value(control))") }
+    }
+
+    private func chipFace(_ control: Control, on: Bool) -> some View {
+        VStack(spacing: 1) {
+            Text(control.caption)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(on ? Theme.onPale.opacity(0.7) : Theme.secondary)
+            valueText(control, on: on)
+                .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+        .frame(minHeight: 44)
+        .padding(.horizontal, 4)
+        .background { if on { Capsule().fill(Theme.eye) } }
+        .contentShape(Capsule())
+    }
+
+    /// Hand-set values plain; what the camera chooses marked "A", dimmer.
+    private func valueText(_ control: Control, on: Bool) -> Text {
+        let manual = isManual(control)
+        let color = on ? Theme.onPale : manual ? Theme.primary : Theme.secondary
+        let value = Text(value(control)).foregroundStyle(color)
+        guard !manual, control == .shutter || control == .iso else { return value }
+        return Text("A ").foregroundStyle(on ? Theme.onPale.opacity(0.55) : Theme.tertiary) + value
+    }
+
+    private func isManual(_ control: Control) -> Bool {
+        switch control {
+        case .focus: camera.manual.lensPosition != nil
+        case .shutter: camera.manual.shutter != nil
+        case .iso: camera.manual.iso != nil
+        case .whiteBalance: camera.manual.kelvin != nil
+        case .bias: camera.exposureBias != 0
+        }
+    }
+
+    private func available(_ control: Control) -> Bool {
+        guard let readout = camera.readout else { return false }
+        switch control {
+        case .focus: return readout.canFocusManually
+        case .shutter, .iso: return readout.canExposeManually
+        case .whiteBalance: return readout.canLockWhiteBalance
+        // Compensation moves the camera's own exposure, or in a priority mode the value that
+        // follows; with both set by hand there is nothing for it to move.
+        case .bias: return camera.manual.shutter == nil || camera.manual.iso == nil
+        }
+    }
+
+    /// The value set by hand, or the camera's own, live.
+    private func value(_ control: Control) -> String {
+        let r = camera.readout
+        switch control {
+        case .focus:
+            if let p = camera.manual.lensPosition { return Self.focusLabel(p) }
+            return "AF"
+        case .shutter:
+            return r.map { ManualExposure.shutterLabel($0.duration) } ?? "–"
+        case .iso:
+            return r.map { ManualExposure.isoLabel($0.iso) } ?? "–"
+        case .whiteBalance:
+            if let k = camera.manual.kelvin { return ManualExposure.kelvinLabel(k) }
+            return "AWB"
+        case .bias:
+            return camera.exposureBias == 0 ? "±0" : String(format: "%+.1f", camera.exposureBias)
+        }
+    }
+
+    private func spokenValue(_ control: Control) -> String {
+        switch control {
+        case .focus: camera.manual.lensPosition == nil ? "autofocus" : value(control)
+        case .whiteBalance: camera.manual.kelvin == nil ? "automatic white balance" : value(control)
+        default: value(control)
+        }
+    }
+
+    /// Labelled stops on the shutter and ISO dials.
+    static let majorShutters: Set<Double> = [1.0 / 8000, 1.0 / 1000, 1.0 / 125, 1.0 / 30, 1.0 / 4, 1.0]
+    static let majorISOs: Set<Double> = [50, 100, 200, 400, 800, 1600, 3200, 6400]
+
+    static func focusLabel(_ position: Float) -> String {
+        position >= 0.995 ? "∞" : String(format: "%.2f", position)
+    }
+
+    /// The hand-set values in a line, for the viewfinder tag: "1/20 · 5600K".
+    static func summary(_ camera: CameraController) -> String {
+        var parts: [String] = []
+        if let s = camera.manual.shutter { parts.append(ManualExposure.shutterLabel(s)) }
+        if let i = camera.manual.iso { parts.append("ISO \(ManualExposure.isoLabel(i))") }
+        if let p = camera.manual.lensPosition { parts.append("MF \(focusLabel(p))") }
+        if let k = camera.manual.kelvin { parts.append(ManualExposure.kelvinLabel(k)) }
+        guard !parts.isEmpty else { return "MANUAL" }
+        return parts.count > 2 ? parts.prefix(2).joined(separator: " · ") + " …" : parts.joined(separator: " · ")
+    }
+
+    // MARK: Dials
+
+    @ViewBuilder private func dial(for control: Control, readout: CameraReadout) -> some View {
+        switch control {
+        case .focus:
+            let steps = (0...100).map { Double($0) / 100 }
+            ScaleDial(name: control.name, values: steps,
+                      current: Double(camera.manual.lensPosition ?? readout.lensPosition),
+                      isAuto: camera.manual.lensPosition == nil,
+                      autoTitle: "AF",
+                      label: { Self.focusLabel(Float($0)) },
+                      major: { Int(($0 * 100).rounded()) % 10 == 0 },
+                      ends: ("camera.macro", "mountain.2"),
+                      moving: $focusing,
+                      set: { camera.setLensPosition($0.map(Float.init)) })
+        case .shutter:
+            let values = ManualExposure.values(ManualExposure.shutterSpeeds, within: readout.durations)
+            ScaleDial(name: control.name, values: values,
+                      current: camera.manual.shutter ?? readout.duration,
+                      isAuto: camera.manual.shutter == nil,
+                      label: ManualExposure.shutterLabel,
+                      major: { Self.majorShutters.contains($0) },
+                      set: { camera.setShutter($0) })
+        case .iso:
+            let values = ManualExposure.values(ManualExposure.isoValues, within: readout.isos)
+            ScaleDial(name: control.name, values: values,
+                      current: camera.manual.iso ?? readout.iso,
+                      isAuto: camera.manual.iso == nil,
+                      label: ManualExposure.isoLabel,
+                      major: { Self.majorISOs.contains($0) },
+                      set: { camera.setISO($0) })
+        case .whiteBalance:
+            ScaleDial(name: control.name, values: ManualExposure.kelvinValues,
+                      current: camera.manual.kelvin ?? readout.kelvin,
+                      isAuto: camera.manual.kelvin == nil,
+                      autoTitle: "AWB",
+                      label: ManualExposure.kelvinLabel,
+                      major: { Int($0) % 1000 == 0 },
+                      ends: ("lightbulb", "cloud.sun"),
+                      set: { camera.setWhiteBalance($0) })
+        case .bias:
+            let low = max(Double(camera.biasRange.lowerBound), -3), high = min(Double(camera.biasRange.upperBound), 3)
+            let values = stride(from: (low * 3).rounded(.up), through: (high * 3).rounded(.down), by: 1).map { $0 / 3 }
+            ScaleDial(name: control.name, values: values,
+                      current: Double(camera.exposureBias),
+                      isAuto: camera.exposureBias == 0,
+                      autoTitle: "±0",
+                      label: { $0 == 0 ? "±0" : String(format: "%+.1f", $0) },
+                      major: { abs($0 - $0.rounded()) < 0.01 },
+                      set: { camera.setExposureBias(Float($0 ?? 0)) })
+        }
+    }
+}
+
+/// A scale of stops that scrolls under a fixed index, with the system's own momentum and a
+/// click at every stop a finger moves it past. The value under the index is applied as it
+/// passes; while automatic, the dial follows the camera. AUTO hands the setting back.
+struct ScaleDial: View {
+    let name: String
+    let values: [Double]
+    /// The value in use now (set by hand, or the camera's own).
+    let current: Double
+    let isAuto: Bool
+    var autoTitle = "AUTO"
+    let label: (Double) -> String
+    let major: (Double) -> Bool
+    /// Symbols at the dial's two ends (near and far, warm and cool).
+    var ends: (String, String)?
+    var moving: Binding<Bool>?
+    /// A value to hold, or nil for automatic.
+    let set: (Double?) -> Void
+
+    @State private var position: Int?
+    /// A finger is on the dial, or it is still gliding from one: only then do its changes
+    /// count, so following the camera never sets anything by hand.
+    @State private var scrolling = false
+    private static let pitch: CGFloat = 12
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if let ends {
+                Image(systemName: ends.0).font(.system(size: 12)).foregroundStyle(Theme.secondary).accessibilityHidden(true)
+            }
+            VStack(spacing: 2) {
+                Text(readoutText)
+                    .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(isAuto ? Theme.secondary : Theme.primary)
+                    .contentTransition(.numericText())
+                    .frame(height: 18)
+                GeometryReader { proxy in
+                    ZStack {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            LazyHStack(spacing: 0) {
+                                ForEach(values.indices, id: \.self) { index in
+                                    tick(index).frame(width: Self.pitch).id(index)
+                                }
+                            }
+                            .scrollTargetLayout()
+                        }
+                        .contentMargins(.horizontal, proxy.size.width / 2 - Self.pitch / 2, for: .scrollContent)
+                        .scrollTargetBehavior(.viewAligned)
+                        .scrollPosition(id: $position, anchor: .center)
+                        .onScrollPhaseChange { _, phase in
+                            scrolling = phase == .interacting || phase == .decelerating
+                            moving?.wrappedValue = scrolling
+                        }
+                        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.15),
+                                                     .init(color: .black, location: 0.85), .init(color: .clear, location: 1)],
+                                             startPoint: .leading, endPoint: .trailing))
+                        // The index.
+                        Capsule().fill(Theme.eye).frame(width: 2, height: 20)
+                            .frame(maxHeight: .infinity, alignment: .top)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .frame(height: 34)
+            }
+            // The ticks run far past the visible dial; their union would make the dial's
+            // accessibility frame wider than the screen. One element laid exactly over what
+            // shows stands for the dial.
+            .accessibilityHidden(true)
+            .overlay {
+                Color.clear
+                    .allowsHitTesting(false)
+                    .accessibilityElement()
+                    .accessibilityLabel(name)
+                    .accessibilityValue("\(label(shownValue)), \(isAuto ? "automatic" : "set by hand")")
+                    .accessibilityAdjustableAction { direction in
+                        let now = position ?? ManualExposure.nearest(current, in: values)
+                        let next = direction == .increment ? min(now + 1, values.count - 1) : max(now - 1, 0)
+                        position = next
+                        set(values[next])
+                    }
+            }
+            if let ends {
+                Image(systemName: ends.1).font(.system(size: 12)).foregroundStyle(Theme.secondary).accessibilityHidden(true)
+            }
+            Button {
+                set(nil)
+                UISelectionFeedbackGenerator().selectionChanged()
+            } label: {
+                Text(autoTitle)
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundStyle(isAuto ? Theme.onPale : Theme.primary)
+                    .padding(.horizontal, 8)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .background { if isAuto { Capsule().fill(Theme.eye) } }
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Automatic \(name.lowercased())")
+            .accessibilityAddTraits(isAuto ? .isSelected : [])
+        }
+        .sensoryFeedback(.selection, trigger: position) { _, _ in scrolling }
+        .onAppear { position = ManualExposure.nearest(current, in: values) }
+        // Automatic: the dial follows the camera, without setting anything.
+        .onChange(of: current) { _, now in
+            guard isAuto, !scrolling else { return }
+            let index = ManualExposure.nearest(now, in: values)
+            if index != position { position = index }
+        }
+        .onChange(of: position) { _, index in
+            guard scrolling, let index, values.indices.contains(index) else { return }
+            set(values[index])
+        }
+    }
+
+    private var shownValue: Double {
+        isAuto ? current : position.map { values[$0] } ?? current
+    }
+
+    private var readoutText: String {
+        isAuto && autoTitle == "AUTO" ? "A \(label(current))" : label(shownValue)
+    }
+
+    private func tick(_ index: Int) -> some View {
+        let big = major(values[index])
+        return VStack(spacing: 2) {
+            Rectangle()
+                .fill(big ? Theme.primary : Theme.tertiary)
+                .frame(width: 1, height: big ? 14 : 8)
+            Text(big ? label(values[index]) : " ")
+                .font(.system(size: 9, weight: .medium, design: .monospaced))
+                .foregroundStyle(Theme.secondary)
+                .fixedSize()
+                .frame(width: Self.pitch)
+        }
+        .frame(height: 34, alignment: .top)
+    }
+}
+
+/// A small live histogram on glass, with clipped highlights and shadows marked at its ends.
+struct HistogramView: View {
+    let camera: CameraController
+    private var histogram: FrameAnalysis.Histogram { camera.histogram }
+
+    var body: some View {
+        Canvas { context, size in
+            let bins = histogram.bins
+            guard let top = bins.max(), top > 0 else { return }
+            var path = Path()
+            path.move(to: CGPoint(x: 0, y: size.height))
+            for (i, value) in bins.enumerated() {
+                let x = size.width * CGFloat(i) / CGFloat(max(bins.count - 1, 1))
+                // Square root, so a dark or bright scene still shows its shape.
+                let y = size.height * (1 - CGFloat((value / top).squareRoot()))
+                path.addLine(to: CGPoint(x: x, y: y))
+            }
+            path.addLine(to: CGPoint(x: size.width, y: size.height))
+            path.closeSubpath()
+            context.fill(path, with: .color(Theme.primary.opacity(0.75)))
+            if histogram.clippedHighlights > 0.01 {
+                context.fill(Path(CGRect(x: size.width - 3, y: 0, width: 3, height: size.height)), with: .color(Theme.attention))
+            }
+            if histogram.clippedShadows > 0.01 {
+                context.fill(Path(CGRect(x: 0, y: 0, width: 3, height: size.height)), with: .color(Theme.attention))
+            }
+        }
+        .frame(width: 96, height: 36)
+        .padding(6)
+        .glass(RoundedRectangle(cornerRadius: 10, style: .continuous), tint: Theme.ground)
+        .accessibilityElement()
+        .accessibilityLabel("Histogram")
+        .accessibilityValue(clippingDescription)
+    }
+
+    private var clippingDescription: String {
+        switch (histogram.clippedHighlights > 0.01, histogram.clippedShadows > 0.01) {
+        case (true, true): "Highlights and shadows clipped"
+        case (true, false): "Highlights clipped"
+        case (false, true): "Shadows clipped"
+        default: "Nothing clipped"
+        }
+    }
+}
+
+/// Focus peaking: amber where the frame's edges are sharp, drawn over the viewfinder at the
+/// preview's own fill.
+struct PeakingOverlay: View {
+    let camera: CameraController
+
+    var body: some View {
+        Canvas { context, size in
+            guard let grid = camera.peaking, grid.columns > 0, grid.rows > 0 else { return }
+            // The preview fills the view, cropping the frame's longer side: do the same.
+            let scale = max(size.width / CGFloat(grid.columns), size.height / CGFloat(grid.rows))
+            let originX = (size.width - CGFloat(grid.columns) * scale) / 2
+            let originY = (size.height - CGFloat(grid.rows) * scale) / 2
+            var path = Path()
+            for row in 0..<grid.rows {
+                for column in 0..<grid.columns where grid.mask[row * grid.columns + column] != 0 {
+                    path.addRect(CGRect(x: originX + CGFloat(column) * scale + scale * 0.25,
+                                        y: originY + CGFloat(row) * scale + scale * 0.25,
+                                        width: scale * 0.5, height: scale * 0.5))
+                }
+            }
+            context.fill(path, with: .color(Theme.attention))
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
