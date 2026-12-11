@@ -43,6 +43,21 @@ struct PanicWipeTests {
         #expect(!PINLock().isEnabled)
     }
 
+    @Test("A check derives two hashes whether or not a second PIN is set")
+    func pinCheckCostHidesSecondPIN() {
+        let unlock = PINLock.hash("4821", rounds: 1_000)
+        for lock in [PINLock(unlock: unlock), PINLock(unlock: unlock, duress: PINLock.hash("0000", rounds: 1_000))] {
+            for pin in ["4821", "0000", "1234"] {
+                var rounds: [Int] = []
+                _ = lock.check(pin) { pin, hash in rounds.append(hash.rounds); return PINLock.matches(pin, hash) }
+                // Two derivations of the same cost: the time taken can't tell the locks apart.
+                #expect(rounds == [1_000, 1_000], "\(lock.duress == nil ? "without" : "with") a second PIN, \(pin)")
+            }
+        }
+        // The stand-in never opens anything.
+        #expect(PINLock(unlock: unlock).check("0000") == .wrong)
+    }
+
     @Test("Wrong PINs: free tries, then a wait that grows; a clock set back doesn't shorten it")
     func throttle() {
         let now = Date(timeIntervalSince1970: 1_000_000)
