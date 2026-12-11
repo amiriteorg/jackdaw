@@ -58,8 +58,9 @@ final class CameraController {
     private var recordingLensIndex: Int?
     /// A physical lens change is under way; the viewfinder is blurred over it.
     private(set) var switchingLens = false
-    /// The latest pinch zoom asked for during a lens change, applied once it is done.
-    private var pendingPinch: Double?
+    /// The latest zoom asked for during a lens change, applied once it is done; `final` when
+    /// it came from the end of a pinch or a tapped stop, so it may still move to the best lens.
+    private var pendingPinch: (zoom: Double, final: Bool)?
     /// Zoom against the main lens (0.5 … 20): the lens's own factor times its digital zoom.
     private(set) var zoom: Double = 1
     /// How the next photo or recording is turned, in degrees (90 = portrait for the back
@@ -229,7 +230,8 @@ final class CameraController {
         let range = ZoomPlanner.range(all)
         if switchingLens {
             zoom = Self.clamp(wanted, range)
-            pendingPinch = zoom
+            // A pinch step doesn't replace a final zoom still waiting.
+            if pendingPinch?.final != true { pendingPinch = (zoom, false) }
             return
         }
         if !isRecording, let request = lastRequest {
@@ -265,9 +267,14 @@ final class CameraController {
         try? await Task.sleep(for: .milliseconds(150))
         switchingLens = false
         // Catch up with a pinch that went on during the change; it may cross another lens.
+        // A final one (the pinch ended, or a stop was tapped) settles on the best lens.
         if let pending = pendingPinch {
             pendingPinch = nil
-            pinch(to: pending)
+            if pending.final {
+                await setZoom(pending.zoom, final: true, forVideo: forVideo, video: video)
+            } else {
+                pinch(to: pending.zoom)
+            }
         }
     }
 
@@ -284,7 +291,7 @@ final class CameraController {
             return
         }
         if switchingLens {
-            pendingPinch = wanted
+            pendingPinch = (wanted, final)
             return
         }
         guard let current = currentLens else { return }
