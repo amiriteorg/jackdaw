@@ -80,7 +80,9 @@ public struct EvidenceIngestor: Sendable {
             try await store.advanceSequence(to: link.number, sha256: sha)
             try? FileManager.default.removeItem(at: unsignedFile)
             // Return the record as stored, so callers see exactly what is on disk.
-            return try await store.item(id: id) ?? item
+            // Saved and signed: a failed re-read must not take the catch below, which
+            // deletes the folder holding the only signed copy.
+            return (try? await store.item(id: id)) ?? item
         } catch {
             try? FileManager.default.removeItem(at: dir)
             throw error
@@ -137,7 +139,9 @@ public struct EvidenceIngestor: Sendable {
             )
             try await store.save(item)
             try? FileManager.default.removeItem(at: unsignedFile)
-            return try await store.item(id: id) ?? item
+            // Saved and signed: a failed re-read must not take the catch below, which
+            // deletes the folder holding the only signed copy.
+            return (try? await store.item(id: id)) ?? item
         } catch {
             try? FileManager.default.removeItem(at: dir)
             throw error
