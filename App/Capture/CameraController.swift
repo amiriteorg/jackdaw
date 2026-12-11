@@ -53,7 +53,13 @@ final class CameraController {
     /// The video pipeline is recording Apple Log (flat, ungraded).
     private(set) var logActive = false
     private(set) var lenses: [Lens] = []
-    private(set) var currentLensID: String?
+    private(set) var currentLensID: String? {
+        didSet {
+            // The same lens position focuses at another distance on another lens: hand
+            // focus back rather than silently focus somewhere else.
+            if currentLensID != oldValue, oldValue != nil, manual.lensPosition != nil { setLensPosition(nil) }
+        }
+    }
     /// Set while the virtual multi-lens camera is in use (JPEG photos and video).
     private(set) var virtualZoom: VirtualZoom?
     /// The virtual camera's lenses (their ids), widest first.
@@ -658,8 +664,10 @@ final class FrameAnalyser: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
 
 enum CameraError: LocalizedError {
     case notStreaming
+    case rejected(String)
     var errorDescription: String? {
         switch self {
+        case .rejected(let reason): "The camera refused this photo's settings (\(reason)). Try JPEG, or zoom back to a lens."
         case .notStreaming: "The camera isn't delivering frames. Restarting it didn't help; close Jackdaw and open it again. If it happens with ProRes, try HEVC."
         }
     }
@@ -856,11 +864,17 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
             session.commitConfiguration()
         }
 
+        // Adding an input or changing the preset resets the frame rate; set it again now
+        // the configuration is committed.
+        if forVideo, (try? camera.lockForConfiguration()) != nil {
+            setFrameDuration(camera)
+            camera.unlockForConfiguration()
+        }
         resetFocus(camera)
         configuredForVideo = forVideo
         configuredOptions = (video, appleLog, frameRate)
         if !session.isRunning { session.startRunning() }
-        if !forVideo { preparePhotoSettings() }
+        if !forVideo { preparePhotoSettings(raw: rawPhotos) }
 
         // Some ProRes configurations are accepted but never stream. Never leave the user
         // with a camera that can't record: fall back to HEVC and say so.
@@ -937,15 +951,13 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
             if !session.outputs.contains(photoOutput), session.canAddOutput(photoOutput) { session.addOutput(photoOutput) }
             photoOutput.maxPhotoQualityPrioritization = .quality
             if photoOutput.isAutoDeferredPhotoDeliverySupported { photoOutput.isAutoDeferredPhotoDeliveryEnabled = false }
-            // The shutter takes the frame of the moment it was pressed (still one exposure,
-            // from the frames the camera already holds), and the next shot can start before
-            // the last one is saved.
-            if photoOutput.isZeroShutterLagSupported { photoOutput.isZeroShutterLagEnabled = true }
-            if photoOutput.isResponsiveCaptureSupported { photoOutput.isResponsiveCaptureEnabled = true }
-            if !session.outputs.contains(analysisOutput), session.canAddOutput(analysisOutput) {
+            // The histogram and peaking read the brightness plane, so only with a format that
+            // has one. (With the photo preset the buffers are preview-sized already.)
+            if !session.outputs.contains(analysisOutput),
+               analysisOutput.availableVideoPixelFormatTypes.contains(kCVPixelFormatType_420YpCbCr8BiPlanarFullRange),
+               session.canAddOutput(analysisOutput) {
                 analysisOutput.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange]
                 analysisOutput.alwaysDiscardsLateVideoFrames = true
-                analysisOutput.deliversPreviewSizedOutputBuffers = true
                 analysisOutput.setSampleBufferDelegate(analyser, queue: analysisQueue)
                 session.addOutput(analysisOutput)
             }
@@ -1157,27 +1169,54 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
         defer { device.unlockForConfiguration() }
         let format = device.activeFormat
         if let exposure = manualApply.exposure, device.isExposureModeSupported(.custom) {
-            let duration = min(max(exposure.duration, format.minExposureDuration.seconds), format.maxExposureDuration.seconds)
+            // Clamped as times, not seconds: a rounded double can land a nanosecond outside
+            // the range, which throws. In video the shutter stays within one frame, so a long
+            // exposure can't drag the frame rate down.
+            var longest = format.maxExposureDuration
+            if configuredForVideo == true { longest = CMTimeMinimum(longest, CMTime(value: 1, timescale: CMTimeScale(frameRate))) }
+            let wanted = CMTime(seconds: exposure.duration, preferredTimescale: 1_000_000_000)
+            let duration = CMTimeMaximum(format.minExposureDuration, CMTimeMinimum(longest, wanted))
             let iso = min(max(Float(exposure.iso), format.minISO), format.maxISO)
-            device.setExposureModeCustom(duration: CMTime(seconds: duration, preferredTimescale: 1_000_000_000), iso: iso)
+            // A longer exposure than the frame lengthens the frame, and a shorter one doesn't
+            // shorten it again: put the frame back first.
+            restoreFrameDuration(device)
+            device.setExposureModeCustom(duration: duration, iso: iso)
         } else if device.exposureMode == .custom {
             let mode: AVCaptureDevice.ExposureMode = userFocus.locked ? .autoExpose : .continuousAutoExposure
             if device.isExposureModeSupported(mode) { device.exposureMode = mode }
+            restoreFrameDuration(device)
         }
         if let position = manualApply.lensPosition, device.isLockingFocusWithCustomLensPositionSupported {
             device.setFocusModeLocked(lensPosition: min(max(position, 0), 1))
         } else if device.focusMode == .locked, !userFocus.locked, device.isFocusModeSupported(.continuousAutoFocus) {
             device.focusMode = .continuousAutoFocus
         }
-        if let kelvin = manualApply.kelvin, device.isWhiteBalanceModeSupported(.locked) {
-            var gains = device.deviceWhiteBalanceGains(for: .init(temperature: Float(kelvin), tint: 0))
-            let top = device.maxWhiteBalanceGain
-            gains.redGain = min(max(gains.redGain, 1), top)
-            gains.greenGain = min(max(gains.greenGain, 1), top)
-            gains.blueGain = min(max(gains.blueGain, 1), top)
+        if let kelvin = manualApply.kelvin, device.isLockingWhiteBalanceWithCustomDeviceGainsSupported,
+           let gains = Self.clamped(device.deviceWhiteBalanceGains(for: .init(temperature: Float(kelvin), tint: 0)), device) {
             device.setWhiteBalanceModeLocked(with: gains)
         } else if device.whiteBalanceMode == .locked, device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
             device.whiteBalanceMode = .continuousAutoWhiteBalance
+        }
+    }
+
+    /// Each gain within 1…max, or nil if any isn't a number (the setters throw on either).
+    private static func clamped(_ gains: AVCaptureDevice.WhiteBalanceGains, _ device: AVCaptureDevice) -> AVCaptureDevice.WhiteBalanceGains? {
+        guard gains.redGain.isFinite, gains.greenGain.isFinite, gains.blueGain.isFinite else { return nil }
+        let top = device.maxWhiteBalanceGain
+        var out = gains
+        out.redGain = min(max(gains.redGain, 1), top)
+        out.greenGain = min(max(gains.greenGain, 1), top)
+        out.blueGain = min(max(gains.blueGain, 1), top)
+        return out
+    }
+
+    /// The frame duration as configured: the chosen rate in video, the format's own in photo.
+    /// Call with the device locked.
+    private func restoreFrameDuration(_ device: AVCaptureDevice) {
+        if configuredForVideo == true {
+            setFrameDuration(device)
+        } else {
+            device.activeVideoMaxFrameDuration = .invalid
         }
     }
 
@@ -1188,15 +1227,20 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
                 guard let device = self.videoInput?.device else { return continuation.resume(returning: nil) }
                 let format = device.activeFormat
                 let lens = device.isVirtualDevice ? (device.activePrimaryConstituent ?? device) : device
-                let kelvin = Double(device.temperatureAndTintValues(for: device.deviceWhiteBalanceGains).temperature)
-                let low = format.minExposureDuration.seconds, high = format.maxExposureDuration.seconds
+                // Converting gains outside 1…max throws; clamp them first.
+                let kelvin = Self.clamped(device.deviceWhiteBalanceGains, device)
+                    .map { Double(device.temperatureAndTintValues(for: $0).temperature) } ?? .nan
+                // In video the shutter goes no longer than one frame.
+                var longest = format.maxExposureDuration
+                if self.configuredForVideo == true { longest = CMTimeMinimum(longest, CMTime(value: 1, timescale: CMTimeScale(self.frameRate))) }
+                let low = format.minExposureDuration.seconds, high = longest.seconds
                 continuation.resume(returning: CameraReadout(
                     duration: lens.exposureDuration.seconds, iso: Double(lens.iso), lensPosition: lens.lensPosition,
                     kelvin: kelvin.isFinite ? kelvin : 5500,
                     durations: low...max(low, high), isos: Double(format.minISO)...Double(max(format.minISO, format.maxISO)),
                     canFocusManually: device.isLockingFocusWithCustomLensPositionSupported,
                     canExposeManually: device.isExposureModeSupported(.custom),
-                    canLockWhiteBalance: device.isWhiteBalanceModeSupported(.locked)
+                    canLockWhiteBalance: device.isLockingWhiteBalanceWithCustomDeviceGainsSupported
                 ))
             }
         }
@@ -1208,13 +1252,38 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
         queue.async { self.analysisOutput.connection(with: .video)?.isEnabled = wants.any }
     }
 
-    /// Readies the photo pipeline for the next shot ahead of time, so the first press after
-    /// opening the camera isn't slower than the rest.
-    private func preparePhotoSettings() {
+    /// Readies the photo pipeline for the kind of shot coming next, built exactly as the
+    /// capture builds it, so the first press after opening the camera isn't slower.
+    private func preparePhotoSettings(raw: Bool) {
         guard photoOutput.connection(with: .video) != nil else { return }
-        var settings = [AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])]
-        if let raw = rawFormat { settings.append(AVCapturePhotoSettings(rawPixelFormatType: raw)) }
-        photoOutput.setPreparedPhotoSettingsArray(settings) { _, _ in }
+        photoOutput.setPreparedPhotoSettingsArray([photoSettings(raw: raw).settings]) { _, _ in }
+    }
+
+    /// The settings for one photo: Bayer RAW when asked for and available, otherwise JPEG;
+    /// both single-exposure (speed priority, which also makes manual exposure hold for the
+    /// photo), flash off, distortion correction off.
+    private func photoSettings(raw: Bool) -> (settings: AVCapturePhotoSettings, format: MediaFormat, described: [String: String]) {
+        var described: [String: String] = ["flash": "off"]
+        let settings: AVCapturePhotoSettings
+        let format: MediaFormat
+        if raw, let rawType = rawFormat {
+            settings = AVCapturePhotoSettings(rawPixelFormatType: rawType)
+            described["pipeline"] = "Bayer RAW sensor data, no computational processing"
+            format = .dng
+        } else {
+            settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
+            described["pipeline"] = "single-exposure JPEG, multi-frame fusion off"
+            format = .jpeg
+        }
+        // .speed skips multi-frame fusion (Deep Fusion, Smart HDR), so the image is one
+        // exposure; Bayer RAW requires it, and it keeps a manual exposure for the photo.
+        settings.photoQualityPrioritization = .speed
+        settings.flashMode = .off
+        if photoOutput.isContentAwareDistortionCorrectionSupported {
+            settings.isAutoContentAwareDistortionCorrectionEnabled = false
+            described["distortion_correction"] = "off"
+        }
+        return (settings, format, described)
     }
 
     private func resetFocus(_ device: AVCaptureDevice) {
@@ -1383,28 +1452,16 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
 
     func capturePhoto(raw: Bool, to url: URL, angle: CGFloat, completion: @escaping @Sendable (Result<(URL, MediaFormat, [String: String]), Error>) -> Void) {
         queue.async {
-            let settings: AVCapturePhotoSettings
+            // Bayer RAW needs the lens at 1x; zoomed in digitally, take a JPEG and say why.
+            let zoomed = (self.videoInput?.device.videoZoomFactor ?? 1) > 1.001
+            let built = self.photoSettings(raw: raw && !zoomed)
+            let settings = built.settings, format = built.format
             var described = self.describe(self.videoInput?.device)
+            if raw, zoomed, self.rawFormat != nil {
+                described["format_fallback"] = "RAW needs the lens unzoomed; captured JPEG at this digital zoom"
+            }
             described["orientation"] = self.orient(self.photoOutput.connection(with: .video), angle: angle)
-            described["flash"] = "off"
-            let format: MediaFormat
-            if raw, let rawType = self.rawFormat {
-                settings = AVCapturePhotoSettings(rawPixelFormatType: rawType)
-                described["pipeline"] = "Bayer RAW sensor data, no computational processing"
-                format = .dng
-            } else {
-                settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
-                // .speed skips multi-frame fusion (Deep Fusion, Smart HDR), so the
-                // image is closer to a single exposure.
-                settings.photoQualityPrioritization = .speed
-                described["pipeline"] = "single-exposure JPEG, multi-frame fusion off"
-                format = .jpeg
-            }
-            settings.flashMode = .off
-            if self.photoOutput.isContentAwareDistortionCorrectionSupported {
-                settings.isAutoContentAwareDistortionCorrectionEnabled = false
-                described["distortion_correction"] = "off"
-            }
+            described.merge(built.described) { _, new in new }
             // The name follows what is captured: RAW asked for on a camera without it is JPEG.
             let file = url.deletingPathExtension().appendingPathExtension(format.fileExtension)
             let handler = PhotoHandler(url: file, format: format, settings: described) { id, result in
@@ -1416,7 +1473,11 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
                 return
             }
             self.photoHandlers[settings.uniqueID] = handler
-            self.photoOutput.capturePhoto(with: settings, delegate: handler)
+            // The photo output throws for settings it rejects; turn that into an error.
+            if let exception = JDCatchException({ self.photoOutput.capturePhoto(with: settings, delegate: handler) }) {
+                self.photoHandlers[settings.uniqueID] = nil
+                completion(.failure(CameraError.rejected(exception.reason ?? exception.name.rawValue)))
+            }
         }
     }
 
