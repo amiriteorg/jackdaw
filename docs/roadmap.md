@@ -24,9 +24,21 @@ Done on `feat/camera-1.4`:
 - **Verify is offline:** remote manifests and OCSP off and every SDK request refused. Before, a file that pointed to its manifest on a server made the app fetch it.
 - **"A capture from this phone"** only when signed with this phone's own certificate. Before, any key could claim it by adding the capture label.
 - **Timestamp over HTTPS:** Sectigo by default (DigiCert has no HTTPS endpoint), plain-HTTP servers refused, and installs still on the old DigiCert address moved over.
+- **Smooth zoom across lenses:** JPEG photos and video use the multi-lens camera, so the zoom moves from lens to lens without a jump; lenses change only for zoom (never on their own for focus or light), the lens used is recorded, and one lens is held for a whole recording. RAW photos (Bayer RAW exists only on physical lenses) switch lens mid-pinch as the zoom crosses it, under a brief blur.
+
+Fixed after the December audit (code review of capture, library and security, then fixes with tests):
+- **Blur and pixelate** left a line of text readable (six rows of blocks across a number plate); now at most two rows, and the preview matches the saved copy.
+- **"A capture from this phone"** compared only the certificate's serial number, which anyone can copy; it now compares the key that made the signature (and survives a reissued certificate).
+- **A lock-screen capture that changed before signing** showed INTACT; now CHANGED BEFORE SIGNING, and captures signed later say when.
+- **Exports** carried the phone's current certificate (a later real name on anonymous captures) and copies' original folder names; now each file's own signing chain, no folder trail, plus `proof.csv`, key fingerprints and plain steps.
+- **Sequence counter** restarted at 1 when its record couldn't be read, and a crash during signing could sign a capture twice or delete it; fixed.
+- **Library and security:** wipe races (copies or exports written back after a wipe), identifying settings in backups and not reset, a library that stayed unlocked, non-ASCII PIN digits, PIN timing that revealed a second PIN, VoiceOver clearing everything in one tap, the link cleaner missing some highlighted-text fragments, search missing photo text.
+- **Capture:** failed queueing reported as saved, lock-screen photos labelled RAW but JPEG, stale settings after a ProRes fallback, "AAC" signed for silent video, partial recordings losing their settings, pre-roll files signed as recordings, failed resumes after interruptions, late video markers, wrong messages with the camera denied.
+- **New:** capture into a chosen folder, optional screen flash, a confirmation and VoiceOver announcement for every capture, a first-run screen, sharing advice, large content viewer on the viewfinder.
 
 Still to do:
-- **Smooth zoom across lenses:** JPEG photos and video use the multi-lens camera, so the zoom moves from lens to lens without a jump; lenses change only for zoom (never on their own for focus or light), the lens used is recorded, and one lens is held for a whole recording. RAW photos (Bayer RAW exists only on physical lenses) switch lens mid-pinch as the zoom crosses it, under a brief blur. Still to do: a zoom dial on the stops.
+- **Zoom dial on the stops.**
+- **Lock-screen camera:** it shoots JPEG through the multi-lens camera; decide whether it should take RAW on a single lens again.
 - **Pro controls, in the spirit of dedicated pro camera apps (not copying one):** manual focus with focus peaking, live histogram, zebras, shutter and ISO dials, a visible exposure slider next to the focus box, and the RAW / JPEG / HEIC choice in one tap.
 - **Bystander protection:** an optional mode that saves a face-blurred, separately signed copy with each photo, and masks faces in the viewfinder; faces in video blurred into a signed copy.
 
@@ -44,7 +56,7 @@ Still to do:
 - Trimmed video uses passthrough export and may keep the cut part hidden behind an edit list; re-encode or check the sample tables.
 - Some c2pa results marked invalid are read as valid when the old status list is empty.
 - With location off, true-north attitude and heading can narrow down where a capture was made; record magnetic data only.
-- Smaller: Live Activity stays up in discreet mode; Verify decodes a whole image before its size check; the sequence counter can restart or repeat after a crash; a blocked timestamp isn't shown; the app's transitive packages aren't pinned.
+- Smaller: Live Activity stays up in discreet mode; Verify decodes a whole image before its size check; a blocked timestamp isn't shown; the app's transitive packages aren't pinned.
 
 ## Release 1.5 — Consumer Mode, PDF Proof Dossiers, Voice Redaction & Encrypted Backup
 - **Dual-mode workspace:** Everyday Protection mode alongside Pro Investigator mode, with Condition Walkthrough presets (Move-In, Rental Car, Insurance Claim, Marketplace Sale).
@@ -53,7 +65,7 @@ Still to do:
 - **Decoy workspace, alternate icons & Darkh/encrypted export:** Second-PIN decoy vault mode, additional neutral alternate icons, `darkh-case/v1` export manifest, and passphrase-encrypted archive export (`.jackdawenc`).
 
 ## Later
-- **Proof bundles (ProofMode-style, offline):** a readable summary (`proof.json` and `proof.csv`) of every hash, time, sensor and location reading beside each file, a detached signature by the same key, whole-case export and a "verify this bundle" screen. No network notarisation beyond the RFC 3161 timestamp.
+- **Proof bundles (ProofMode-style, offline):** `proof.csv` is in exports since 1.4; still to do: `proof.json` with every sensor reading beside each file, a detached signature by the same key, whole-case export and a "verify this bundle" screen. No network notarisation beyond the RFC 3161 timestamp.
 - **Investigation tools, all offline:** a timeline of captures across the library, side-by-side comparison of two photos, measuring with LiDAR on phones that have it, and object removal (content-aware fill) once it can be done on device.
 - **Trusted signer certificate:** Enrol the Secure Enclave key with a CA on the C2PA trust list (`CertificateManager.createCSR`), so validators show the signer as trusted.
 - **External microphones & safety track:** Input selection with a `-12 dB` safety track.
