@@ -598,9 +598,17 @@ struct CaptureScreen: View {
         if on {
             savedBrightness = UIScreen.main.brightness
             UIScreen.main.brightness = 0
-        } else if let saved = savedBrightness {
-            UIScreen.main.brightness = saved
-            savedBrightness = nil
+            // Discreet means nothing on the Lock Screen or in the Dynamic Island either.
+            liveActivity.end()
+        } else {
+            if let saved = savedBrightness {
+                UIScreen.main.brightness = saved
+                savedBrightness = nil
+            }
+            if busy, model.settings.liveActivity, mode != .photo {
+                liveActivity.start(mode: mode == .video ? "Video" : "Audio", at: recordingStart ?? Date())
+                liveActivity.update(markers: markers.count)
+            }
         }
     }
 
