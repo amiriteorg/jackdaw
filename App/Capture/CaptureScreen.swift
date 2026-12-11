@@ -1074,7 +1074,7 @@ private struct DiscreetCover: View {
             .ignoresSafeArea()
             .overlay(alignment: .top) {
                 HStack(spacing: 6) {
-                    Circle().fill(.red.opacity(0.5)).frame(width: 5, height: 5)
+                    Circle().fill(Theme.live.opacity(0.5)).frame(width: 5, height: 5)
                     if let since {
                         TimelineView(.periodic(from: since, by: 1)) { context in
                             Text(CaptureScreen.clock(context.date.timeIntervalSince(since)))
