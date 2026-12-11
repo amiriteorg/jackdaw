@@ -503,7 +503,7 @@ struct CaptureScreen: View {
 
     @ViewBuilder private var leftSlot: some View {
         if busy && mode != .photo {
-            RoundTool(symbol: "flag.fill", label: "Mark", caption: "MARK") { dropMarker() }.upright(orientation)
+            RoundTool(symbol: "flag.fill", label: "Mark", caption: "MARK", orientation: orientation) { dropMarker() }
         } else {
             LibraryButton(latest: model.appLock.needsPIN ? nil : model.items.first,
                           shot: model.appLock.needsPIN ? nil : lastShot,
@@ -516,16 +516,15 @@ struct CaptureScreen: View {
 
     @ViewBuilder private var rightSlot: some View {
         if busy && mode != .photo {
-            RoundTool(symbol: "eye.slash.fill", label: "Discreet mode", caption: "DARK") { setDiscreet(true) }.upright(orientation)
+            RoundTool(symbol: "eye.slash.fill", label: "Discreet mode", caption: "DARK", orientation: orientation) { setDiscreet(true) }
         } else if mode != .audio, !busy, camera.state == .ready {
             RoundTool(symbol: "dial.medium", label: "Manual controls", caption: "MANUAL",
-                      on: showManual || !camera.manual.isEmpty) {
+                      on: showManual || !camera.manual.isEmpty, orientation: orientation) {
                 withAnimation(.snappy(duration: 0.28)) {
                     showManual.toggle()
                     if !showManual { manualControl = nil }
                 }
             }
-            .upright(orientation)
         } else {
             Color.clear
         }
@@ -1027,9 +1026,11 @@ private struct ZoomStops: View {
                     Text(on ? ZoomPlanner.label(zoom) + "×" : ZoomPlanner.label(stop))
                         .font(.system(size: 12, weight: .semibold, design: .monospaced))
                         .foregroundStyle(on ? Theme.onPale : Theme.primary)
+                        // Only the label turns: animating a turn of Liquid Glass makes it
+                        // balloon mid-turn.
+                        .upright(orientation)
                         .frame(width: 40, height: 40)
                         .modifier(StopBacking(on: on))
-                        .upright(orientation)
                         .frame(width: 44, height: 44)
                 }
                 .accessibilityLabel(Self.describe(stop, lenses: lenses))
@@ -1173,6 +1174,9 @@ private struct RoundTool: View {
     let caption: String
     /// Pale when what it opens is on.
     var on = false
+    /// The icon and caption turn with the phone; the glass behind them doesn't (animating a
+    /// turn of Liquid Glass makes it balloon mid-turn).
+    let orientation: DeviceOrientation
     let action: () -> Void
 
     var body: some View {
@@ -1182,6 +1186,7 @@ private struct RoundTool: View {
                 Text(caption).font(.system(size: 9, weight: .bold, design: .monospaced))
             }
             .foregroundStyle(on ? Theme.eye : Theme.primary)
+            .upright(orientation)
             .frame(width: 60, height: 60)
             .modifier(RoundBacking(on: on))
         }
