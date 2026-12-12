@@ -262,7 +262,7 @@ struct ScaleDial: View {
                         ScrollView(.horizontal, showsIndicators: false) {
                             LazyHStack(spacing: 0) {
                                 ForEach(values.indices, id: \.self) { index in
-                                    tick(index).frame(width: Self.pitch).id(index)
+                                    tick(index, width: proxy.size.width).frame(width: Self.pitch).id(index)
                                 }
                             }
                             .scrollTargetLayout()
@@ -343,7 +343,9 @@ struct ScaleDial: View {
         isAuto && autoTitle == "AUTO" ? "A \(label(current))" : label(shownValue)
     }
 
-    private func tick(_ index: Int) -> some View {
+    /// A tick, labelled at a major stop. Labels give way under the index, where the readout
+    /// above already shows the value, and fade before the dial's ends cut them.
+    private func tick(_ index: Int, width: CGFloat) -> some View {
         let big = major(values[index])
         return VStack(spacing: 2) {
             Rectangle()
@@ -354,6 +356,11 @@ struct ScaleDial: View {
                 .foregroundStyle(Theme.secondary)
                 .fixedSize()
                 .frame(width: Self.pitch)
+                .visualEffect { content, proxy in
+                    let x = proxy.frame(in: .scrollView).midX
+                    let fromIndex = abs(x - width / 2), fromEnd = min(x, width - x)
+                    return content.opacity(min(max((fromIndex - 14) / 14, 0), 1) * min(max((fromEnd - 16) / 16, 0), 1))
+                }
         }
         .frame(height: 34, alignment: .top)
     }
