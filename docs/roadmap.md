@@ -2,6 +2,14 @@
 
 Planned releases translating the Jackdaw investigative blueprint into iOS-native, zero-telemetry releases.
 
+## Release 1.6
+**Viewfinder aids:**
+- **Frame guides:** 9:16, 4:5, 1:1 or 2.39:1 outlines on the picture, chosen per mode from the format menu and kept; they turn with the phone. Outlines only: the capture is never cropped.
+- **False colour:** a switch in the manual controls (photo mode, off by default) colours brightness bands (red clipped, amber about to clip, green mid grey), with a legend on a black-to-white ramp; it gives way to peaking while focusing.
+- **Lens smudge check (iOS 26+):** Vision checks a viewfinder frame when the photo camera opens and at most every 10 s after; above the threshold a brief amber hint says "Lens may be smudged — wipe it". The latest score, when and on which lens are signed with each photo or video. Nothing on iOS 18–25.
+- **Re-take a view:** an earlier photo (from the format menu, or "Re-take this view" in a photo's details) over the viewfinder, with opacity and edges only, to shoot the same framing again (move-in, move-out). The new capture signs the SHA-256 of the one it matched; the overlay never reaches the file, and it is removed when the app locks or the photo is deleted.
+- **AirPods:** a stem click (AirPods Camera Control, iOS 26) arrives as the same capture event as the volume buttons; in discreet mode the system's capture sound in the AirPods is turned off.
+
 ## Release 1.2 — Environmental Provenance, Solar Geometry & Forensic Media Inspector
 - **Multi-sensor provenance sidecar (RFC 8785 JCS):** Optional barometric pressure (`CMAltimeter`), 6-axis optical attitude (pitch, roll, yaw), true/magnetic compass heading, and monotonic uptime signed into C2PA (`org.amirite.jackdaw.sensors`) and exported as `sensor-sidecar.json`.
 - **SunCalc solar geometry & shadow verifier:** Pure-Swift astronomical solar azimuth/altitude calculator, viewfinder solar compass HUD, and an interactive digital shadow protractor for verifying claimed time and coordinates (`±1.5°` tolerance).
