@@ -34,4 +34,19 @@ struct ZoomDialTests {
         #expect(dial.dragged(from: 1, by: -10_000) == 0.5)
         #expect(dial.position(of: 99) == 320)
     }
+
+    @Test("The Camera Control steps through the lenses exactly, in labels that all differ")
+    func controlStops() {
+        let stops = ZoomPlanner.controlStops(range: 0.5...15, marks: [0.5, 1, 2, 4])
+        #expect(stops == stops.sorted())
+        #expect(stops.first == 0.5 && stops.last == 15)
+        for mark in [0.5, 1, 2, 4] { #expect(stops.contains(mark), "\(mark)") }
+        #expect(Set(stops.map(ZoomPlanner.label)).count == stops.count)
+        #expect(stops.contains(0.7) && stops.contains(2.5) && stops.contains(6.5) && stops.contains(12))
+        // Fine where framing changes fast, coarse at the long end: a few dozen steps.
+        #expect((30...70).contains(stops.count))
+        // A range that starts between tenths (a lens at 0.52×) keeps its exact end.
+        let odd = ZoomPlanner.controlStops(range: 0.52...5, marks: [0.52, 1])
+        #expect(odd.first == 0.52 && odd.last == 5 && odd.contains(1))
+    }
 }

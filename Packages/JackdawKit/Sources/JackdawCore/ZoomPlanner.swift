@@ -77,6 +77,26 @@ public enum ZoomPlanner {
     }
 
     /// "0.5", "1", "2.6" — how the zoom is written on its button.
+    /// The zooms the Camera Control steps through, smallest first: each of `marks` (the
+    /// lenses and 2×) exactly, the ends of `range`, and between them tenths up to 3×, halves
+    /// up to 10× and whole steps above, so each step reads as a different label.
+    public static func controlStops(range: ClosedRange<Double>, marks: [Double]) -> [Double] {
+        var stops: [Double] = [range.lowerBound, range.upperBound] + marks.filter(range.contains)
+        var zoom = (range.lowerBound * 10).rounded(.up) / 10
+        while zoom < range.upperBound {
+            stops.append(zoom)
+            zoom = zoom < 3 ? (zoom * 10 + 1).rounded() / 10 : zoom < 10 ? (zoom * 2 + 1).rounded(.down) / 2 : zoom.rounded(.down) + 1
+        }
+        // One stop per label; a mark wins over a step that reads the same.
+        var byLabel: [String: Double] = [:]
+        for stop in stops.sorted() {
+            let key = label(stop)
+            if let kept = byLabel[key], marks.contains(kept) { continue }
+            byLabel[key] = stop
+        }
+        return byLabel.values.sorted()
+    }
+
     public static func label(_ zoom: Double) -> String {
         if abs(zoom - zoom.rounded()) < 0.05 { return String(Int(zoom.rounded())) }
         if zoom < 1 { return String(format: ".%d", Int((zoom * 10).rounded())) }
