@@ -26,7 +26,8 @@ name.
   Maps** on an item, Jackdaw asks first and then hands only its coordinates to Apple Maps,
   which loads the area from Apple's servers under Apple's own privacy policy.
 - **Motion and environmental sensors.** The viewfinder level reads the phone's tilt while the
-  camera is open and does not store it. If you turn on **Environmental sensors** in
+  camera is open and does not store it. The light on the interface's glass follows the tilt
+  too, in memory only, while that glass is on screen (not with Reduce Motion or Low Power Mode). If you turn on **Environmental sensors** in
   Settings › Privacy (off by default), air pressure, compass heading and the phone's tilt at
   shutter release are signed into each capture's Content Credentials and stay on your device
   unless you export the capture. The sensors run only while the capture screen is open.

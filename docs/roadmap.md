@@ -6,6 +6,7 @@ Planned releases translating the Jackdaw investigative blueprint into iOS-native
 **Craft:**
 - **Seal moment:** when a capture finishes signing, a soft two-step haptic (Core Haptics, UIKit fallback), an optional short tone synthesised for Jackdaw (`scripts/brand/render-seal-sounds.swift`), and the library thumbnail drawing its hash bars and settling into the intact green. Settings › Capture › Seal feedback: Sound and haptic, Haptic only or Off. Nothing in discreet mode; no sound or haptic while a microphone is live. `SealFeedback.play(kind:)` for later events such as a timestamp landing.
 - **Readout above the shutter:** one line saying what the next capture signs ("RAW · 24 mm · location on · timestamp"), or what a manual control does when touched; fades after 2 s, announced to VoiceOver only when it changes.
+- **Glass that catches the light:** the panes' sheen and rim (and the pre-iOS 26 glass rim) turn up to 4° with the phone's tilt, smoothed, at most 30 Hz, only while on screen; off with Reduce Motion or Low Power Mode. Tilt comes from one shared motion manager, now also used for the phone's orientation.
 
 ## Release 1.2 — Environmental Provenance, Solar Geometry & Forensic Media Inspector
 - **Multi-sensor provenance sidecar (RFC 8785 JCS):** Optional barometric pressure (`CMAltimeter`), 6-axis optical attitude (pitch, roll, yaw), true/magnetic compass heading, and monotonic uptime signed into C2PA (`org.amirite.jackdaw.sensors`) and exported as `sensor-sidecar.json`.
