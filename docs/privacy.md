@@ -31,6 +31,11 @@ name.
   shutter release are signed into each capture's Content Credentials and stay on your device
   unless you export the capture. The sensors run only while the capture screen is open.
 - **Transcription.** Uses Apple's on-device speech recognition. Audio is not sent anywhere.
+  The live transcript (Settings › Dictaphone, off by default) uses the same on-device
+  recognition while recording, and does nothing where the language has no on-device model.
+- **Summaries.** When you ask, a recording's transcript is summarised on the device, by Apple
+  Intelligence's on-device model where it is available or by picking sentences from the
+  transcript otherwise. Nothing is sent anywhere.
 - **Text in photos, names and numbers.** When you ask, Apple's on-device text recognition reads
   a photo's text. Names, phone numbers, addresses and links are found in your notes,
   transcripts and that text on the device, to show which captures are connected. Nothing is

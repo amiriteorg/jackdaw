@@ -2,6 +2,16 @@
 
 Planned releases translating the Jackdaw investigative blueprint into iOS-native, zero-telemetry releases.
 
+## Release 1.6
+- **Dictaphone:**
+  - Live waveform while recording, with the markers on it; it steps once a second with Reduce Motion.
+  - Markers still drop with one tap and now show as a list; tap one to name it while recording, or name it later in the player. Times stay signed; names are notes, not signed.
+  - Live transcript (Settings › Dictaphone, off by default): on-device speech recognition only, beside the recorder on its own engine tap; says so where the language has no on-device model. Kept with the recording, bound to its hash, not signed.
+  - Stereo (off by default): the built-in microphones' stereo pattern where the iPhone has it, with the channel layout signed; otherwise mono, said on screen and in the signed settings. Chunk hashes cover both channels; stereo is mixed to mono only for speech recognition.
+  - Player: a waveform to scrub, ±15 s, 0.5–2× with the pitch kept, markers to jump to, the transcript following playback with the word lit, tap to seek, search, and Voice boost (EQ and compression on playback only).
+  - Summarise: Apple Intelligence on the device (iOS 26) or, without it, key sentences and sentences with dates, times or things to do picked from the transcript. Labelled generated and not signed, editable, never part of the recording.
+  - Disguised voice copy: pitch shifted up or down (up to 8 semitones) at the original speed and length, rendered offline and signed as a copy; the screen says a pitch shift isn't guaranteed to make a voice unrecognisable.
+
 ## Release 1.2 — Environmental Provenance, Solar Geometry & Forensic Media Inspector
 - **Multi-sensor provenance sidecar (RFC 8785 JCS):** Optional barometric pressure (`CMAltimeter`), 6-axis optical attitude (pitch, roll, yaw), true/magnetic compass heading, and monotonic uptime signed into C2PA (`org.amirite.jackdaw.sensors`) and exported as `sensor-sidecar.json`.
 - **SunCalc solar geometry & shadow verifier:** Pure-Swift astronomical solar azimuth/altitude calculator, viewfinder solar compass HUD, and an interactive digital shadow protractor for verifying claimed time and coordinates (`±1.5°` tolerance).
