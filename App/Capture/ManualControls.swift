@@ -32,6 +32,8 @@ struct ManualPanel: View {
     @Binding var selected: Control?
     /// The focus dial is moving: the viewfinder magnifies while it does.
     @Binding var focusing: Bool
+    /// False colour on the viewfinder (ViewfinderAids.swift); nil where it isn't offered.
+    var falseColour: Binding<Bool>?
 
     /// One band at a time: the strip of chips, or the open dial in its place.
     var body: some View {
@@ -50,6 +52,7 @@ struct ManualPanel: View {
             } else {
                 HStack(spacing: 2) {
                     ForEach(Control.allCases) { chip($0) }
+                    if let falseColour { falseColourChip(falseColour) }
                 }
                 .transition(.opacity.combined(with: .scale(scale: 0.97)))
             }
@@ -60,6 +63,30 @@ struct ManualPanel: View {
     }
 
     // MARK: Chips
+
+    /// A switch, not a dial: false colour on or off. On reads like a value set by hand.
+    private func falseColourChip(_ on: Binding<Bool>) -> some View {
+        Button { on.wrappedValue.toggle() } label: {
+            VStack(spacing: 1) {
+                Text("Colour")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Theme.secondary)
+                Text(on.wrappedValue ? "On" : "Off")
+                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(on.wrappedValue ? Theme.primary : Theme.secondary)
+            }
+            .frame(minHeight: 44)
+            .padding(.horizontal, 4)
+            .frame(maxWidth: .infinity)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("False colour")
+        .accessibilityValue(on.wrappedValue ? "On" : "Off")
+        .accessibilityAddTraits(.isToggle)
+        .accessibilityHint("Colours the picture by brightness: red clipped, amber near clipping, green mid grey")
+        .accessibilityShowsLargeContentViewer { Text("False colour \(on.wrappedValue ? "on" : "off")") }
+    }
 
     private func chip(_ control: Control) -> some View {
         let manual = isManual(control)

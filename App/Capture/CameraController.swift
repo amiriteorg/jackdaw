@@ -98,6 +98,9 @@ final class CameraController {
     private(set) var peaking: MaskGrid?
     /// Highlights about to clip to white in the latest analysed frame, while zebras are wanted.
     private(set) var zebras: MaskGrid?
+    /// Brightness bands of the latest analysed frame, while false colour is wanted
+    /// (viewfinder aids, ViewfinderAids.swift).
+    private(set) var falseColour: MaskGrid?
     private var readoutTask: Task<Void, Never>?
     /// Live values for the manual controls, a few times a second while they are on screen.
     var readoutLive = false {
@@ -126,6 +129,7 @@ final class CameraController {
             if !analysis.histogram { histogram = .empty }
             if !analysis.peaking { peaking = nil }
             if !analysis.zebras { zebras = nil }
+            if !analysis.falseColour { falseColour = nil }
             #if DEBUG
             if Self.isFake { fakeAnalysis() }
             #endif
@@ -175,6 +179,12 @@ final class CameraController {
                 if let histogram, self.analysis.histogram { self.histogram = histogram }
                 if let peaking, self.analysis.peaking { self.peaking = peaking }
                 if let zebras, self.analysis.zebras { self.zebras = zebras }
+            }
+        }
+        worker.analyser.onFalseColour { [weak self] grid in
+            Task { @MainActor in
+                guard let self, self.analysis.falseColour else { return }
+                self.falseColour = grid
             }
         }
         on(AVCaptureSession.didStartRunningNotification) { [weak self] _ in
@@ -585,6 +595,19 @@ final class CameraController {
             for y in 18..<40 { for x in 58..<88 where (x - 73) * (x - 73) + (y - 29) * (y - 29) * 2 < 200 { mask[y * columns + x] = 255 } }
             zebras = MaskGrid(columns: columns, rows: rows, mask: mask, frameWidth: 3024, frameHeight: 4032)
         }
+        if analysis.falseColour {
+            // The same sky at white, its rim near white, and the towers' faces at mid grey.
+            let columns = 96, rows = 128
+            var bands = [UInt8](repeating: LumaBand.other.rawValue, count: columns * rows)
+            for y in 14..<44 { for x in 54..<92 {
+                let d = (x - 73) * (x - 73) + (y - 29) * (y - 29) * 2
+                if d < 200 { bands[y * columns + x] = LumaBand.clippedHighlights.rawValue }
+                else if d < 420 { bands[y * columns + x] = LumaBand.nearHighlights.rawValue }
+            } }
+            for y in 80..<rows { for x in 36..<50 { bands[y * columns + x] = LumaBand.midGrey.rawValue } }
+            for y in 118..<rows { for x in 0..<columns where bands[y * columns + x] == 0 { bands[y * columns + x] = LumaBand.clippedShadows.rawValue } }
+            falseColour = MaskGrid(columns: columns, rows: rows, mask: bands, frameWidth: 3024, frameHeight: 4032)
+        }
     }
     #endif
 
@@ -600,6 +623,10 @@ final class CameraController {
         exposureBias = clamped
         worker.setExposureBias(clamped)
     }
+
+    /// Hears each analysed frame, on the analysis queue, while `analysis.frameTap` is on: for
+    /// checks that read a whole frame (the lens-smudge check, ViewfinderAids.swift).
+    func setFrameTap(_ tap: FrameAnalyser.FrameTap?) { worker.analyser.setFrameTap(tap) }
 
     /// Takes a photo. `completion` gets the unsigned file (named for the format actually
     /// captured, which may not be the extension of `url`), its format and a description of
@@ -720,7 +747,10 @@ final class FrameAnalyser: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         var histogram = false
         var peaking = false
         var zebras = false
-        var any: Bool { histogram || peaking || zebras }
+        /// Viewfinder aids (ViewfinderAids.swift): false colour, and frames for the lens check.
+        var falseColour = false
+        var frameTap = false
+        var any: Bool { histogram || peaking || zebras || falseColour || frameTap }
     }
     typealias Delivery = @Sendable (FrameAnalysis.Histogram?, MaskGrid?, MaskGrid?) -> Void
 
@@ -732,6 +762,13 @@ final class FrameAnalyser: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     var wants: Wants { state.withLock { $0.wants } }
     func set(_ wants: Wants) { state.withLock { $0.wants = wants } }
     func onResult(_ deliver: @escaping Delivery) { delivery.withLock { $0 = deliver } }
+
+    // Viewfinder aids, delivered on their own beside the overlays above.
+    typealias FrameTap = @Sendable (CVPixelBuffer) -> Void
+    private let falseColourDelivery = Mutex<(@Sendable (MaskGrid) -> Void)?>(nil)
+    private let frameTap = Mutex<FrameTap?>(nil)
+    func onFalseColour(_ deliver: @escaping @Sendable (MaskGrid) -> Void) { falseColourDelivery.withLock { $0 = deliver } }
+    func setFrameTap(_ tap: FrameTap?) { frameTap.withLock { $0 = tap } }
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         let now = DispatchTime.now().uptimeNanoseconds
@@ -769,6 +806,15 @@ final class FrameAnalyser: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
                               frameWidth: width, frameHeight: height)
         }
         delivery.withLock { $0 }?(histogram, peaking, zebras)
+        if wants.falseColour, let deliver = falseColourDelivery.withLock({ $0 }) {
+            // As fine as peaking: bands follow the scene's shapes.
+            let (columns, rows) = width >= height ? (192, 144) : (144, 192)
+            deliver(MaskGrid(columns: columns, rows: rows,
+                             mask: FrameAnalysis.falseColour(luma: luma, width: width, height: height, rowBytes: rowBytes,
+                                                             columns: columns, rows: rows),
+                             frameWidth: width, frameHeight: height))
+        }
+        if wants.frameTap, let tap = frameTap.withLock({ $0 }) { tap(pixels) }
     }
 }
 

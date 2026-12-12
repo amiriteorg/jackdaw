@@ -31,6 +31,9 @@ name.
   Settings › Privacy (off by default), air pressure, compass heading and the phone's tilt at
   shutter release are signed into each capture's Content Credentials and stay on your device
   unless you export the capture. The sensors run only while the capture screen is open.
+- **Viewfinder checks.** The lens-smudge check (iOS 26 and later) reads viewfinder frames on
+  the device and keeps no image; its latest score is signed into each photo and video. A photo
+  re-taken to match an earlier one carries that one's SHA-256, never the earlier photo itself.
 - **Transcription.** Uses Apple's on-device speech recognition. Audio is not sent anywhere.
   The live transcript (Settings › Dictaphone, off by default) uses the same on-device
   recognition while recording, and does nothing where the language has no on-device model.
