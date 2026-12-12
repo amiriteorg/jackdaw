@@ -114,14 +114,19 @@ final class DictaphoneUITests: XCTestCase {
 
     // MARK: Tests
 
-    /// While recording: a waveform, a marker dropped with one tap and named from the list; the
-    /// name reaches the signed item (as a note), and the player jumps to it.
+    /// While recording: a waveform, a marker dropped with one tap and named from the list (one
+    /// tap on the line under the waveform shows it); the name reaches the signed item (as a
+    /// note), and the player jumps to it.
     func testMarkerNamedWhileRecordingReachesTheItemAndPlayer() {
         launch()
         startRecording()
         XCTAssertTrue(any("label == 'Input level'").waitForExistence(timeout: 3), "no live waveform")
         Thread.sleep(forTimeInterval: 1.5)
         app.buttons["Mark"].tap()
+        let markers = app.buttons["dictaphone.markers"]
+        XCTAssertTrue(markers.waitForExistence(timeout: 3), "no way to the markers")
+        XCTAssertTrue(markers.label.contains("1 marker"), "the line doesn't count the marker")
+        markers.tap()
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Marker 1 at'")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 3), "marker missing from the list")
         row.tap()

@@ -366,7 +366,7 @@ struct CaptureScreen: View {
                 Text(message).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(40)
             }
         case .audio:
-            DictaphoneFace(recorder: recorder, markers: markers)
+            DictaphoneFace(recorder: recorder, markers: markers, stereo: model.settings.stereoAudio)
         }
     }
 
@@ -374,7 +374,9 @@ struct CaptureScreen: View {
 
     private var hud: some View {
         HStack(spacing: 6) {
-            if let start = recordingStart {
+            // The dictaphone's face carries its own large clock, waveform and markers, so
+            // the HUD doesn't repeat them.
+            if let start = recordingStart, mode != .audio {
                 RecordingClock(since: start)
                 if mode == .video { LevelBar(camera: camera).frame(width: 46) }
                 if !markers.isEmpty {
@@ -382,7 +384,7 @@ struct CaptureScreen: View {
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(markers.count == 1 ? "1 marker" : "\(markers.count) markers")
                 }
-            } else {
+            } else if recordingStart == nil {
                 specTags
             }
             // A walkthrough step files captures in its own folder, in place of the folder tag.
@@ -489,7 +491,19 @@ struct CaptureScreen: View {
                 }
                 .accessibilityLabel("No sound. Microphone access is off, so video records without sound.")
             }
-        case .audio: HUDTag("WAV 24/48")
+        case .audio:
+            // The dictaphone's options behind its format tag, as photo and video keep theirs:
+            // they apply from the next recording and stay in Settings too.
+            Menu {
+                Toggle("Stereo", isOn: $settings.stereoAudio)
+                Toggle("Live transcript", isOn: $settings.liveTranscript)
+                Toggle("Pre-roll", isOn: $settings.preRoll)
+                Text("24-bit WAV, no processing")
+            } label: {
+                QuickTag(HUDTag("WAV 24/48", trailing: "chevron.down"))
+            }
+            .accessibilityLabel("Recording format, WAV 24-bit")
+            .accessibilityHint("Stereo, live transcript and pre-roll")
         }
         if mode != .audio {
             ExposureTag(camera: camera) {
