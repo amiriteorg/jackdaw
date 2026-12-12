@@ -76,6 +76,11 @@ struct CaptureScreen: View {
             if flash { Color.white.opacity(0.55).ignoresSafeArea().allowsHitTesting(false) }
             VStack(spacing: 0) {
                 hud
+                // Recording tools: the timecode while video records.
+                if mode == .video, camera.recordingStarted != nil {
+                    HStack { TimecodeTag(rate: model.settings.videoFrameRate); Spacer() }
+                        .padding(.horizontal, 16)
+                }
                 if showManual, mode == .photo, !discreet {
                     HStack { HistogramView(camera: camera); Spacer() }
                         .padding(.horizontal, 16)

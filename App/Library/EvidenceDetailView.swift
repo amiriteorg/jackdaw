@@ -303,6 +303,7 @@ struct EvidenceDetailView: View {
             ("sample_rate_hz", "Sample rate"), ("bit_depth", "Bit depth"), ("audio_session_mode", "Processing"),
             ("input", "Input"), ("audio", "Audio"), ("format_fallback", "Note"), ("origin", "Origin"),
             ("pre_roll", "Pre-roll"), ("interruptions", "Interruptions"), ("ended", "Ended"), ("recovery", "Recovery"),
+            ("start_timecode", "Start timecode"), ("timecode_clock", "Timecode clock"),
             ("sha256_at_capture_check", "Capture hash")
         ]
         var rows: [(String, String)] = []

@@ -1811,10 +1811,16 @@ extension CameraWorker: AVCaptureFileOutputRecordingDelegate {
         queue.async {
             // The first frame was captured a little before this call: count from it.
             var started = told
+            var fromFirstFrame = false
             if startPTS.isValid, let clock = self.session?.synchronizationClock {
                 let lag = (hostNow - CMSyncConvertTime(startPTS, from: clock, to: CMClockGetHostTimeClock())).seconds
-                if lag.isFinite, (0..<2).contains(lag) { started = told.addingTimeInterval(-lag) }
+                if lag.isFinite, (0..<2).contains(lag) { started = told.addingTimeInterval(-lag); fromFirstFrame = true }
             }
+            // The first frame's time of day as a timecode, signed with the recording (a
+            // recording that ends early carries these settings too).
+            let frame = self.videoInput?.device.activeVideoMinFrameDuration
+            let rate = frame.flatMap { $0.isValid && $0.seconds > 0 ? Int((1 / $0.seconds).rounded()) : nil } ?? self.frameRate
+            self.movieSettings.merge(Timecode.startSettings(at: started, rate: rate, fromFirstFrame: fromFirstFrame)) { _, new in new }
             let log = self.videoInput.map { Self.isLog($0.device.activeColorSpace) } ?? false
             self.movieStarted?(started, self.codecLabel, log)
             self.movieStarted = nil
