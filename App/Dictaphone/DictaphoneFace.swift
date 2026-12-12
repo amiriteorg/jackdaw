@@ -117,30 +117,43 @@ struct DictaphoneFace: View {
         .padding(.horizontal, 24)
     }
 
+    /// A button while recording; afterwards plain text, since naming then happens in the
+    /// library (and a dead button would only be in VoiceOver's way).
+    @ViewBuilder
     private func markerRow(_ index: Int, _ time: TimeInterval) -> some View {
         let name = recorder.isRecording ? recorder.markerNames[index] : recorder.lastNotes.markerNames[index]
-        return Button {
-            draft = name ?? ""
-            naming = index
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "flag.fill").font(.caption).foregroundStyle(Theme.attention)
-                Text("M\(index + 1)").font(Theme.mono(.footnote, weight: .semibold)).foregroundStyle(Theme.primary)
-                Text(CaptureScreen.clock(time)).font(Theme.mono(.footnote)).foregroundStyle(Theme.secondary)
-                Text(name ?? (recorder.isRecording ? "Add a name" : ""))
-                    .font(.footnote)
-                    .foregroundStyle(name == nil ? Theme.tertiary : Theme.primary)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                if recorder.isRecording { Image(systemName: "pencil").font(.caption).foregroundStyle(Theme.tertiary) }
+        let label = "Marker \(index + 1) at \(CaptureScreen.spoken(time))" + (name.map { ", \($0)" } ?? "")
+        if recorder.isRecording {
+            Button {
+                draft = name ?? ""
+                naming = index
+            } label: {
+                markerRowContent(index, time, name: name)
             }
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .accessibilityLabel(label)
+            .accessibilityHint("Names this marker")
+        } else {
+            markerRowContent(index, time, name: name)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(label)
         }
-        .buttonStyle(.plain)
-        .disabled(!recorder.isRecording)
-        .accessibilityLabel("Marker \(index + 1) at \(CaptureScreen.spoken(time))" + (name.map { ", \($0)" } ?? ""))
-        .accessibilityHint(recorder.isRecording ? "Names this marker" : "")
+    }
+
+    private func markerRowContent(_ index: Int, _ time: TimeInterval, name: String?) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "flag.fill").font(.caption).foregroundStyle(Theme.attention)
+            Text("M\(index + 1)").font(Theme.mono(.footnote, weight: .semibold)).foregroundStyle(Theme.primary)
+            Text(CaptureScreen.clock(time)).font(Theme.mono(.footnote)).foregroundStyle(Theme.secondary)
+            Text(name ?? (recorder.isRecording ? "Add a name" : ""))
+                .font(.footnote)
+                .foregroundStyle(name == nil ? Theme.tertiary : Theme.primary)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            if recorder.isRecording { Image(systemName: "pencil").font(.caption).foregroundStyle(Theme.tertiary) }
+        }
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
     }
 }
 
