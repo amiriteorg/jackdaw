@@ -317,13 +317,13 @@ final class AppModel {
 
     /// The rendered file sits in tmp under the export prefix, so if anything fails, launch
     /// clean-up removes it; it never touches the recording folder, which recovery would sign.
-    private static func copyURL(extension ext: String) -> URL {
+    static func copyURL(extension ext: String) -> URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("export-copy-\(UUID().uuidString).\(ext)")
     }
 
     /// Renders a copy off the main thread (`render` returns its length when it changes),
     /// signs it as derived from `item`, and notes it in the original's history.
-    private func signCopy(of item: EvidenceItem, at rendered: URL, format: MediaFormat, kind: String, edit: String,
+    func signCopy(of item: EvidenceItem, at rendered: URL, format: MediaFormat, kind: String, edit: String,
                           regions: Int = 0, method: String = ManifestFactory.DerivedMethod.cover, details: [String: String] = [:],
                           render: @escaping @Sendable () async throws -> TimeInterval?) async throws -> EvidenceItem {
         let wipesBefore = wipes

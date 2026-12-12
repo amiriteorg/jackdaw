@@ -23,6 +23,12 @@ public struct CaptureContext: Codable, Sendable, Hashable {
     public var folder: String?
     /// SHA-256 of each 2-second span of a video's samples (`MovieSegments`); set at signing.
     public var videoSegmentHashes: [String]?
+    /// Names given to markers while recording, by index. Kept in the library only, like the
+    /// folder: never signed.
+    public var markerNames: [String]? = nil
+    /// The transcript made live while recording, on the device. Kept in the library only;
+    /// the ingestor binds it to the signed file's hash.
+    public var transcript: Transcript? = nil
 
     public init(
         capturedAt: Date,

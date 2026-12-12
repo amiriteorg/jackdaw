@@ -31,6 +31,9 @@ struct EvidenceDetailView: View {
     @State private var readingText = false
     @State private var readTextError: String?
     @State private var confirmMaps = false
+    /// The recording player and the disguised-voice copy (App/Dictaphone).
+    @State private var showPlayer = false
+    @State private var disguising = false
     @Environment(\.openURL) private var openURL
     @FocusState private var editingNotes: Bool
 
@@ -48,8 +51,9 @@ struct EvidenceDetailView: View {
                     }
                     if let report, !report.signedCaptureSettings.isEmpty { captureCard(report) }
                     if !facts.isEmpty { fileCard() }
-                    if let marks = item.markers, !marks.isEmpty { markers(marks) }
+                    if let marks = item.markers, !marks.isEmpty { markers(marks, item: item) }
                     if item.kind == .audio { transcript(item) }
+                    if item.kind == .audio, item.transcript != nil { Card { SummaryPanel(item: item) } }
                     if item.kind == .photo { photoText(item) }
                     notesCard(item)
                     MentionsCard(item: item, index: model.caseIndex)
@@ -76,6 +80,8 @@ struct EvidenceDetailView: View {
             .fullScreenCover(isPresented: $zoomPhoto) { ZoomablePhoto(url: model.mediaURL(for: item)) }
             .fullScreenCover(isPresented: $covering) { CoverAreasView(item: item) { savedCopy = $0.id } }
             .sheet(isPresented: $editing) { EditCopyView(item: item) { savedCopy = $0.id } }
+            .sheet(isPresented: $disguising) { DisguiseCopyView(item: item) { savedCopy = $0.id } }
+            .fullScreenCover(isPresented: $showPlayer) { RecordingPlayerView(id: item.id) }
             .sheet(isPresented: $showInspector) {
                 ForensicInspectorView(
                     url: model.mediaURL(for: item),
@@ -114,6 +120,11 @@ struct EvidenceDetailView: View {
                             Divider()
                             Button { editing = true } label: {
                                 Label(item.kind == .audio ? "Trim or mute…" : "Trim…", systemImage: "scissors")
+                            }
+                            if item.kind == .audio {
+                                Button { disguising = true } label: {
+                                    Label("Disguised voice copy…", systemImage: "person.wave.2")
+                                }
                             }
                         }
                     } label: { Image(systemName: "square.and.arrow.up") }
@@ -300,7 +311,8 @@ struct EvidenceDetailView: View {
             ("resolution", "Resolution"), ("color", "Colour"), ("exposure_duration_s", "Shutter"), ("iso", "ISO"),
             ("exposure_bias_ev", "Exposure"), ("focus_exposure", "Focus"), ("stabilization", "Stabilization"),
             ("distortion_correction", "Distortion"), ("flash", "Flash"), ("encoding", "Encoding"),
-            ("sample_rate_hz", "Sample rate"), ("bit_depth", "Bit depth"), ("audio_session_mode", "Processing"),
+            ("sample_rate_hz", "Sample rate"), ("bit_depth", "Bit depth"), ("channels", "Channels"), ("channel_layout", "Channel layout"),
+            ("audio_session_mode", "Processing"),
             ("input", "Input"), ("audio", "Audio"), ("format_fallback", "Note"), ("origin", "Origin"),
             ("pre_roll", "Pre-roll"), ("interruptions", "Interruptions"), ("ended", "Ended"), ("recovery", "Recovery"),
             ("start_timecode", "Start timecode"), ("timecode_clock", "Timecode clock"),
@@ -365,6 +377,11 @@ struct EvidenceDetailView: View {
                     Timeline(model: playback, peaks: peaks, markers: item.markers ?? [])
                     Transport(model: playback, video: false)
                 }
+                Button {
+                    playback?.stop()
+                    showPlayer = true
+                } label: { Label("Open player", systemImage: "waveform") }
+                    .buttonStyle(PillButtonStyle(prominent: false))
             }
         }
     }
@@ -381,7 +398,7 @@ struct EvidenceDetailView: View {
         }
     }
 
-    private func markers(_ marks: [TimeInterval]) -> some View {
+    private func markers(_ marks: [TimeInterval], item: EvidenceItem) -> some View {
         Card {
             Eyebrow("Markers")
             VStack(spacing: 0) {
@@ -392,7 +409,7 @@ struct EvidenceDetailView: View {
                     } label: {
                         HStack {
                             Image(systemName: "flag.fill").foregroundStyle(Theme.attention)
-                            Text("Marker \(index + 1)").foregroundStyle(Theme.primary)
+                            Text(item.markerName(index).map { "Marker \(index + 1) · \($0)" } ?? "Marker \(index + 1)").foregroundStyle(Theme.primary)
                             Spacer()
                             Text(CaptureScreen.clock(offset)).font(Theme.mono(.subheadline)).foregroundStyle(Theme.secondary)
                             Image(systemName: "play.fill").font(.caption).foregroundStyle(Theme.tertiary)
