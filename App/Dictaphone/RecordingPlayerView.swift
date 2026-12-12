@@ -1,9 +1,10 @@
 import JackdawKit
 import SwiftUI
 
-/// The player for a recording: a waveform to scrub, transport with ±15 s and speed, voice
-/// boost for listening, the markers to jump to (and name), the transcript following playback
-/// with search, and the generated summary. Nothing here writes to the recording.
+/// The player for a recording. The waveform to scrub and a big play are the whole top; speed
+/// and ±15 s sit beside play, the transcript (following playback, with search) and the
+/// markers (to jump to and name) one tap apart below. Voice boost, the generated summary and
+/// a disguised-voice copy wait in the More menu. Nothing here writes to the recording.
 struct RecordingPlayerView: View {
     let id: UUID
     @Environment(AppModel.self) private var model
@@ -11,9 +12,16 @@ struct RecordingPlayerView: View {
     @State private var player: RecordingPlayer?
     @State private var peaks: [Float] = []
     @State private var tab: Tab = .transcript
+    @State private var sheet: Sheet?
+    @State private var copySaved = false
 
     enum Tab: String, CaseIterable, Identifiable {
-        case transcript = "Transcript", markers = "Markers", summary = "Summary"
+        case transcript = "Transcript", markers = "Markers"
+        var id: String { rawValue }
+    }
+
+    enum Sheet: String, Identifiable {
+        case summary, disguise
         var id: String { rawValue }
     }
 
@@ -43,39 +51,80 @@ struct RecordingPlayerView: View {
             if (item.markers ?? []).isEmpty == false, item.transcript == nil { tab = .markers }
             peaks = await Waveform.peaks(of: url, bins: 300)
         }
+        .sheet(item: $sheet) { which in
+            switch which {
+            case .summary:
+                SummarySheet(id: id)
+            case .disguise:
+                if let item { DisguiseCopyView(item: item) { _ in copySaved = true } }
+            }
+        }
         .onDisappear { player?.stop() }
     }
 
     private func content(_ item: EvidenceItem, _ player: RecordingPlayer) -> some View {
-        VStack(spacing: 14) {
-            Card {
+        VStack(spacing: 16) {
+            VStack(spacing: 6) {
                 ScrubWaveform(player: player, peaks: peaks, markers: item.markers ?? [])
-                    .frame(height: 84)
+                    .frame(height: 120)
                 HStack {
                     Text(Self.timecode(player.time)).font(Theme.mono(.subheadline)).foregroundStyle(Theme.primary)
                     Spacer()
-                    Text(Self.timecode(player.duration)).font(Theme.mono(.subheadline)).foregroundStyle(Theme.secondary)
+                    Text(Self.timecode(player.duration)).font(Theme.mono(.subheadline)).foregroundStyle(Theme.tertiary)
                 }
                 .accessibilityHidden(true)
-                PlayerTransport(player: player)
-                if let failure = player.failure { Text(failure).font(.caption).foregroundStyle(Theme.live) }
-                if player.voiceBoost {
-                    Text("Voice boost is for listening only. The recording is unchanged.")
-                        .font(.caption).foregroundStyle(Theme.tertiary)
-                }
             }
+            PlayerTransport(player: player, item: item, open: { sheet = $0 })
+            notes(player)
             Picker("Show", selection: $tab) {
                 ForEach(Tab.allCases) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
+            .padding(.top, 4)
             switch tab {
             case .transcript: TranscriptPane(item: item, player: player)
             case .markers: MarkersPane(item: item, player: player)
-            case .summary: ScrollView { Card { SummaryPanel(item: item) } }.scrollDismissesKeyboard(.interactively)
             }
         }
         .padding(.horizontal, 16)
-        .padding(.top, 8)
+        .padding(.top, 12)
+    }
+
+    /// Only what is true now: voice boost while it is on (a tap turns it off), a playback
+    /// failure, a copy just saved.
+    @ViewBuilder private func notes(_ player: RecordingPlayer) -> some View {
+        if player.voiceBoost || player.failure != nil || copySaved {
+            VStack(spacing: 6) {
+                if player.voiceBoost {
+                    Button { player.voiceBoost = false } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "waveform.badge.plus").foregroundStyle(Theme.eye)
+                            Text("Voice boost").foregroundStyle(Theme.primary)
+                            Image(systemName: "xmark").font(.caption2.weight(.semibold)).foregroundStyle(Theme.tertiary)
+                        }
+                        .font(.footnote.weight(.medium))
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 32)
+                        .overlay(Capsule().strokeBorder(Theme.eye.opacity(0.6), lineWidth: 1))
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Voice boost")
+                    .accessibilityValue("On")
+                    .accessibilityHint("Turns voice boost off")
+                    .accessibilityIdentifier("player.boost")
+                    Text("Voice boost is for listening only. The recording is unchanged.")
+                        .font(.caption).foregroundStyle(Theme.tertiary)
+                }
+                if let failure = player.failure { Text(failure).font(.caption).foregroundStyle(Theme.live) }
+                if copySaved {
+                    Text("Disguised copy saved and signed, beside the original in the library.")
+                        .font(.caption).foregroundStyle(Theme.secondary)
+                }
+            }
+            .multilineTextAlignment(.center)
+        }
     }
 
     /// "MM:SS.t", or "H:MM:SS.t" past an hour.
@@ -145,9 +194,12 @@ private struct ScrubWaveform: View {
     }
 }
 
-/// Speed, back 15, play, forward 15, voice boost.
+/// Speed, back 15, a big play, forward 15, and More: voice boost, the summary and a
+/// disguised-voice copy.
 private struct PlayerTransport: View {
     let player: RecordingPlayer
+    let item: EvidenceItem
+    let open: (RecordingPlayerView.Sheet) -> Void
 
     var body: some View {
         HStack(spacing: 0) {
@@ -171,9 +223,9 @@ private struct PlayerTransport: View {
             Spacer()
             Button { player.toggle() } label: {
                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 22, weight: .semibold))
+                    .font(.system(size: 28, weight: .semibold))
                     .foregroundStyle(Theme.onPale)
-                    .frame(width: 56, height: 56)
+                    .frame(width: 72, height: 72)
                     .background(Theme.palePill, in: Circle())
                     .overlay(Circle().strokeBorder(.white.opacity(0.5), lineWidth: 1))
             }
@@ -182,17 +234,23 @@ private struct PlayerTransport: View {
             Spacer()
             button("goforward.15", "Forward 15 seconds") { player.skip(15) }
             Spacer()
-            Button { player.voiceBoost.toggle() } label: {
-                Image(systemName: "waveform.badge.plus")
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(player.voiceBoost ? Theme.eye : Theme.primary)
-                    .frame(width: 44, height: 44)
-                    .overlay(Circle().strokeBorder(player.voiceBoost ? Theme.eye : .clear, lineWidth: 2))
+            Menu {
+                Toggle(isOn: Binding(get: { player.voiceBoost }, set: { player.voiceBoost = $0 })) {
+                    Label("Voice boost", systemImage: "waveform.badge.plus")
+                }
+                Button { open(.summary) } label: { Label("Summary", systemImage: "text.append") }
+                if item.kind == .audio {
+                    Button { open(.disguise) } label: { Label("Disguised voice copy…", systemImage: "person.wave.2") }
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(Theme.primary)
+                    .frame(width: 52, height: 44)
             }
-            .accessibilityLabel("Voice boost")
-            .accessibilityIdentifier("player.boost")
-            .accessibilityValue(player.voiceBoost ? "On" : "Off")
-            .accessibilityHint("Makes speech clearer while listening. The recording is not changed.")
+            .accessibilityLabel("More")
+            .accessibilityHint("Voice boost, summary and a disguised voice copy")
+            .accessibilityIdentifier("player.more")
         }
     }
 
@@ -200,9 +258,34 @@ private struct PlayerTransport: View {
 
     private func button(_ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 20, weight: .medium)).foregroundStyle(Theme.primary).frame(width: 44, height: 44)
+            Image(systemName: symbol).font(.system(size: 22, weight: .medium)).foregroundStyle(Theme.primary).frame(width: 44, height: 44)
         }
         .accessibilityLabel(label)
+    }
+}
+
+/// The generated summary, on request from the player's More menu.
+private struct SummarySheet: View {
+    let id: UUID
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                if let item = model.items.first(where: { $0.id == id }) {
+                    Card { SummaryPanel(item: item) }.padding(16)
+                }
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .background(Theme.ground)
+            .navigationTitle("Summary")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
 

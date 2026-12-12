@@ -1,39 +1,61 @@
 import JackdawKit
 import SwiftUI
 
-/// The dictaphone's face: the glass orb, the big clock, a scrolling waveform with the markers
-/// on it while recording, the live transcript when it is on, and the markers as a list that
-/// can be named with a tap.
+/// The dictaphone's face. Idle: the glass orb, the clock at zero and one quiet line. While
+/// recording the orb steps back and the clock and the scrolling waveform (with the markers on
+/// it) are the whole face. Everything else waits one tap away: one line names the input and
+/// opens the markers to name them, and the live transcript, when on, is one line that opens.
 struct DictaphoneFace: View {
     let recorder: AudioRecorder
     let markers: [TimeInterval]
+    /// Stereo is chosen for the next recording (Settings, or the format tag's menu).
+    let stereo: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The marker being named, and the name being typed.
     @State private var naming: Int?
     @State private var draft = ""
+    /// What is open under the waveform: the markers, or the live transcript in full.
+    @State private var showMarkers = false
+    @State private var transcriptOpen = false
 
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 20) {
             Spacer(minLength: 8)
-            // The waves run the width of the screen; the glass sits in the middle. Smaller
-            // while recording, to leave room for the waveform and what is said.
-            VoiceOrb(level: recorder.level, active: recorder.isRecording)
-                .frame(maxWidth: .infinity)
-                .frame(minHeight: 90, maxHeight: recorder.isRecording ? 150 : 260)
-                .layoutPriority(-1)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: recorder.isRecording)
+            if !recorder.isRecording {
+                // The waves run the width of the screen; the glass sits in the middle. They move
+                // with the input only while pre-roll listens: otherwise the microphone is off.
+                VoiceOrb(level: recorder.level, active: recorder.isPreRolling)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: 90, maxHeight: 260)
+                    .layoutPriority(-1)
+                    .transition(.opacity)
+            }
             clock
             if recorder.isRecording {
                 LiveWaveform(recorder: recorder, markers: markers)
-                    .frame(height: 64)
-                    .padding(.horizontal, 20)
-            } else {
-                levelBar
+                    .frame(height: 88)
+                    .padding(.horizontal, 24)
+                    .transition(.opacity)
             }
-            status
-            if let live = recorder.liveTranscriber { LiveTranscriptView(live: live).padding(.horizontal, 24) }
-            if !markers.isEmpty { markerList }
+            VStack(spacing: 6) {
+                details
+                if recorder.isRecording, let live = recorder.liveTranscriber {
+                    LiveTranscriptView(live: live, open: $transcriptOpen)
+                        .padding(.horizontal, 24)
+                }
+            }
+            if showMarkers, recorder.isRecording, !markers.isEmpty { markerList }
             Spacer(minLength: 8)
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: recorder.isRecording)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: showMarkers)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: transcriptOpen)
+        // One thing open at a time; nothing stays open into the next recording.
+        .onChange(of: showMarkers) { _, open in if open { transcriptOpen = false } }
+        .onChange(of: transcriptOpen) { _, open in if open { showMarkers = false } }
+        .onChange(of: recorder.isRecording) { _, _ in
+            showMarkers = false
+            transcriptOpen = false
         }
         .alert(naming.map { "Name marker \($0 + 1)" } ?? "", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
             TextField("Name", text: $draft)
@@ -50,7 +72,7 @@ struct DictaphoneFace: View {
     @ViewBuilder private var clock: some View {
         if let start = recorder.startedAt {
             TimelineView(.periodic(from: start, by: 1)) { context in
-                Theme.clockText(CaptureScreen.clock(context.date.timeIntervalSince(start)), size: 56)
+                Theme.clockText(CaptureScreen.clock(context.date.timeIntervalSince(start)), size: 64)
                     .foregroundStyle(Theme.primary)
                     .accessibilityLabel("Recorded")
                     .accessibilityValue(CaptureScreen.spoken(context.date.timeIntervalSince(start)))
@@ -61,27 +83,52 @@ struct DictaphoneFace: View {
         }
     }
 
-    private var levelBar: some View {
-        GeometryReader { proxy in
-            ZStack(alignment: .leading) {
-                Rectangle().fill(.white.opacity(0.08))
-                Rectangle().fill(LiveWaveform.color(for: recorder.level))
-                    .frame(width: proxy.size.width * CGFloat(recorder.level))
-                    .animation(.linear(duration: 0.05), value: recorder.level)
+    // MARK: - The one line
+
+    /// One quiet line: what the recorder is doing. While recording, with markers, it is also
+    /// the button that shows them.
+    @ViewBuilder private var details: some View {
+        if recorder.isRecording, !markers.isEmpty, !recorder.isInterrupted {
+            Button { showMarkers.toggle() } label: {
+                HStack(spacing: 6) {
+                    statusLine
+                    Text("·").accessibilityHidden(true)
+                    Text(markerCount).monospacedDigit()
+                    Image(systemName: "chevron.down")
+                        .font(.caption2.weight(.semibold))
+                        .rotationEffect(.degrees(showMarkers ? 180 : 0))
+                        .accessibilityHidden(true)
+                }
+                .font(.footnote)
+                .foregroundStyle(Theme.secondary)
+                .padding(.horizontal, 16)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 24)
+            .accessibilityLabel("\(statusText), \(markerCount)")
+            .accessibilityValue(showMarkers ? "Shown" : "Hidden")
+            .accessibilityHint(showMarkers ? "Hides the markers" : "Shows the markers, to name them")
+            .accessibilityIdentifier("dictaphone.markers")
+        } else {
+            statusLine
+                .font(.footnote)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 40)
+                .frame(minHeight: 44)
         }
-        .frame(height: 3)
-        .padding(.horizontal, 70)
-        .accessibilityHidden(true)
     }
 
-    private var status: some View {
+    private var statusLine: some View {
         Text(statusText)
-            .font(.footnote)
-            .foregroundStyle(recorder.isInterrupted || recorder.stereoUnavailable ? AnyShapeStyle(Theme.attention) : AnyShapeStyle(.secondary))
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, 40)
+            .foregroundStyle(warning ? AnyShapeStyle(Theme.attention) : AnyShapeStyle(Theme.secondary))
+            .lineLimit(2)
     }
+
+    private var warning: Bool { recorder.isInterrupted || (recorder.isRecording && recorder.stereoUnavailable) }
+
+    private var markerCount: String { markers.count == 1 ? "1 marker" : "\(markers.count) markers" }
 
     private var statusText: String {
         if recorder.isInterrupted { return "Paused by a call. Recording resumes when it ends." }
@@ -91,13 +138,13 @@ struct DictaphoneFace: View {
             return recorder.channels == 2 ? "\(input) · stereo" : input
         }
         if recorder.isPreRolling { return "Pre-roll on · the last 10 s are kept in memory and start the recording" }
-        return DictaphoneOptions.stereo
-            ? "WAV · 24-bit · stereo where the microphones allow · no processing · runs when locked"
-            : "WAV · 24-bit · no processing · runs when locked"
+        return stereo ? "Runs when locked · stereo where the microphones allow" : "Runs when locked"
     }
 
-    /// The markers as rows: tap one to name it while recording. Afterwards they are named in
-    /// the library, where the recording is.
+    // MARK: - Markers
+
+    /// The markers as rows, shown on request: tap one to name it. Afterwards they are named
+    /// in the library, where the recording is.
     private var markerList: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -108,52 +155,39 @@ struct DictaphoneFace: View {
                     }
                 }
             }
-            .frame(maxHeight: 134)
+            .frame(maxHeight: 176)
             .scrollBounceBehavior(.basedOnSize)
+            .onAppear { proxy.scrollTo(markers.count - 1, anchor: .bottom) }
             .onChange(of: markers.count) { _, count in
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { proxy.scrollTo(count - 1, anchor: .bottom) }
             }
         }
         .padding(.horizontal, 24)
+        .transition(.opacity)
     }
 
-    /// A button while recording; afterwards plain text, since naming then happens in the
-    /// library (and a dead button would only be in VoiceOver's way).
-    @ViewBuilder
     private func markerRow(_ index: Int, _ time: TimeInterval) -> some View {
-        let name = recorder.isRecording ? recorder.markerNames[index] : recorder.lastNotes.markerNames[index]
-        let label = "Marker \(index + 1) at \(CaptureScreen.spoken(time))" + (name.map { ", \($0)" } ?? "")
-        if recorder.isRecording {
-            Button {
-                draft = name ?? ""
-                naming = index
-            } label: {
-                markerRowContent(index, time, name: name)
+        let name = recorder.markerNames[index]
+        return Button {
+            draft = name ?? ""
+            naming = index
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "flag.fill").font(.caption).foregroundStyle(Theme.attention)
+                Text(CaptureScreen.clock(time)).font(Theme.mono(.footnote)).foregroundStyle(Theme.secondary)
+                Text(name ?? "Add a name")
+                    .font(.footnote)
+                    .foregroundStyle(name == nil ? Theme.tertiary : Theme.primary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                Image(systemName: "pencil").font(.caption).foregroundStyle(Theme.tertiary)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(label)
-            .accessibilityHint("Names this marker")
-        } else {
-            markerRowContent(index, time, name: name)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(label)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
-    }
-
-    private func markerRowContent(_ index: Int, _ time: TimeInterval, name: String?) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "flag.fill").font(.caption).foregroundStyle(Theme.attention)
-            Text("M\(index + 1)").font(Theme.mono(.footnote, weight: .semibold)).foregroundStyle(Theme.primary)
-            Text(CaptureScreen.clock(time)).font(Theme.mono(.footnote)).foregroundStyle(Theme.secondary)
-            Text(name ?? (recorder.isRecording ? "Add a name" : ""))
-                .font(.footnote)
-                .foregroundStyle(name == nil ? Theme.tertiary : Theme.primary)
-                .lineLimit(1)
-            Spacer(minLength: 0)
-            if recorder.isRecording { Image(systemName: "pencil").font(.caption).foregroundStyle(Theme.tertiary) }
-        }
-        .frame(minHeight: 44)
-        .contentShape(Rectangle())
+        .buttonStyle(.plain)
+        .accessibilityLabel("Marker \(index + 1) at \(CaptureScreen.spoken(time))" + (name.map { ", \($0)" } ?? ""))
+        .accessibilityHint("Names this marker")
     }
 }
 
@@ -204,8 +238,10 @@ struct LiveWaveform: View {
 }
 
 /// What has been said so far, the newest words last; words still being recognised are dimmer.
+/// One quiet line that opens to a few lines with a tap.
 private struct LiveTranscriptView: View {
     let live: LiveTranscriber
+    @Binding var open: Bool
 
     var body: some View {
         switch live.state {
@@ -217,28 +253,43 @@ private struct LiveTranscriptView: View {
                 .foregroundStyle(Theme.secondary)
                 .multilineTextAlignment(.center)
         case .listening:
-            Group {
-                if live.text.isEmpty {
-                    Text("Listening · transcribed on this iPhone").foregroundStyle(Theme.tertiary)
-                } else {
-                    Text(attributed)
+            Button { open.toggle() } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Group {
+                        if live.text.isEmpty {
+                            Text("Listening · transcribed on this iPhone").foregroundStyle(Theme.tertiary)
+                        } else {
+                            Text(attributed)
+                        }
+                    }
+                    .font(.subheadline)
+                    .lineLimit(open ? 6 : 1)
+                    .truncationMode(.head)
+                    .frame(maxWidth: .infinity, alignment: open ? .leading : .center)
+                    if !live.text.isEmpty {
+                        Image(systemName: "chevron.down")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(Theme.tertiary)
+                            .rotationEffect(.degrees(open ? 180 : 0))
+                    }
                 }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
-            .font(.subheadline)
-            .lineLimit(3)
-            .truncationMode(.head)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .combine)
+            .buttonStyle(.plain)
+            .disabled(live.text.isEmpty)
             .accessibilityLabel("Live transcript")
             .accessibilityValue(live.text.isEmpty ? "Listening" : String(live.text.suffix(240)))
+            .accessibilityHint(live.text.isEmpty ? "" : open ? "Shows one line" : "Shows more")
         }
     }
 
     private var attributed: AttributedString {
         var settled = AttributedString(String(live.settledText.suffix(240)))
-        settled.foregroundColor = Theme.primary
+        // Quieter while it is one line; Frost once opened to be read.
+        settled.foregroundColor = open ? Theme.primary : Theme.secondary
         var pending = AttributedString((live.settledText.isEmpty ? "" : " ") + live.pendingText)
-        pending.foregroundColor = Theme.secondary
+        pending.foregroundColor = open ? Theme.secondary : Theme.tertiary
         return settled + pending
     }
 }

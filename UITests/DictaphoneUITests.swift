@@ -114,14 +114,19 @@ final class DictaphoneUITests: XCTestCase {
 
     // MARK: Tests
 
-    /// While recording: a waveform, a marker dropped with one tap and named from the list; the
-    /// name reaches the signed item (as a note), and the player jumps to it.
+    /// While recording: a waveform, a marker dropped with one tap and named from the list (one
+    /// tap on the line under the waveform shows it); the name reaches the signed item (as a
+    /// note), and the player jumps to it.
     func testMarkerNamedWhileRecordingReachesTheItemAndPlayer() {
         launch()
         startRecording()
         XCTAssertTrue(any("label == 'Input level'").waitForExistence(timeout: 3), "no live waveform")
         Thread.sleep(forTimeInterval: 1.5)
         app.buttons["Mark"].tap()
+        let markers = app.buttons["dictaphone.markers"]
+        XCTAssertTrue(markers.waitForExistence(timeout: 3), "no way to the markers")
+        XCTAssertTrue(markers.label.contains("1 marker"), "the line doesn't count the marker")
+        markers.tap()
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Marker 1 at'")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 3), "marker missing from the list")
         row.tap()
@@ -157,8 +162,11 @@ final class DictaphoneUITests: XCTestCase {
         speed.tap()
         app.buttons["0.5×"].tap()
         XCTAssertEqual(speed.value as? String, "0.5×")
+        // Voice boost is in More; while on, the player says so with a control that turns it off.
+        app.buttons["player.more"].tap()
+        app.buttons["Voice boost"].tap()
         let boost = app.buttons["player.boost"]
-        boost.tap()
+        XCTAssertTrue(boost.waitForExistence(timeout: 3), "voice boost did not turn on")
         XCTAssertEqual(boost.value as? String, "On")
         XCTAssertTrue(app.staticTexts["Voice boost is for listening only. The recording is unchanged."].exists)
         playerPlay.tap()
@@ -194,7 +202,9 @@ final class DictaphoneUITests: XCTestCase {
         app.buttons["Markers"].tap()
         XCTAssertTrue(playerMarker("Marker 1, Boiler noise").waitForExistence(timeout: 5), "seeded marker name missing")
 
+        app.buttons["player.more"].tap()
         app.buttons["Summary"].tap()
+        XCTAssertTrue(app.navigationBars["Summary"].waitForExistence(timeout: 5), "summary did not open from More")
         XCTAssertTrue(app.buttons["Summarise"].waitForExistence(timeout: 5))
         onScreen(app.buttons.matching(identifier: "Summarise")).tap()
         XCTAssertTrue(app.staticTexts["Action items"].waitForExistence(timeout: 30), "no summary")
@@ -210,7 +220,8 @@ final class DictaphoneUITests: XCTestCase {
         field.typeText(" Checked.")
         onScreen(app.buttons.matching(identifier: "Save summary")).tap()
         XCTAssertTrue(any("label CONTAINS 'then edited'").waitForExistence(timeout: 5), "edit not recorded")
-        app.buttons["Done"].tap()
+        app.navigationBars["Summary"].buttons["Done"].tap()
+        app.navigationBars["Player"].buttons["Done"].tap()
         XCTAssertTrue(intactBadge.waitForExistence(timeout: 10), "the original no longer verifies")
     }
 
