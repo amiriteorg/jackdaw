@@ -1117,6 +1117,7 @@ private struct ZoomStops: View {
                         Text(on ? ZoomPlanner.label(zoom) + "×" : ZoomPlanner.label(stop))
                             .font(.system(size: 12, weight: .semibold, design: .monospaced))
                             .foregroundStyle(on ? Theme.onPale : Theme.primary)
+                            .fixedSize()
                             // Only the label turns: animating a turn of Liquid Glass makes it
                             // balloon mid-turn.
                             .upright(orientation)
