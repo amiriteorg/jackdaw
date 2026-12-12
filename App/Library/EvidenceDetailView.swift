@@ -110,6 +110,12 @@ struct EvidenceDetailView: View {
                             Button { covering = true } label: {
                                 Label("Cover areas…", systemImage: "rectangle.dashed.badge.record")
                             }
+                            // Back to the camera with this photo over the viewfinder (ViewfinderAids.swift).
+                            if item.derivedFrom == nil {
+                                Button { RetakeRouter.shared.requested = item.id } label: {
+                                    Label("Re-take this view", systemImage: "square.on.square")
+                                }
+                            }
                         } else if item.mimeType == MediaFormat.wav.mimeType || item.mimeType == MediaFormat.quickTime.mimeType {
                             Divider()
                             Button { editing = true } label: {
@@ -303,7 +309,8 @@ struct EvidenceDetailView: View {
             ("sample_rate_hz", "Sample rate"), ("bit_depth", "Bit depth"), ("audio_session_mode", "Processing"),
             ("input", "Input"), ("audio", "Audio"), ("format_fallback", "Note"), ("origin", "Origin"),
             ("pre_roll", "Pre-roll"), ("interruptions", "Interruptions"), ("ended", "Ended"), ("recovery", "Recovery"),
-            ("sha256_at_capture_check", "Capture hash")
+            ("sha256_at_capture_check", "Capture hash"),
+            ("retake_of_sha256", "Re-take of"), ("lens_smudge_score", "Lens smudge"), ("lens_smudge_measured_at", "Smudge checked")
         ]
         var rows: [(String, String)] = []
         for (key, label) in order {

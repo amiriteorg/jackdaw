@@ -40,9 +40,11 @@ struct CaptureScreen: View {
     @State private var focusing = false
     /// The photo just taken, shown beside the shutter at once, before it is signed.
     @State private var lastShot: UIImage?
+    /// Frame guides, false colour, the re-take overlay and the lens check.
+    @State private var aids = ViewfinderAids()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    enum Gate: String, Identifiable { case library, settings; var id: String { rawValue } }
+    enum Gate: String, Identifiable { case library, settings, retake; var id: String { rawValue } }
 
     struct FocusMark: Equatable {
         var point: CGPoint
@@ -88,6 +90,7 @@ struct CaptureScreen: View {
                     SolarOverlay(sensors: sensors, location: location, showSun: model.settings.recordLocation)
                     .padding(.top, 2)
                 }
+                ViewfinderAidsBar(aids: aids, mode: mode, falseColour: falseColourShown, discreet: discreet)
                 Spacer()
                 if let toast {
                     Text(toast)
@@ -104,9 +107,10 @@ struct CaptureScreen: View {
         }
         .statusBarHidden(discreet)
         .persistentSystemOverlays(discreet ? .hidden : .automatic)
-        .onCameraCaptureEvent(isEnabled: model.settings.volumeShutter && mode != .audio && camera.state == .ready) { event in
-            if event.phase == .ended { shutter() }
-        }
+        .modifier(CaptureEventShutter(enabled: model.settings.volumeShutter && mode != .audio && camera.state == .ready,
+                                      silent: discreet, action: shutter))
+        .modifier(ViewfinderAidsHost(aids: aids, camera: camera, busy: busy,
+                                     front: !showLibrary && !showSettings && pinFor == nil, showLibrary: $showLibrary))
         .sheet(isPresented: $showLibrary) { LibraryView() }
         .sheet(isPresented: $showSettings) { SettingsView() }
         .sheet(item: $pinFor) { gate in
@@ -125,7 +129,7 @@ struct CaptureScreen: View {
                 case .unlocked:
                     Task { @MainActor in
                         try? await Task.sleep(for: .milliseconds(350))
-                        if gate == .library { showLibrary = true } else { showSettings = true }
+                        if gate == .library { showLibrary = true } else if gate == .retake { aids.showPicker = true } else { showSettings = true }
                     }
                     return true
                 }
@@ -236,7 +240,7 @@ struct CaptureScreen: View {
 
     /// Zebras while a dial that changes exposure is open.
     private var zebrasWanted: Bool {
-        guard showManual, mode == .photo, let control = manualControl else { return false }
+        guard showManual, mode == .photo, let control = manualControl, !falseColourShown else { return false }
         return [.shutter, .iso, .bias].contains(control)
     }
 
@@ -255,6 +259,7 @@ struct CaptureScreen: View {
                 #endif
                 if manualControl == .focus, showManual, mode == .photo { PeakingOverlay(camera: camera) }
                 if zebrasWanted { ZebraOverlay(camera: camera) }
+                ViewfinderAidsOverlay(aids: aids, camera: camera, mode: mode, orientation: orientation, falseColour: falseColourShown)
             }
             // Magnified around the point last tapped, or the middle; with Reduce Motion, no
             // zoom (peaking still shows what is sharp).
@@ -291,7 +296,8 @@ struct CaptureScreen: View {
     private var manualWants: ManualWants {
         let open = showManual && mode != .audio && scenePhase == .active && !showLibrary && !showSettings
         return ManualWants(analysis: .init(histogram: open && mode == .photo, peaking: open && mode == .photo && manualControl == .focus,
-                                           zebras: open && zebrasWanted),
+                                           zebras: open && zebrasWanted,
+                                           falseColour: open && falseColourShown, frameTap: aids.wantsFrame && mode == .photo),
                            live: open)
     }
 
@@ -412,6 +418,7 @@ struct CaptureScreen: View {
                 if !camera.rawSupported { Text("This camera has no RAW; photos are JPEG.") }
                 Divider()
                 Toggle("Grid and level", isOn: $settings.showGrid)
+                ViewfinderAidsMenu(aids: aids, mode: .photo) { open(.retake) }
             } label: {
                 QuickTag(HUDTag(rawActive ? "RAW" : "JPEG", trailing: "chevron.down"))
             }
@@ -427,6 +434,7 @@ struct CaptureScreen: View {
                 }
                 Divider()
                 Toggle("Grid and level", isOn: $settings.showGrid)
+                ViewfinderAidsMenu(aids: aids, mode: .video) { open(.retake) }
             } label: {
                 HStack(spacing: 6) {
                     QuickTag(HUDTag((camera.videoCodecLabel.isEmpty ? "VIDEO" : camera.videoCodecLabel.uppercased()) + " · \(settings.videoFrameRate)",
@@ -494,7 +502,8 @@ struct CaptureScreen: View {
             // Manual controls: not while recording, so the settings signed with a recording
             // are the ones it was made with.
             if showManual, mode != .audio, !busy {
-                ManualPanel(camera: camera, selected: $manualControl, focusing: $focusing)
+                ManualPanel(camera: camera, selected: $manualControl, focusing: $focusing,
+                            falseColour: mode == .photo ? $aids.falseColour : nil)
                     .padding(.horizontal, 12)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                     .opacity(underCameraControl ? 0 : 1)
@@ -569,6 +578,8 @@ struct CaptureScreen: View {
             pinFor = gate
         } else if gate == .library {
             showLibrary = true
+        } else if gate == .retake {
+            aids.showPicker = true
         } else {
             showSettings = true
         }
@@ -639,6 +650,7 @@ struct CaptureScreen: View {
         let fix = model.settings.recordLocation ? location.current : nil
         let env = model.settings.recordSensors ? sensors.snapshot(at: capturedAt, location: fix, heading: location.latestHeading) : nil
         let raw = model.settings.photoFormat == .raw
+        let aidNotes = aids.captureNotes(for: .photo)
         let url = model.newScratchURL(extension: raw && camera.rawSupported ? "dng" : "jpg")
         UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
         if model.settings.screenFlash, !UIAccessibility.isReduceMotionEnabled, !UIAccessibility.prefersCrossFadeTransitions {
@@ -657,7 +669,7 @@ struct CaptureScreen: View {
             }
             switch result {
             case .success(let (file, format, settings)):
-                let context = model.captureContext(at: capturedAt, location: fix, settings: settings, environment: env)
+                let context = model.captureContext(at: capturedAt, location: fix, settings: settings.merging(aidNotes) { own, _ in own }, environment: env)
                 Task {
                     // A small preview from the file's own embedded thumbnail: a few
                     // milliseconds, off the main thread, before the file moves to the queue.
@@ -679,6 +691,7 @@ struct CaptureScreen: View {
         let fix = model.settings.recordLocation ? location.current : nil
         let env = model.settings.recordSensors ? sensors.snapshot(at: capturedAt, location: fix, heading: location.latestHeading) : nil
         let url = model.newScratchURL(extension: "mov")
+        let aidNotes = aids.captureNotes(for: .video)
         markers = []
         UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
         camera.startRecording(to: url) { result in
@@ -696,7 +709,8 @@ struct CaptureScreen: View {
                 let saved = settings["format_fallback"] != nil && CameraController.proStorageNeeded
                     ? "Saved as HEVC · set up Pro Video Storage for ProRes" : "Saved \(Self.clock(duration)) · signing"
                 submit(url, kind: .video, format: .quickTime,
-                       context: model.captureContext(at: capturedAt, location: fix, duration: duration, settings: settings, markers: marks, environment: env),
+                       context: model.captureContext(at: capturedAt, location: fix, duration: duration,
+                                                     settings: settings.merging(aidNotes) { own, _ in own }, markers: marks, environment: env),
                        saved: saved)
             case .failure(let failure):
                 #if DEBUG
@@ -1550,3 +1564,13 @@ private struct FakeScene: View {
     }
 }
 #endif
+
+// MARK: - Viewfinder aids
+
+extension CaptureScreen {
+    /// False colour is on and can be read: photo mode with the manual controls open, and
+    /// not while the focus dial is (peaking is amber too, and owns the picture then).
+    fileprivate var falseColourShown: Bool {
+        aids.falseColour && showManual && mode == .photo && manualControl != .focus && !discreet
+    }
+}
