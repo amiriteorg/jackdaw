@@ -245,13 +245,21 @@ private struct GalleryPage: View {
                 }
                 .contentShape(Rectangle())
                 .onTapGesture(perform: onTap)
+            case .log:
+                VStack {
+                    Spacer()
+                    NoiseLogPreview(url: model.mediaURL(for: item)).padding(.horizontal, 16)
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onTap)
             }
         }
         .onDisappear { playback?.stop() }
         .task(id: active) {
             guard active else { playback?.stop(); return }
             let url = model.mediaURL(for: item)
-            if item.kind != .photo, playback == nil { playback = PlayerModel(url: url) }
+            if item.kind == .video || item.kind == .audio, playback == nil { playback = PlayerModel(url: url) }
             if item.kind == .audio, peaks.isEmpty { peaks = await Waveform.peaks(of: url) }
         }
     }

@@ -35,9 +35,16 @@ name.
   a photo's text. Names, phone numbers, addresses and links are found in your notes,
   transcripts and that text on the device, to show which captures are connected. Nothing is
   looked up online, and links are never opened.
+- **Sound level meter.** Uses the microphone only while the meter is open or a noise log runs
+  (also with the screen locked). It keeps levels, not sound: one reading a second, saved as a
+  signed noise log when the log ends. Only when you turn on clips does it keep sound, a few
+  seconds at a time in memory, and save a signed recording when it stays loud. The calibration
+  offset and clip settings are app preferences.
+- **Walkthroughs.** The checklists, step names and notes are kept in Jackdaw's own storage,
+  excluded from backups, and are never signed into the captures.
 - **Clearing.** Deleting an item removes it from the device. "Hold to clear everything", the
   second PIN and (when you turn it on) ten wrong PINs remove all items, captures waiting to be
-  signed, exports and the signing key, and reset the certificate's name, organization and
+  signed, exports, walkthroughs, a noise log still running (unsaved) and the signing key, and reset the certificate's name, organization and
   country and the timestamp server to the defaults. The PIN stays.
 
 ## The one network request

@@ -60,6 +60,9 @@ public enum ManifestFactory {
     public static let captureAssertionLabel = "org.amirite.jackdaw.capture"
     public static let sensorsAssertionLabel = "org.amirite.jackdaw.sensors"
     static let digitalCapture = "http://cv.iptc.org/newscodes/digitalsourcetype/digitalCapture"
+    /// A log the app drew from measurements (the noise log) is data-driven media, not a capture
+    /// of the scene.
+    static let dataDrivenMedia = "http://cv.iptc.org/newscodes/digitalsourcetype/dataDrivenMedia"
 
     public static func manifestJSON(kind: EvidenceItem.Kind, format: MediaFormat, title: String, context: CaptureContext,
                                     sequence: SequenceLink? = nil) throws -> String {
@@ -109,7 +112,7 @@ public enum ManifestFactory {
                 "data": [
                     "actions": [[
                         "action": "c2pa.created",
-                        "digitalSourceType": digitalCapture,
+                        "digitalSourceType": kind == .log ? dataDrivenMedia : digitalCapture,
                         "when": when
                     ]]
                 ]

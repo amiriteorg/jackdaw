@@ -207,6 +207,8 @@ final class AppModel {
         )
         let folder = settings.captureFolder.trimmingCharacters(in: .whitespacesAndNewlines)
         context.folder = folder.isEmpty ? nil : folder
+        // A walkthrough step being captured files into its folder, titled with the step.
+        FieldTools.shared.apply(to: &context)
         return context
     }
 
@@ -282,6 +284,9 @@ final class AppModel {
             }
         case .audio, .video:
             return try await makeEditedCopy(of: item, keep: nil, mute: [])
+        case .log:
+            // The log's device and calibration are part of the measurement, not extras to strip.
+            throw CocoaError(.featureUnsupported, userInfo: [NSLocalizedDescriptionKey: "A noise log has no clean copy; share the signed original."])
         }
     }
 
@@ -438,7 +443,11 @@ final class AppModel {
         // and system caches that may hold pictures of the library.
         let handedOver = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        let directories = [store.root, inbox.root, identityStore.directory, scratch, tmp, handedOver, caches]
+        // Stop a running noise log (and its clip) without saving, and forget the walkthroughs,
+        // before their files go.
+        FieldTools.shared.didWipe()
+        let directories = [store.root, inbox.root, identityStore.directory, scratch, tmp, handedOver, caches,
+                           WalkthroughStore.directory]
         let identityStore = identityStore
         let report = await Task.detached {
             PanicWipe.wipe(directories: directories) { try identityStore.destroyKey() }

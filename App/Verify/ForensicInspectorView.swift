@@ -190,6 +190,9 @@ struct ForensicInspectorView: View {
             videoAnalysis
         case .audio:
             audioAnalysis
+        case .log:
+            // A noise log is a document the app drew: there is no picture or sound to analyse.
+            EmptyView()
         }
     }
 
@@ -613,6 +616,8 @@ struct ForensicInspectorView: View {
             if let expected = expectedAudioChunkHashes, !hashes.isEmpty {
                 audioVerification = AcousticIntegrity.compare(hashes, to: expected)
             }
+        case .log:
+            break
         }
     }
 

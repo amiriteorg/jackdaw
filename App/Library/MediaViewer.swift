@@ -317,6 +317,7 @@ enum MediaFacts {
         switch kind {
         case .photo: return photo(url)
         case .video, .audio: return await av(url)
+        case .log: return NoiseLogPreview.facts(url)
         }
     }
 

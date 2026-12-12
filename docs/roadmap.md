@@ -2,6 +2,14 @@
 
 Planned releases translating the Jackdaw investigative blueprint into iOS-native, zero-telemetry releases.
 
+## Release 1.6
+**Field tools** (Library › Case tools, or Pocket tools):
+- **Sound level meter:** live A-weighted level (Fast), Leq, Lmax and a two-minute graph, labelled approximate, with a calibration offset. A-weighting is an IEC 61672 pole-zero filter (bilinear transform), tested against the class 1 tolerances; the microphone runs in `.measurement` mode (no AGC).
+- **Signed noise log:** one Leq/Lmax reading a second, also with the screen locked; ending it saves a signed capture (an SVG chart with the readings inside as CSV and JSON, start time, calibration and device). Marks from the meter or the Live Activity; a Dark mode that hides the Live Activity.
+- **Noise clips:** when the level stays above a threshold for a chosen time, a signed WAV clip from 5 s before the loud stretch.
+- **One microphone user at a time:** the dictaphone, its pre-roll, video and the meter refuse plainly while another has it.
+- **Walkthroughs:** move-in, move-out, rental car, insurance claim, marketplace sale or custom checklists; each step opens the camera filing into the walkthrough's folder under the step's name, with progress, notes per step, a summary, and a move-out listing what its move-in captured for the same room.
+
 ## Release 1.2 — Environmental Provenance, Solar Geometry & Forensic Media Inspector
 - **Multi-sensor provenance sidecar (RFC 8785 JCS):** Optional barometric pressure (`CMAltimeter`), 6-axis optical attitude (pitch, roll, yaw), true/magnetic compass heading, and monotonic uptime signed into C2PA (`org.amirite.jackdaw.sensors`) and exported as `sensor-sidecar.json`.
 - **SunCalc solar geometry & shadow verifier:** Pure-Swift astronomical solar azimuth/altitude calculator, viewfinder solar compass HUD, and an interactive digital shadow protractor for verifying claimed time and coordinates (`±1.5°` tolerance).

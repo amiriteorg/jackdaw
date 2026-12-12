@@ -7,6 +7,9 @@ import Foundation
 public struct EvidenceItem: Codable, Identifiable, Hashable, Sendable {
     public enum Kind: String, Codable, CaseIterable, Sendable {
         case photo, video, audio
+        /// A measurement log the app wrote (the sound level meter's noise log): data, not a
+        /// recording of the scene.
+        case log
     }
 
     public let id: UUID
@@ -155,6 +158,8 @@ public struct MediaFormat: Codable, Hashable, Sendable {
     /// Uncompressed linear PCM.
     public static let wav = MediaFormat(mimeType: "audio/wav", fileExtension: "wav")
     public static let m4a = MediaFormat(mimeType: "audio/mp4", fileExtension: "m4a")
+    /// A document the app drew (the noise log), signed with Content Credentials embedded.
+    public static let svg = MediaFormat(mimeType: "image/svg+xml", fileExtension: "svg")
 }
 
 /// A link in the signing sequence: each capture names the one signed before it, so a run of

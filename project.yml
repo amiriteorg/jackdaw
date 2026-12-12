@@ -67,7 +67,7 @@ targets:
         NSPhotoLibraryUsageDescription: Jackdaw reads a photo or video you pick to check its Content Credentials. It does not copy your library.
         ITSAppUsesNonExemptEncryption: false
         NSCameraUsageDescription: Jackdaw records photos and video and signs them with Content Credentials the moment they are captured.
-        NSMicrophoneUsageDescription: Jackdaw records audio for the dictaphone and for video, and signs each recording when it stops.
+        NSMicrophoneUsageDescription: Jackdaw records audio for the dictaphone and for video, and measures sound levels for the sound level meter. Each recording and noise log is signed when it stops.
         NSSpeechRecognitionUsageDescription: Jackdaw transcribes recordings on this device. Audio is never sent to a server.
         NSLocationWhenInUseUsageDescription: Only when you turn it on, Jackdaw records where a capture was made inside its signed Content Credentials.
         NSMotionUsageDescription: Only when you turn on environmental sensors, Jackdaw records barometric pressure and device attitude inside each capture's signed Content Credentials.
