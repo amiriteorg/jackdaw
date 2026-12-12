@@ -111,12 +111,20 @@ public enum LaterTimestamp {
         request.setValue(RFC3161.requestContentType, forHTTPHeaderField: "Content-Type")
         request.setValue(RFC3161.replyContentType, forHTTPHeaderField: "Accept")
         request.httpBody = body
-        let (data, response) = try await session.data(for: request, delegate: RefuseRedirects())
+        // Streamed, so a reply over the limit is dropped as it arrives rather than held in
+        // memory whole first.
+        let limit = 256 * 1024
+        let (bytes, response) = try await session.bytes(for: request, delegate: RefuseRedirects())
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         guard http.statusCode == 200 else { throw TimestampTransportError.http(http.statusCode) }
         let type = http.value(forHTTPHeaderField: "Content-Type")
         guard type?.lowercased().contains("timestamp-reply") == true else { throw TimestampTransportError.notATimestampReply(type) }
-        guard data.count <= 256 * 1024 else { throw TimestampTransportError.tooLarge }
+        guard http.expectedContentLength <= Int64(limit) else { throw TimestampTransportError.tooLarge }
+        var data = Data()
+        for try await byte in bytes {
+            data.append(byte)
+            guard data.count <= limit else { throw TimestampTransportError.tooLarge }
+        }
         return data
     }
 
@@ -275,7 +283,7 @@ public actor TimestampQueue {
                 _ = try? await store.update(id: item.id) { $0.appendCustody(CustodyEvent(.timestampedLater, at: at, detail: what)) }
                 finish(job, generation: startGeneration)
                 summary.added += 1
-            case .failure(let error as RFC3161.Failure):
+            case .failure(let error as RFC3161.Failure) where error.isPermanent:
                 record(job, error: error.localizedDescription, permanent: true, now: now(), generation: startGeneration)
                 summary.failed += 1
             case .failure(let error):

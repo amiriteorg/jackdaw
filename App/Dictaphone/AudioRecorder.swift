@@ -52,6 +52,10 @@ final class AudioRecorder: NSObject {
     private(set) var markerNames: [Int: String] = [:]
     /// What the last recording's notes were when it ended, read by whoever signs it.
     private(set) var lastNotes = DictaphoneNotes()
+    /// The file is closed but the recording is still being handed over (the live transcript
+    /// settles for up to a couple of seconds). No new recording starts meanwhile: the
+    /// capture screen still holds this one's markers until its completion has read them.
+    private(set) var isFinishing = false
     /// Stereo was set up on the session, so a mono recording has to undo it.
     private static var stereoPreferred = false
 
@@ -153,7 +157,7 @@ final class AudioRecorder: NSObject {
     }
 
     func start(to url: URL, completion: @escaping (Result<(URL, TimeInterval, [String: String]), Error>) -> Void) async {
-        guard !isRecording, !isStarting else { return }
+        guard !isRecording, !isStarting, !isFinishing else { return }
         isStarting = true
         defer { isStarting = false }
         // Only one user of the microphone at a time; the pre-roll hands over below. Refuse
@@ -226,8 +230,7 @@ final class AudioRecorder: NSObject {
             if DictaphoneOptions.liveTranscript {
                 let live = LiveTranscriber()
                 liveTranscriber = live
-                let offset = currentTime
-                Task { await live.start(fileOffset: offset) }
+                Task { [weak self] in await live.start(fileTime: { self?.currentTime ?? 0 }) }
             }
             #if DEBUG
             // UI tests: iOS resetting its media services mid-recording, which the Simulator
@@ -370,6 +373,7 @@ final class AudioRecorder: NSObject {
         let settings = settingsDescription
         let names = markerNames
         let deliver: (Transcript?) -> Void = { [weak self] transcript in
+            self?.isFinishing = false
             self?.lastNotes = DictaphoneNotes(markerNames: names, transcript: transcript)
             if successfully, let url {
                 completion?(.success((url, duration, settings)))
@@ -383,6 +387,7 @@ final class AudioRecorder: NSObject {
             // The file is already closed; only the hand-over waits (at most a couple of
             // seconds) for the last words to settle.
             liveTranscriber = nil
+            isFinishing = true
             Task { deliver(await live.finish()) }
         } else {
             deliver(nil)

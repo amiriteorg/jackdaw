@@ -277,6 +277,28 @@ struct MovieSegmentsTests {
         let broken = try SyntheticMovie.write(nested, in: dir, "b.mov")
         #expect(throws: MovieSegments.Failure.malformed("box larger than its parent")) { try MovieSegments.segmentHashes(ofMovieAt: broken) }
 
+        // Offsets and times from the file near the top of their range: refused, not a crash
+        // (the sums used to overflow and trap, closing the app from Verify).
+        func patched(_ bytes: [UInt8], _ type: String, at offset: Int, _ value: [UInt8]) -> [UInt8] {
+            var out = bytes
+            let found = out.indices.first { out[$0..<min($0 + 4, out.count)] == ArraySlice(type.utf8) }!
+            out.replaceSubrange(found + offset..<found + offset + value.count, with: value)
+            return out
+        }
+        let fragments = SyntheticMovie.fragmented(fragmentedTracks)
+        // tfhd base-data-offset (after version/flags and the track id) near UInt64.max, and a
+        // positive trun data offset on top of it.
+        let farBase = patched(patched(fragments, "tfhd", at: 12, SyntheticMovie.u64(0xFFFF_FFFF_FFFF_FFF0)),
+                              "trun", at: 12, SyntheticMovie.u32(0x100))
+        #expect(throws: MovieSegments.Failure.self) {
+            try MovieSegments.segmentHashes(ofMovieAt: SyntheticMovie.write(farBase, in: dir, "far.mov"))
+        }
+        // A tfdt (version 1) decode time near UInt64.max, so adding sample durations overflows.
+        let late = patched(SyntheticMovie.moofRelative(fragmentedTracks), "tfdt", at: 8, SyntheticMovie.u64(UInt64.max - 5))
+        #expect(throws: MovieSegments.Failure.self) {
+            try MovieSegments.segmentHashes(ofMovieAt: SyntheticMovie.write(late, in: dir, "late.mov"))
+        }
+
         // A movie with no samples has no segments.
         var silent = tracks[0]
         silent.samples = []

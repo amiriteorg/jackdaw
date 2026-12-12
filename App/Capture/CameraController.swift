@@ -183,7 +183,13 @@ final class CameraController {
                 MainActor.assumeIsolated { handle(reason) }
             })
         }
-        rebuilds = LatestRequest { [weak self] request in await self?.performRebuild(request) }
+        // A forced rebuild (a lens switch, a recovery) replaced by a plain one stays forced:
+        // otherwise the plain one finds the same mode and keeps the old camera.
+        rebuilds = LatestRequest(merge: { waiting, new in
+            var merged = new
+            merged.force = waiting.force || new.force
+            return merged
+        }) { [weak self] request in await self?.performRebuild(request) }
         worker.setControlHandlers(.init(zoom: { [weak self] wanted in
             self?.cameraControlZoom(to: wanted)
         }, settled: { [weak self] in

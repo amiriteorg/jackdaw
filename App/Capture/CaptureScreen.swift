@@ -253,7 +253,10 @@ struct CaptureScreen: View {
     /// microphone is live (recording, starting or pre-roll).
     private var sealConditions: SealCue.Conditions {
         SealCue.Conditions(mode: model.settings.sealFeedback, discreet: discreet,
-                           microphoneLive: busy || recorder.isStarting || recorder.isPreRolling,
+                           // Any holder of the microphone counts, the noise log included: it would
+                           // record the phone's own tone and buzz.
+                           microphoneLive: busy || recorder.isStarting || recorder.isPreRolling
+                               || MicrophoneBroker.shared.holder != nil,
                            active: scenePhase == .active)
     }
 
@@ -897,6 +900,9 @@ struct CaptureScreen: View {
     }
 
     private func startAudio() {
+        // The last recording is still being handed over: its completion reads `markers`,
+        // which a new recording would clear.
+        guard !recorder.isFinishing else { return }
         let capturedAt = Date()
         let fix = model.settings.recordLocation ? location.current : nil
         let env = model.settings.recordSensors ? sensors.snapshot(at: capturedAt, location: fix, heading: location.latestHeading) : nil

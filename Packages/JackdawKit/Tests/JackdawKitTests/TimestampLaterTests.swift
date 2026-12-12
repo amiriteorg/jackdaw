@@ -233,6 +233,23 @@ struct TimestampQueueTests {
         _ = await queue.run(store: store, authority: authority, transport: { _, _ in Issue.record("retried a failure"); return rejected }, ignoreBackoff: true)
     }
 
+    @Test("A server that says 'waiting', or a garbled reply, keeps the job waiting rather than giving it up")
+    func transientRepliesRetry() async throws {
+        let item = try await offlineCapture()
+        try await queue.enqueue(itemID: item.id, subject: .capture, sha256: item.sha256)
+        // TimeStampResp { PKIStatusInfo { status 3 (waiting) } }: RFC 3161 says to ask again later.
+        let waiting = Data([0x30, 0x05, 0x30, 0x03, 0x02, 0x01, 0x03])
+        _ = await queue.run(store: store, authority: authority, transport: { _, _ in waiting }, ignoreBackoff: true)
+        var job = try #require(await queue.all().first)
+        #expect(job.failure == nil, "a 'waiting' reply gave the timestamp up for good")
+        #expect(job.lastError?.contains("waiting") == true)
+        // A reply mangled on the way (a proxy, a captive portal) is no answer from the server.
+        _ = await queue.run(store: store, authority: authority, transport: { _, _ in Data([0x00, 0x01, 0x02]) }, ignoreBackoff: true)
+        job = try #require(await queue.all().first)
+        #expect(job.failure == nil, "a garbled reply gave the timestamp up for good")
+        #expect(job.attempts == 2)
+    }
+
     @Test("A granted timestamp is kept as timestamp.tsr beside the untouched file, logged, and leaves the queue",
           .enabled(if: TSAFixtures.openssl != nil, "needs OpenSSL 3 or later"))
     func granted() async throws {

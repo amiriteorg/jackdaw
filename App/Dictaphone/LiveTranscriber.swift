@@ -55,8 +55,10 @@ final class LiveTranscriber {
         SFSpeechRecognizer(locale: locale)?.supportsOnDeviceRecognition ?? false
     }
 
-    func start(fileOffset: TimeInterval) async {
-        self.fileOffset = fileOffset
+    /// `fileTime` is the recording's own clock. It is read when the engine starts, not when
+    /// this is called: the permission prompt and set-up come first, and word times count
+    /// from the engine's start.
+    func start(fileTime: @escaping @MainActor () -> TimeInterval) async {
         var status = SFSpeechRecognizer.authorizationStatus()
         if status == .notDetermined {
             status = await withCheckedContinuation { continuation in
@@ -83,6 +85,7 @@ final class LiveTranscriber {
         Self.installTap(on: input, format: format, feed: feed)
         engine.prepare()
         do {
+            fileOffset = fileTime()
             try engine.start()
         } catch {
             input.removeTap(onBus: 0)
