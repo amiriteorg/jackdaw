@@ -79,6 +79,7 @@ targets:
       - path: Extensions/LockedCapture
       - path: Extensions/Shared
       - path: App/Capture/CameraController.swift
+      - path: App/Capture/FakeCapture.swift
       - path: App/Capture/CameraPreview.swift
       - path: App/Capture/VideoFormat.swift
       - path: App/Support/ObjCCatch.m

@@ -2,6 +2,14 @@
 
 Planned releases translating the Jackdaw investigative blueprint into iOS-native, zero-telemetry releases.
 
+## Release 1.6
+**Recording:**
+- **Record lock:** while video or audio records, a swipe up from the shutter locks it; then only the separate Stop control ends it (not the shutter, a volume button or the Camera Control), in discreet mode too. VoiceOver action "Lock recording"; Reduce Motion respected.
+- **Red ring** around the screen's edge while recording, hidden in discreet mode.
+- **Self-timer** (3 s or 10 s, a visible countdown that can be cancelled) and an **intervalometer** (every 2 s to 1 h, 5 to 500 photos or until stopped). Each photo is an ordinary signed capture whose manifest names its series id, place, interval and planned count. The screen stays awake; the series stops if the app leaves the screen. Discreet mode works during a series, with no countdown tick and no screen flash.
+- **Timecode:** time of day as HH:MM:SS:FF at the recording frame rate on the HUD while video records; the first frame's timecode and the clock it came from are signed with the video. No QuickTime timecode track: the movie file output can't take one, so that needs an AVAssetWriter pipeline.
+- **Video segment integrity:** fragments every 2 s, so a recording that is cut off keeps its complete fragments; SHA-256 of each 2-second span of the samples, found through the sample tables so the hashes survive C2PA embedding, signed as `org.amirite.jackdaw.video-segments`. The media inspector checks the spans again and lists them, including for recordings that ended early and for files whose media no longer matches the signature.
+
 ## Release 1.2 — Environmental Provenance, Solar Geometry & Forensic Media Inspector
 - **Multi-sensor provenance sidecar (RFC 8785 JCS):** Optional barometric pressure (`CMAltimeter`), 6-axis optical attitude (pitch, roll, yaw), true/magnetic compass heading, and monotonic uptime signed into C2PA (`org.amirite.jackdaw.sensors`) and exported as `sensor-sidecar.json`.
 - **SunCalc solar geometry & shadow verifier:** Pure-Swift astronomical solar azimuth/altitude calculator, viewfinder solar compass HUD, and an interactive digital shadow protractor for verifying claimed time and coordinates (`±1.5°` tolerance).

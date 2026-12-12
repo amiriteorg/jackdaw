@@ -40,6 +40,12 @@ struct CaptureScreen: View {
     @State private var focusing = false
     /// The photo just taken, shown beside the shutter at once, before it is signed.
     @State private var lastShot: UIImage?
+    /// Recording tools: the recording under way is locked (only Stop ends it), and how far a
+    /// swipe from the shutter towards locking has come.
+    @State private var recordLocked = false
+    @State private var lockProgress = 0.0
+    /// The self-timer and intervalometer, for photos.
+    @State private var timer = CaptureTimer()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     enum Gate: String, Identifiable { case library, settings; var id: String { rawValue } }
@@ -76,6 +82,11 @@ struct CaptureScreen: View {
             if flash { Color.white.opacity(0.55).ignoresSafeArea().allowsHitTesting(false) }
             VStack(spacing: 0) {
                 hud
+                // Recording tools: the timecode while video records.
+                if mode == .video, camera.recordingStarted != nil {
+                    HStack { TimecodeTag(rate: model.settings.videoFrameRate); Spacer() }
+                        .padding(.horizontal, 16)
+                }
                 if showManual, mode == .photo, !discreet {
                     HStack { HistogramView(camera: camera); Spacer() }
                         .padding(.horizontal, 16)
@@ -100,10 +111,17 @@ struct CaptureScreen: View {
                 }
                 controls
             }
+            if busy, !discreet { RecordingRing() }
+            if timer.isRunning, !discreet {
+                TimerOverlay(timer: timer, cancel: { timer.cancel() })
+                    .transition(.opacity)
+            }
             if discreet { DiscreetCover(since: recordingStart, onReveal: { setDiscreet(false) }) }
         }
         .statusBarHidden(discreet)
         .persistentSystemOverlays(discreet ? .hidden : .automatic)
+        .modifier(RecordLockReset(recording: busy, locked: $recordLocked, progress: $lockProgress))
+        .modifier(CaptureTimerGuard(timer: timer, mode: mode, scenePhase: scenePhase, say: { show(toast: $0) }))
         .onCameraCaptureEvent(isEnabled: model.settings.volumeShutter && mode != .audio && camera.state == .ready) { event in
             if event.phase == .ended { shutter() }
         }
@@ -416,6 +434,7 @@ struct CaptureScreen: View {
                 QuickTag(HUDTag(rawActive ? "RAW" : "JPEG", trailing: "chevron.down"))
             }
             .accessibilityLabel("Photo format, \(rawActive ? "RAW" : "JPEG")")
+            TimerTag(timer: timer)
         case .video:
             Menu {
                 Picker("Video format", selection: $settings.videoFormat) {
@@ -514,14 +533,22 @@ struct CaptureScreen: View {
             }
             // While the manual controls are open, they take the mode picker's place; the
             // MANUAL tool closes them again.
-            if !busy, !showManual {
+            if !busy, !timer.isRunning, !showManual {
                 ModePicker(mode: Binding(get: { router.mode }, set: { router.mode = $0 }))
                     .opacity(underCameraControl ? 0 : 1)
+            }
+            // While recording, the lock hint and, once locked, the Stop control.
+            if busy {
+                RecordLockBar(locked: recordLocked, progress: lockProgress, orientation: orientation, stop: stopLockedRecording)
             }
             HStack {
                 leftSlot.frame(width: 64, height: 64)
                 Spacer()
-                ShutterButton(mode: mode, recording: busy, action: shutter)
+                ShutterButton(mode: mode, recording: busy || timer.isRunning, locked: busy && recordLocked, action: shutter)
+                    .highPriorityGesture(lockSwipe, including: busy && !recordLocked ? .all : .subviews)
+                    .accessibilityActions {
+                        if busy && !recordLocked { Button("Lock recording", action: lockRecording) }
+                    }
                 Spacer()
                 rightSlot.frame(width: 64, height: 64)
             }
@@ -547,7 +574,7 @@ struct CaptureScreen: View {
     }
 
     @ViewBuilder private var rightSlot: some View {
-        if busy && mode != .photo {
+        if (busy && mode != .photo) || timer.isRunning {
             RoundTool(symbol: "eye.slash.fill", label: "Discreet mode", caption: "DARK", orientation: orientation) { setDiscreet(true) }
         } else if mode != .audio, !busy, camera.state == .ready {
             RoundTool(symbol: "dial.medium", label: "Manual controls", caption: "MANUAL",
@@ -587,11 +614,45 @@ struct CaptureScreen: View {
     }
 
     private func shutter() {
+        // A locked recording ends only from its Stop control: the shutter, a volume button
+        // or the Camera Control can't end it by accident. In discreet mode, without a word.
+        if busy, recordLocked {
+            if !discreet { show(toast: "Recording locked · tap Stop to end it") }
+            return
+        }
+        // A running self-timer or series: the shutter stops it.
+        if timer.isRunning { timer.cancel(); return }
         switch mode {
-        case .photo: takePhoto()
+        case .photo: timer.plan == nil ? takePhoto() : startTimer()
         case .video: camera.isRecording ? camera.stopRecording() : startVideo()
         case .audio: recorder.isRecording ? recorder.stop() : startAudio()
         }
+    }
+
+    // MARK: Record lock
+
+    /// A swipe up from the shutter while recording locks it.
+    private var lockSwipe: some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onChanged { value in lockProgress = RecordLockGesture.progress(dy: Double(value.translation.height)) }
+            .onEnded { value in
+                if RecordLockGesture.locks(dx: Double(value.translation.width), dy: Double(value.translation.height)) { lockRecording() }
+                lockProgress = 0
+            }
+    }
+
+    private func lockRecording() {
+        guard busy, !recordLocked else { return }
+        recordLocked = true
+        // No haptic or announcement in discreet mode (it can't be locked from there now,
+        // but nothing there may give the phone away).
+        guard !discreet else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        AccessibilityNotification.Announcement("Recording locked. Use Stop recording to end it.").post()
+    }
+
+    private func stopLockedRecording() {
+        if camera.isRecording { camera.stopRecording() } else if recorder.isRecording { recorder.stop() }
     }
 
     private func dropMarker() {
@@ -626,6 +687,8 @@ struct CaptureScreen: View {
     }
 
     private func show(toast text: String) {
+        // Discreet mode shows and says nothing.
+        guard !discreet else { return }
         withAnimation(.easeOut(duration: 0.12)) { toast = text }
         AccessibilityNotification.Announcement(text.replacingOccurrences(of: " · ", with: ", ")).post()
         Task {
@@ -634,14 +697,21 @@ struct CaptureScreen: View {
         }
     }
 
-    private func takePhoto(retried: Bool = false) {
+    /// Starts the self-timer or the series chosen; each photo signs its place in the series.
+    private func startTimer() {
+        timer.start(quiet: { discreet }, shoot: { series in takePhoto(series: series) }, finished: {
+            if !busy { setDiscreet(false) }
+        })
+    }
+
+    private func takePhoto(retried: Bool = false, series: [String: String] = [:]) {
         let capturedAt = Date()
         let fix = model.settings.recordLocation ? location.current : nil
         let env = model.settings.recordSensors ? sensors.snapshot(at: capturedAt, location: fix, heading: location.latestHeading) : nil
         let raw = model.settings.photoFormat == .raw
         let url = model.newScratchURL(extension: raw && camera.rawSupported ? "dng" : "jpg")
-        UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
-        if model.settings.screenFlash, !UIAccessibility.isReduceMotionEnabled, !UIAccessibility.prefersCrossFadeTransitions {
+        if !discreet { UIImpactFeedbackGenerator(style: .rigid).impactOccurred() }
+        if model.settings.screenFlash, !discreet, !UIAccessibility.isReduceMotionEnabled, !UIAccessibility.prefersCrossFadeTransitions {
             flash = true
             Task { try? await Task.sleep(for: .milliseconds(70)); flash = false }
         }
@@ -651,13 +721,13 @@ struct CaptureScreen: View {
                 // Rebuild the pipeline and try the same shot once more before giving up.
                 Task {
                     await camera.recover()
-                    if case .unavailable(let why) = camera.state { error = why } else { takePhoto(retried: true) }
+                    if case .unavailable(let why) = camera.state { error = why } else { takePhoto(retried: true, series: series) }
                 }
                 return
             }
             switch result {
             case .success(let (file, format, settings)):
-                let context = model.captureContext(at: capturedAt, location: fix, settings: settings, environment: env)
+                let context = model.captureContext(at: capturedAt, location: fix, settings: settings.merging(series) { _, new in new }, environment: env)
                 Task {
                     // A small preview from the file's own embedded thumbnail: a few
                     // milliseconds, off the main thread, before the file moves to the queue.
@@ -1326,6 +1396,8 @@ private struct ModePicker: View {
 private struct ShutterButton: View {
     let mode: CaptureMode
     let recording: Bool
+    /// The recording is locked: the shutter doesn't stop it, the Stop control above does.
+    var locked = false
     let action: () -> Void
 
     var body: some View {
@@ -1339,6 +1411,7 @@ private struct ShutterButton: View {
                     .overlay(Circle().strokeBorder(Theme.onPale.opacity(0.22), lineWidth: 1.5).padding(13))
                 if recording {
                     RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.live).frame(width: 28, height: 28)
+                        .overlay { if locked { Image(systemName: "lock.fill").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.onPale) } }
                 } else if mode == .photo {
                     Circle().fill(Theme.onPale).frame(width: 14, height: 14)
                 } else {
@@ -1349,7 +1422,8 @@ private struct ShutterButton: View {
             .contentShape(Circle())
         }
         .buttonStyle(ShutterPress())
-        .accessibilityLabel(recording ? "Stop" : mode == .photo ? "Take photo" : "Record")
+        .accessibilityLabel(recording ? (locked ? "Recording locked" : "Stop") : mode == .photo ? "Take photo" : "Record")
+        .accessibilityHint(locked ? "Use Stop recording to end it" : "")
     }
 
     private struct ShutterPress: ButtonStyle {

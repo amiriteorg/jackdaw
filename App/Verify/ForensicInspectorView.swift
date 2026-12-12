@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 
 /// Local forensic media inspector: deep EXIF/TIFF/IPTC/GPS metadata with anomaly checks,
 /// Error Level Analysis (ELA), 2D high-frequency noise residual mapping, a solar shadow
-/// check, evenly spaced video frames, and WAV chunk checks.
+/// check, evenly spaced video frames with 2-second segment checks, and WAV chunk checks.
 struct ForensicInspectorView: View {
     let url: URL
     let kind: EvidenceItem.Kind
@@ -327,6 +327,7 @@ struct ForensicInspectorView: View {
                 .foregroundStyle(Theme.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        VideoSegmentsCard(url: url)
     }
 
     /// Spans listed before the rest are summed up; a long recording has hundreds.
