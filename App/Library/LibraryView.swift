@@ -20,6 +20,9 @@ struct LibraryView: View {
     @State private var folder: String?
     @State private var starredOnly = false
     @State private var gallery: GalleryStart?
+    /// The item the viewer shows, so the grid can keep its cell in view to close back into.
+    @State private var galleryItem: UUID?
+    @State private var cellFrames = GallerySourceFrames()
     @AppStorage("libraryGrid") private var showGrid = false
     // Library tools: timeline, proof report, comparison (LibraryTools.swift).
     @State private var tool: LibraryTool?
@@ -200,12 +203,16 @@ struct LibraryView: View {
             .onAppear { if !FieldTools.shared.pending.isEmpty { showTools = true } }
             .libraryTools($tool)
             .sheet(isPresented: $beWitness) { BeWitnessSheet() }
+            // Presented and removed without the system's slide: the viewer animates itself out
+            // of the grid cell and back, with the library showing behind it.
             .fullScreenCover(item: $gallery) { start in
                 let kind = filter.kind, folder = folder, query = query, starredOnly = starredOnly
                 GalleryView(include: { item in
                     (kind == nil || item.kind == kind) && (folder == nil || item.folder == folder)
                         && (!starredOnly || item.isStarred) && Self.matches(item, query)
-                }, current: start.id)
+                }, current: Binding(get: { galleryItem ?? start.id }, set: { galleryItem = $0 }),
+                   sources: cellFrames, close: { withoutAnimation { gallery = nil; galleryItem = nil } })
+                .presentationBackground(.clear)
             }
             .onChange(of: model.folders) { _, folders in if let f = folder, !folders.contains(f) { folder = nil } }
             // Actions apply to what is selected and showing: drop picks hidden by a filter.
@@ -263,6 +270,7 @@ struct LibraryView: View {
     }
 
     private var grid: some View {
+        ScrollViewReader { proxy in
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 18) {
                 if model.pendingCount > 0 {
@@ -284,12 +292,20 @@ struct LibraryView: View {
                                     if editMode.isEditing {
                                         if chosen { selection.remove(item.id) } else { selection.insert(item.id) }
                                     } else {
-                                        gallery = GalleryStart(id: item.id)
+                                        PerfLog.mark("open")
+                                        PerfLog.beginFrames("viewer")
+                                        galleryItem = item.id
+                                        withoutAnimation { gallery = GalleryStart(id: item.id) }
                                     }
                                 } label: {
                                     GridCell(item: item, selecting: editMode.isEditing, selected: chosen)
                                 }
                                 .buttonStyle(.plain)
+                                .id(item.id)
+                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { cellFrames.cells[item.id] = $0 }
+                                .onScrollVisibilityChange(threshold: 0.95) { shown in
+                                    if shown { cellFrames.visible.insert(item.id) } else { cellFrames.visible.remove(item.id) }
+                                }
                                 .accessibilityAddTraits(chosen ? .isSelected : [])
                                 .contextMenu {
                                     Button { path.append(item.id) } label: { Label("Details", systemImage: "info.circle") }
@@ -306,6 +322,21 @@ struct LibraryView: View {
             }
             .padding(.vertical, 8)
         }
+        // While the viewer is open, keep the cell of the item it shows in view, so closing
+        // flies back into it.
+        .onChange(of: galleryItem) { _, id in
+            guard let id, gallery != nil, !cellFrames.visible.contains(id) else { return }
+            proxy.scrollTo(id, anchor: .center)
+        }
+        }
+        .onAppear { PerfLog.beginFrames("grid") }
+        .onDisappear { PerfLog.endFrames() }
+    }
+
+    private func withoutAnimation(_ change: () -> Void) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction, change)
     }
 
     private func allStarred(_ ids: Set<UUID>) -> Bool {

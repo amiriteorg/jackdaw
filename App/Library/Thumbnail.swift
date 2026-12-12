@@ -45,24 +45,38 @@ struct Thumbnail: View {
 @MainActor
 final class ThumbnailCache {
     static let shared = ThumbnailCache()
-    private let cache = NSCache<NSUUID, UIImage>()
+    /// Bounded so a long scroll through a big library doesn't keep every thumbnail (about
+    /// 0.4 MB each); iOS also empties it under memory pressure.
+    private let cache: NSCache<NSUUID, UIImage> = {
+        let cache = NSCache<NSUUID, UIImage>()
+        cache.countLimit = 500
+        cache.totalCostLimit = 96 << 20
+        return cache
+    }()
 
     func image(for item: EvidenceItem, url: URL) async -> UIImage? {
         if let hit = cache.object(forKey: item.id as NSUUID) { return hit }
         let kind = item.kind
+        let started = ContinuousClock.now
+        defer { PerfLog.duration("thumbnail ready \(url.pathExtension)", .now - started) }
         // A few at a time: a screen of RAW thumbnails decoded at once is enough memory
         // pressure for iOS to interrupt the camera. A cell scrolled away before its turn is
         // skipped.
-        let cgImage: CGImage? = await MediaWorkGate.thumbnails.run {
-            switch kind {
-            case .photo: return Self.photoThumbnail(url)
-            case .video: return await Self.videoThumbnail(url)
-            case .audio, .log: return nil
+        // Decoded and converted for the screen here, off the main thread, so a cell scrolled
+        // into view only has to draw it.
+        let image: UIImage? = await MediaWorkGate.thumbnails.run {
+            let decodeStart = ContinuousClock.now
+            defer { PerfLog.duration("thumbnail decode \(url.pathExtension)", .now - decodeStart) }
+            let cgImage: CGImage? = switch kind {
+            case .photo: Self.photoThumbnail(url)
+            case .video: await Self.videoThumbnail(url)
+            case .audio, .log: nil
             }
+            return cgImage.map(ScreenImage.prepared)
         }
-        guard let cgImage else { return nil }
-        let image = UIImage(cgImage: cgImage)
-        cache.setObject(image, forKey: item.id as NSUUID)
+        guard let image else { return nil }
+        let cost = image.cgImage.map { $0.bytesPerRow * $0.height } ?? 0
+        cache.setObject(image, forKey: item.id as NSUUID, cost: cost)
         return image
     }
 
@@ -81,7 +95,8 @@ final class ThumbnailCache {
                 always ? kCGImageSourceCreateThumbnailFromImageAlways : kCGImageSourceCreateThumbnailFromImageIfAbsent: true,
                 kCGImageSourceCreateThumbnailWithTransform: true,
                 kCGImageSourceThumbnailMaxPixelSize: size,
-                kCGImageSourceShouldCacheImmediately: false
+                // Decoded now, on this thread, not when first drawn on the main thread.
+                kCGImageSourceShouldCacheImmediately: true
             ]
             return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
         }
