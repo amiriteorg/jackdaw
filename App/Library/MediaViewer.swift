@@ -231,6 +231,8 @@ struct Transport: View {
 /// Video frame, sized to its aspect, without the system controls (the transport replaces them).
 struct VideoSurface: UIViewRepresentable {
     let player: AVPlayer
+    /// Clear in the viewer, where a poster frame sits behind until the video draws.
+    var background: UIColor = .black
 
     final class PlayerView: UIView {
         override class var layerClass: AnyClass { AVPlayerLayer.self }
@@ -241,7 +243,7 @@ struct VideoSurface: UIViewRepresentable {
         let view = PlayerView()
         view.playerLayer.player = player
         view.playerLayer.videoGravity = .resizeAspect
-        view.backgroundColor = .black
+        view.backgroundColor = background
         return view
     }
 

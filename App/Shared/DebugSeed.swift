@@ -1,5 +1,6 @@
 #if DEBUG
 import AVFoundation
+import CoreImage
 import JackdawKit
 import UIKit
 
@@ -51,6 +52,36 @@ enum DebugSeed {
         if ProcessInfo.processInfo.arguments.contains("-JackdawSeedTranscript") { await DictaphoneSeed.transcript(model) }
         if ProcessInfo.processInfo.arguments.contains("-JackdawSeedMore") { await more(model) }
         if ProcessInfo.processInfo.arguments.contains("-JackdawSeedRaw") { raw(model) }
+        if ProcessInfo.processInfo.arguments.contains("-JackdawSeedBig") { big(model) }
+    }
+
+    /// `-JackdawSeedBig` as well: four 48 MP JPEGs with sensor-like grain (about 15 MB each),
+    /// like the main camera at full resolution, for timing the viewer and the grid.
+    @MainActor
+    private static func big(_ model: AppModel) {
+        let now = Date()
+        for i in 0..<4 {
+            let url = model.newScratchURL(extension: "jpg")
+            let hue = CGFloat(i) / 4
+            let small = image(text: "48MP \(i + 1)", top: UIColor(hue: hue, saturation: 0.4, brightness: 0.3, alpha: 1),
+                              bottom: UIColor(hue: hue, saturation: 0.5, brightness: 0.8, alpha: 1), portrait: i % 2 == 1)
+            let size = i % 2 == 1 ? CGSize(width: 6048, height: 8064) : CGSize(width: 8064, height: 6048)
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            let grain = CIFilter(name: "CIRandomGenerator")?.outputImage?.cropped(to: CGRect(origin: .zero, size: size))
+            let grainImage = grain.flatMap { CIContext().createCGImage($0, from: $0.extent) }
+            let full = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+                small.draw(in: CGRect(origin: .zero, size: size))
+                if let grainImage {
+                    ctx.cgContext.setAlpha(0.12)
+                    ctx.cgContext.draw(grainImage, in: CGRect(origin: .zero, size: size))
+                }
+            }
+            guard let data = full.jpegData(compressionQuality: 0.9), (try? data.write(to: url)) != nil else { continue }
+            let context = model.captureContext(at: now.addingTimeInterval(-Double(i) * 300 - 30), location: nil,
+                                               settings: ["camera": "Back Wide", "pipeline": "Generated 48 MP sample (debug)"])
+            model.submit(file: url, kind: .photo, format: .jpeg, context: context)
+        }
     }
 
     /// `-JackdawSeedNotes` as well: notes on two photos and the recording that name the same
