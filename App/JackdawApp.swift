@@ -51,6 +51,10 @@ struct JackdawApp: App {
                     router.verifyURL = (try? ReceivedFile(copying: url).url) ?? url
                 }
         }
+        // Timestamps owed by captures signed offline, when iOS gives the app a moment.
+        .backgroundTask(.appRefresh(TrustCenter.refreshTaskID)) { [model] in
+            await model.trust.backgroundRefresh()
+        }
     }
 }
 

@@ -28,6 +28,8 @@ final class AppModel {
     let store: EvidenceStore
     let inbox: CaptureInbox
     let identityStore: IdentityStore
+    /// Timestamps added later, signed notes and witnesses (TrustCenter.swift).
+    let trust: TrustCenter
     let scratch: URL
     /// Recordings left in `scratch` by the last run, listed before anything can start a new
     /// one. Recovery takes only these: a recording started from an intent while the app is
@@ -59,6 +61,7 @@ final class AppModel {
             fatalError("Cannot create the capture store: \(error)")
         }
         identityStore = IdentityStore(directory: support.appendingPathComponent("Identity", isDirectory: true))
+        trust = TrustCenter(storeRoot: store.root)
 
         NotificationCenter.default.addObserver(
             forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main
@@ -91,6 +94,7 @@ final class AppModel {
         await loadIdentity()
         await recoverInterruptedCaptures()
         await reload()
+        trust.start(model: self)
         await processInbox()
         #if DEBUG
         await DebugSeed.runIfRequested(self)
@@ -184,6 +188,7 @@ final class AppModel {
         let pending = await inbox.pending()
         lastSigningError = pending.compactMap(\.lastError).last
         if !signed.isEmpty { await reload() } else { pendingCount = pending.count }
+        await trust.refresh()
     }
 
     func captureContext(
@@ -432,6 +437,7 @@ final class AppModel {
     @discardableResult
     func panicWipe() async -> PanicWipe.Report {
         wipes += 1
+        await trust.wipe()
         let fm = FileManager.default
         let tmp = fm.temporaryDirectory
         // Documents holds only what other apps hand over (Documents/Inbox); Caches, thumbnails

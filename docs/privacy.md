@@ -1,14 +1,14 @@
 # Jackdaw privacy policy
 
-Effective 11 December 2026.
+Effective 12 December 2026.
 
 Jackdaw has no accounts, no analytics, no advertising and no servers of its own. We do not
 collect, receive or store any data about you or anything you capture.
 
 ## What stays on your iPhone
 
-Photos, video, recordings, transcripts, notes and folders are kept only in Jackdaw's own
-storage on your iPhone, and so are the name, organization and country in your signing
+Photos, video, recordings, transcripts, notes (with their signatures), witnesses'
+countersignatures and folders are kept only in Jackdaw's own storage on your iPhone, and so are the name, organization and country in your signing
 certificate and the timestamp server you choose. All of these are excluded from iCloud and
 computer backups. They leave the device only when you share or export them yourself. The
 signing key is kept in the iPhone's Secure Enclave (below). Your other preferences, such as the
@@ -37,8 +37,9 @@ name.
   looked up online, and links are never opened.
 - **Clearing.** Deleting an item removes it from the device. "Hold to clear everything", the
   second PIN and (when you turn it on) ten wrong PINs remove all items, captures waiting to be
-  signed, exports and the signing key, and reset the certificate's name, organization and
-  country and the timestamp server to the defaults. The PIN stays.
+  signed, timestamps waiting to be added, exports and the signing key, and reset the
+  certificate's name, organization and country and the timestamp server to the defaults. The
+  PIN stays.
 
 ## The one network request
 
@@ -47,13 +48,29 @@ signature, never the media, to a public RFC 3161 timestamp server (Sectigo by de
 server you choose) over HTTPS; plain-HTTP servers are refused. The server returns a signed
 time. Its operator sees the hash and your IP address, as with any web request, and the same
 hash is inside the timestamp in the file, so the operator could match a published file to
-that request. Turn the timestamp off in Settings › Signing to make no
+that request. A capture signed while the server can't be reached is timestamped later in
+the same way, over the signed file's hash, once the phone is online and Jackdaw is open (or
+when iOS gives it a moment in the background); with the timestamp on, each note you save is
+timestamped too, over the hash of its signed entry. Jackdaw learns that the phone is online
+from iOS itself, which sends nothing. Turn the timestamp off in Settings › Signing to make no
 network requests at all.
+
+## Witness: a direct link between two phones
+
+**Ask a witness** and **Be a witness** connect two phones running Jackdaw directly, over
+Wi-Fi or Bluetooth (Apple's MultipeerConnectivity, encrypted), never over the internet or
+through any server. The phones look for each other only while one of those sheets is open, and
+stop when it closes. Each shows the other a random name ("Jackdaw 3F9A"), not the phone's own
+name. The asking phone sends only the capture's SHA-256, when it was taken and the fingerprint
+of the key that signed it. The witness phone sends back its signature with its signing
+certificate, which carries the name set in its Settings › Identity, and its location only if
+its person turns that on. iOS asks for Local Network permission the first time.
 
 ## Permissions
 
-Camera, microphone, speech recognition, location and photo-library access are each used only
-for the feature that asks for them, and only on the device.
+Camera, microphone, speech recognition, location, local network (for the witness link only)
+and photo-library access are each used only for the feature that asks for them, and only on
+the device.
 
 ## Children
 

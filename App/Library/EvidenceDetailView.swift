@@ -12,7 +12,6 @@ struct EvidenceDetailView: View {
     @State private var verifying = false
     @State private var transcribing = false
     @State private var transcribeError: String?
-    @State private var notes = ""
     @State private var exportURL: URL?
     @State private var exporting = false
     @State private var exportError: String?
@@ -32,7 +31,6 @@ struct EvidenceDetailView: View {
     @State private var readTextError: String?
     @State private var confirmMaps = false
     @Environment(\.openURL) private var openURL
-    @FocusState private var editingNotes: Bool
 
     private var item: EvidenceItem? { model.items.first { $0.id == id } }
 
@@ -43,6 +41,7 @@ struct EvidenceDetailView: View {
                     if let savedCopy { copyBanner(savedCopy) }
                     media(item)
                     receipt(item)
+                    LaterTimestampCard(item: item)
                     if let env = item.environment, !env.isEmpty, item.derivedFrom == nil {
                         sensorsCard(item, env: env)
                     }
@@ -51,7 +50,8 @@ struct EvidenceDetailView: View {
                     if let marks = item.markers, !marks.isEmpty { markers(marks) }
                     if item.kind == .audio { transcript(item) }
                     if item.kind == .photo { photoText(item) }
-                    notesCard(item)
+                    SignedNotesCard(item: item)
+                    if item.derivedFrom == nil { WitnessCard(item: item) }
                     MentionsCard(item: item, index: model.caseIndex)
                     custody(item)
                     if let report, !report.rawJSON.isEmpty { raw(report) }
@@ -128,7 +128,6 @@ struct EvidenceDetailView: View {
                 Button("OK", role: .cancel) {}
             } message: { Text(cleanCopyError ?? "") }
             .task {
-                notes = item.notes
                 let url = model.mediaURL(for: item)
                 if item.kind != .photo, playback == nil { playback = PlayerModel(url: url) }
                 if item.kind == .audio, peaks.isEmpty { peaks = await Waveform.peaks(of: url) }
@@ -215,7 +214,7 @@ struct EvidenceDetailView: View {
     private func facts(_ item: EvidenceItem) -> [(String, String)] {
         var rows: [(String, String)] = [
             ("Signed", item.signature.signedAt.formatted(.iso8601)),
-            ("Timestamp", item.signature.timestamped ? (item.signature.timestampAuthority.flatMap { URL(string: $0)?.host() } ?? "yes") : "none"),
+            ("Timestamp", model.trust.timestampFact(for: item)),
             ("Signer", report?.commonName ?? report?.issuer ?? "—"),
             ("Key", String(item.signature.signerFingerprint.prefix(16)).uppercased()),
             ("Size", ByteCountFormatter.string(fromByteCount: item.byteCount, countStyle: .file)),
@@ -486,33 +485,6 @@ struct EvidenceDetailView: View {
         }
     }
 
-    private func notesCard(_ item: EvidenceItem) -> some View {
-        Card {
-            HStack {
-                Eyebrow("Notes")
-                Spacer()
-                FolderMenu(ids: [item.id]) {
-                    HStack(spacing: 5) {
-                        Image(systemName: item.folder == nil ? "folder" : "folder.fill")
-                        Text(item.folder ?? "Add to folder").lineLimit(1)
-                    }
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(item.folder == nil ? Theme.secondary : Theme.primary)
-                }
-            }
-            TextField("Notes…", text: $notes, axis: .vertical)
-                .lineLimit(3...12)
-                .focused($editingNotes)
-                .foregroundStyle(Theme.primary)
-            if notes != item.notes {
-                Button("Save notes") { saveNotes(item); editingNotes = false }
-                    .buttonStyle(PillButtonStyle())
-            }
-            Text("Kept with the item and exported with it; not part of the signed file.")
-                .font(.caption).foregroundStyle(Theme.tertiary)
-        }
-    }
-
     /// A 64-digit hash in a history line, as upper-case groups of eight: it wraps between
     /// groups, never inside one with an inserted hyphen that reads as part of the hash.
     static func groupingHashes(_ text: String) -> String {
@@ -656,16 +628,6 @@ struct EvidenceDetailView: View {
             }
         } catch {
             readTextError = error.localizedDescription
-        }
-    }
-
-    private func saveNotes(_ item: EvidenceItem) {
-        let text = notes
-        Task {
-            try? await model.update(item.id) {
-                $0.notes = text
-                $0.appendCustody(CustodyEvent(.annotated, detail: "Notes edited"))
-            }
         }
     }
 

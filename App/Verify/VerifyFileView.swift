@@ -18,13 +18,17 @@ struct VerifyFileView: View {
         var byteCount: Int64
         var report: VerificationReport?
         var error: String?
+        /// Set for a file an export carries beside a capture (notes.json, witness-….json, .tsr).
+        var sidecar: SidecarVerifier.Report? = nil
     }
 
     var body: some View {
         NavigationStack {
             List {
                 Group {
-                    if let result {
+                    if let result, let sidecar = result.sidecar {
+                        SidecarSection(report: sidecar)
+                    } else if let result {
                         verdict(result)
                         if let report = result.report, report.state != .missing {
                             details(report)
@@ -117,6 +121,7 @@ struct VerifyFileView: View {
     }
 
     private func summary(_ result: Result) -> (String, String, String, Color) {
+        if let sidecar = result.sidecar { return (sidecar.title, sidecar.detail, "doc.text", Theme.secondary) }
         if let error = result.error { return ("Could not read the file", error, "exclamationmark.triangle.fill", Theme.attention) }
         guard result.format != nil, let report = result.report else {
             return ("Format not supported", "This kind of file can't carry Content Credentials that this app can read.", "questionmark.circle.fill", .secondary)
@@ -166,6 +171,10 @@ struct VerifyFileView: View {
         await Task.detached {
             let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0
             let sha = try? Hashing.sha256Hex(ofFileAt: url)
+            if size <= 4 * 1024 * 1024, let data = try? Data(contentsOf: url),
+               let sidecar = SidecarVerifier.inspect(data, fileName: url.lastPathComponent) {
+                return Result(format: nil, sha256: sha, byteCount: size, report: nil, error: nil, sidecar: sidecar)
+            }
             guard let format = ProvenanceVerifier.format(forFileAt: url) else {
                 return Result(format: nil, sha256: sha, byteCount: size, report: nil, error: nil)
             }

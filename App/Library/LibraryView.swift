@@ -14,6 +14,7 @@ struct LibraryView: View {
     @State private var verifyURL: URL?
     @State private var showConnections = false
     @State private var showTools = false
+    @State private var beWitness = false
     @State private var filter: Filter = .all
     @State private var query = ""
     @State private var folder: String?
@@ -111,6 +112,9 @@ struct LibraryView: View {
                         Button { showTools = true } label: {
                             Label("Pocket tools", systemImage: "wrench.and.screwdriver")
                         }
+                        Button { beWitness = true } label: {
+                            Label("Be a witness", systemImage: "person.2.wave.2")
+                        }
                     } label: {
                         Image(systemName: "point.3.connected.trianglepath.dotted")
                     }
@@ -172,6 +176,7 @@ struct LibraryView: View {
             .sheet(item: $verifyURL, onDismiss: model.cleanUpTemporaryFiles) { url in VerifyFileView(url: url) }
             .sheet(isPresented: $showConnections) { CaseView() }
             .sheet(isPresented: $showTools) { PocketToolsView() }
+            .sheet(isPresented: $beWitness) { BeWitnessSheet() }
             .fullScreenCover(item: $gallery) { start in
                 let kind = filter.kind, folder = folder, query = query, starredOnly = starredOnly
                 GalleryView(include: { item in
