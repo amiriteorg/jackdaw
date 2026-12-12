@@ -20,6 +20,9 @@ struct LibraryView: View {
     @State private var starredOnly = false
     @State private var gallery: GalleryStart?
     @AppStorage("libraryGrid") private var showGrid = false
+    // Library tools: timeline, proof report, comparison (LibraryTools.swift).
+    @State private var tool: LibraryTool?
+    @AppStorage("exportProofReport") private var exportReport = false
 
     enum Filter: String, CaseIterable, Identifiable {
         case all = "All", photo = "Photo", video = "Video", audio = "Audio"
@@ -111,6 +114,16 @@ struct LibraryView: View {
                         Button { showTools = true } label: {
                             Label("Pocket tools", systemImage: "wrench.and.screwdriver")
                         }
+                        Button { tool = .timeline } label: {
+                            Label("Timeline", systemImage: "calendar.day.timeline.leading")
+                        }
+                        Button {
+                            tool = .report(items: visible, scope: ProofReportScope.library(folder: folder, kind: filter.kind,
+                                                                                           starredOnly: starredOnly, query: query))
+                        } label: {
+                            Label("Proof report (PDF)", systemImage: "doc.text.magnifyingglass")
+                        }
+                        .disabled(visible.isEmpty)
                     } label: {
                         Image(systemName: "point.3.connected.trianglepath.dotted")
                     }
@@ -143,18 +156,16 @@ struct LibraryView: View {
                         }
                         .disabled(selection.isEmpty)
                         .accessibilityLabel(allStarred(selection) ? "Unstar selected" : "Star selected")
+                        SelectionToolsMenu(selected: visible.filter { selection.contains($0.id) }, tool: $tool)
                         Spacer()
                         Button(selection.count == visible.count ? "Select none" : "Select all") {
                             selection = selection.count == visible.count ? [] : Set(visible.map(\.id))
                         }
                         .font(.footnote)
                         Spacer()
-                        Button {
+                        ExportMenu(count: selection.count, includeReport: $exportReport, exporting: exporting) {
                             Task { await export(model.items.filter { selection.contains($0.id) }) }
-                        } label: {
-                            if exporting { ProgressView() } else { Text("Export") }
                         }
-                        .disabled(selection.isEmpty || exporting)
                     }
                 }
             }
@@ -172,6 +183,7 @@ struct LibraryView: View {
             .sheet(item: $verifyURL, onDismiss: model.cleanUpTemporaryFiles) { url in VerifyFileView(url: url) }
             .sheet(isPresented: $showConnections) { CaseView() }
             .sheet(isPresented: $showTools) { PocketToolsView() }
+            .libraryTools($tool)
             .fullScreenCover(item: $gallery) { start in
                 let kind = filter.kind, folder = folder, query = query, starredOnly = starredOnly
                 GalleryView(include: { item in
@@ -294,7 +306,7 @@ struct LibraryView: View {
         guard !items.isEmpty else { return }
         exporting = true
         defer { exporting = false }
-        do { exportURL = try await model.exportBundle(items) } catch { exportError = error.localizedDescription }
+        do { exportURL = try await model.exportBundle(items, proofReport: exportReport) } catch { exportError = error.localizedDescription }
     }
 }
 

@@ -31,6 +31,8 @@ struct EvidenceDetailView: View {
     @State private var readingText = false
     @State private var readTextError: String?
     @State private var confirmMaps = false
+    /// "Compare with…" (LibraryTools.swift).
+    @State private var tool: LibraryTool?
     @Environment(\.openURL) private var openURL
     @FocusState private var editingNotes: Bool
 
@@ -76,6 +78,7 @@ struct EvidenceDetailView: View {
             .fullScreenCover(isPresented: $zoomPhoto) { ZoomablePhoto(url: model.mediaURL(for: item)) }
             .fullScreenCover(isPresented: $covering) { CoverAreasView(item: item) { savedCopy = $0.id } }
             .sheet(isPresented: $editing) { EditCopyView(item: item) { savedCopy = $0.id } }
+            .libraryTools($tool) { savedCopy = $0.id }
             .sheet(isPresented: $showInspector) {
                 ForensicInspectorView(
                     url: model.mediaURL(for: item),
@@ -114,6 +117,11 @@ struct EvidenceDetailView: View {
                             Divider()
                             Button { editing = true } label: {
                                 Label(item.kind == .audio ? "Trim or mute…" : "Trim…", systemImage: "scissors")
+                            }
+                        }
+                        if CompareView.comparable(item) {
+                            Button { tool = .compare(item.id, nil) } label: {
+                                Label("Compare with…", systemImage: "rectangle.split.2x1")
                             }
                         }
                     } label: { Image(systemName: "square.and.arrow.up") }
