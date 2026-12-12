@@ -27,7 +27,7 @@ struct Thumbnail: View {
         }
         .task(id: item?.id) {
             image = nil
-            guard let item, item.kind != .audio, ThumbnailCache.shared.cached(item.id) == nil else { return }
+            guard let item, item.kind != .audio, item.kind != .log, ThumbnailCache.shared.cached(item.id) == nil else { return }
             image = await ThumbnailCache.shared.image(for: item, url: model.mediaURL(for: item))
         }
     }
@@ -37,6 +37,7 @@ struct Thumbnail: View {
         case .photo: "photo"
         case .video: "video"
         case .audio: "waveform"
+        case .log: "chart.xyaxis.line"
         }
     }
 }
@@ -56,7 +57,7 @@ final class ThumbnailCache {
             switch kind {
             case .photo: return Self.photoThumbnail(url)
             case .video: return await Self.videoThumbnail(url)
-            case .audio: return nil
+            case .audio, .log: return nil
             }
         }
         guard let cgImage else { return nil }

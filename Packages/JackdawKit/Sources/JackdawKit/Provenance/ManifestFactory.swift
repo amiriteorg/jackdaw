@@ -29,6 +29,11 @@ public struct CaptureContext: Codable, Sendable, Hashable {
     /// The transcript made live while recording, on the device. Kept in the library only;
     /// the ingestor binds it to the signed file's hash.
     public var transcript: Transcript? = nil
+    /// The title to give the capture in the library (a walkthrough step's name), instead of
+    /// the kind and time. Library only, like the folder: the signed title stays generic.
+    public var libraryTitle: String?
+    /// The walkthrough step the capture is for. Library only.
+    public var walkthroughStep: UUID?
 
     public init(
         capturedAt: Date,
@@ -64,6 +69,9 @@ public enum ManifestFactory {
     public static let sensorsAssertionLabel = "org.amirite.jackdaw.sensors"
     public static let videoSegmentsAssertionLabel = "org.amirite.jackdaw.video-segments"
     static let digitalCapture = "http://cv.iptc.org/newscodes/digitalsourcetype/digitalCapture"
+    /// A log the app drew from measurements (the noise log) is data-driven media, not a capture
+    /// of the scene.
+    static let dataDrivenMedia = "http://cv.iptc.org/newscodes/digitalsourcetype/dataDrivenMedia"
 
     public static func manifestJSON(kind: EvidenceItem.Kind, format: MediaFormat, title: String, context: CaptureContext,
                                     sequence: SequenceLink? = nil) throws -> String {
@@ -113,7 +121,7 @@ public enum ManifestFactory {
                 "data": [
                     "actions": [[
                         "action": "c2pa.created",
-                        "digitalSourceType": digitalCapture,
+                        "digitalSourceType": kind == .log ? dataDrivenMedia : digitalCapture,
                         "when": when
                     ]]
                 ]

@@ -127,7 +127,8 @@ final class AudioRecorder: NSObject {
     /// Starts keeping the last `seconds` in memory. Only with microphone permission already
     /// given: arming never asks.
     func armPreRoll(seconds: Double) {
-        guard !isRecording, !isStarting, preRoll == nil, AVAudioApplication.shared.recordPermission == .granted else { return }
+        guard !isRecording, !isStarting, preRoll == nil, AVAudioApplication.shared.recordPermission == .granted,
+              MicrophoneBroker.shared.claim(.preRoll) else { return }
         do {
             let stereo = DictaphoneOptions.stereo
             let session = try Self.configureSession(stereo: stereo)
@@ -144,7 +145,9 @@ final class AudioRecorder: NSObject {
         preRoll?.stop()
         preRoll = nil
         isPreRolling = false
-        if !isRecording, !isStarting {
+        MicrophoneBroker.shared.release(.preRoll)
+        // Not while the sound level meter has the session: deactivating it would stop the meter.
+        if !isRecording, !isStarting, MicrophoneBroker.shared.holder == nil {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
     }
@@ -153,10 +156,22 @@ final class AudioRecorder: NSObject {
         guard !isRecording, !isStarting else { return }
         isStarting = true
         defer { isStarting = false }
+        // Only one user of the microphone at a time; the pre-roll hands over below. Refuse
+        // before asking for permission, and again after (asking can take a while).
+        if let holder = MicrophoneBroker.shared.holder, holder != .preRoll, holder != .dictaphone {
+            completion(.failure(RecorderError.microphoneBusy))
+            return
+        }
         guard await AVAudioApplication.requestRecordPermission() else {
             completion(.failure(RecorderError.permissionDenied))
             return
         }
+        if let holder = MicrophoneBroker.shared.holder, holder != .preRoll, holder != .dictaphone {
+            completion(.failure(RecorderError.microphoneBusy))
+            return
+        }
+        MicrophoneBroker.shared.release(.preRoll)
+        MicrophoneBroker.shared.claim(.dictaphone)
         // Take what the pre-roll kept before the recorder claims the microphone.
         preRollFile = nil
         var kept: (samples: [Float], rate: Double, channels: Int)?
@@ -230,6 +245,7 @@ final class AudioRecorder: NSObject {
             preRollFile = nil
             liveTranscriber?.cancel()
             liveTranscriber = nil
+            MicrophoneBroker.shared.release(.dictaphone)
             completion(.failure(error))
         }
     }
@@ -343,6 +359,7 @@ final class AudioRecorder: NSObject {
         startedAt = nil
         level = 0
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        MicrophoneBroker.shared.release(.dictaphone)
         let completion = completion
         self.completion = nil
         if let (file, seconds) = preRollFile {
@@ -398,9 +415,10 @@ final class AudioRecorder: NSObject {
     }
 
     enum RecorderError: LocalizedError {
-        case permissionDenied, couldNotStart, stoppedEarly, couldNotResume, mediaServicesReset
+        case permissionDenied, couldNotStart, stoppedEarly, couldNotResume, mediaServicesReset, microphoneBusy
         var errorDescription: String? {
             switch self {
+            case .microphoneBusy: "The sound level meter is using the microphone. Stop it in Pocket tools › Sound level first."
             case .couldNotResume: "the recording could not resume after an interruption"
             case .mediaServicesReset: "iOS reset its audio services"
             case .permissionDenied: "Microphone access is off. Turn it on in Settings › Jackdaw."

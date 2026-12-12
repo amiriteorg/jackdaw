@@ -97,10 +97,12 @@ struct EvidenceDetailView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        Button { Task { await shareClean(item) } } label: {
-                            Label("Share clean copy", systemImage: "eye.slash")
+                        if item.kind != .log {
+                            Button { Task { await shareClean(item) } } label: {
+                                Label("Share clean copy", systemImage: "eye.slash")
+                            }
+                            .disabled(makingClean)
                         }
-                        .disabled(makingClean)
                         Section {
                             Button { shareOriginal = model.mediaURL(for: item) } label: {
                                 Label("Share original file", systemImage: "doc")
@@ -141,7 +143,7 @@ struct EvidenceDetailView: View {
             .task {
                 notes = item.notes
                 let url = model.mediaURL(for: item)
-                if item.kind != .photo, playback == nil { playback = PlayerModel(url: url) }
+                if item.kind == .video || item.kind == .audio, playback == nil { playback = PlayerModel(url: url) }
                 if item.kind == .audio, peaks.isEmpty { peaks = await Waveform.peaks(of: url) }
                 facts = await MediaFacts.of(url: url, kind: item.kind)
                 await verify(item, log: false)
@@ -196,8 +198,10 @@ struct EvidenceDetailView: View {
                 Button { Task { await verify(item, log: true) } } label: { Text(verifying ? "Checking…" : "Verify again") }
                     .buttonStyle(PillButtonStyle(prominent: false))
                     .disabled(verifying)
-                Button { showInspector = true } label: { Label("Inspect", systemImage: "viewfinder") }
-                    .buttonStyle(PillButtonStyle(prominent: false))
+                if item.kind != .log {
+                    Button { showInspector = true } label: { Label("Inspect", systemImage: "viewfinder") }
+                        .buttonStyle(PillButtonStyle(prominent: false))
+                }
                 if item.derivedFrom == nil, let location = item.location {
                     let coordinates = String(format: "%.6f, %.6f", location.latitude, location.longitude)
                     Menu {
@@ -383,6 +387,8 @@ struct EvidenceDetailView: View {
                 } label: { Label("Open player", systemImage: "waveform") }
                     .buttonStyle(PillButtonStyle(prominent: false))
             }
+        case .log:
+            NoiseLogPreview(url: url)
         }
     }
 
@@ -612,6 +618,7 @@ struct EvidenceDetailView: View {
         case MediaFormat.jpeg.mimeType: "JPEG"
         case MediaFormat.quickTime.mimeType: "MOV"
         case MediaFormat.wav.mimeType: "WAV 24/48"
+        case MediaFormat.svg.mimeType: "SVG"
         default: item.mimeType
         }
     }

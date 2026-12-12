@@ -111,6 +111,15 @@ struct LibraryView: View {
                         Button { showTools = true } label: {
                             Label("Pocket tools", systemImage: "wrench.and.screwdriver")
                         }
+                        // Field tools: open straight on Pocket tools' stack.
+                        Section {
+                            Button { FieldTools.shared.open([.walkthroughs]); showTools = true } label: {
+                                Label("Walkthroughs", systemImage: "checklist")
+                            }
+                            Button { FieldTools.shared.open([.soundLevel]); showTools = true } label: {
+                                Label("Sound level", systemImage: "waveform.badge.magnifyingglass")
+                            }
+                        }
                     } label: {
                         Image(systemName: "point.3.connected.trianglepath.dotted")
                     }
@@ -172,6 +181,8 @@ struct LibraryView: View {
             .sheet(item: $verifyURL, onDismiss: model.cleanUpTemporaryFiles) { url in VerifyFileView(url: url) }
             .sheet(isPresented: $showConnections) { CaseView() }
             .sheet(isPresented: $showTools) { PocketToolsView() }
+            // The camera's walkthrough and noise log tags open the library on a field tool.
+            .onAppear { if !FieldTools.shared.pending.isEmpty { showTools = true } }
             .fullScreenCover(item: $gallery) { start in
                 let kind = filter.kind, folder = folder, query = query, starredOnly = starredOnly
                 GalleryView(include: { item in
@@ -380,6 +391,7 @@ struct EvidenceRow: View {
         case MediaFormat.jpeg.mimeType: "JPEG"
         case MediaFormat.quickTime.mimeType: "MOV"
         case MediaFormat.wav.mimeType: "WAV"
+        case MediaFormat.svg.mimeType: "Noise log"
         default: item.mimeType
         }
     }

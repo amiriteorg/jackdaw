@@ -162,6 +162,7 @@ struct ConnectionRow: View {
         case .photo: "photo"
         case .video: "video"
         case .audio: "waveform"
+        case .log: "chart.xyaxis.line"
         }
     }
 }

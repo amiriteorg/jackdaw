@@ -182,6 +182,9 @@ struct CaptureScreen: View {
         // A format change rebuilds the pipeline; RAW photos use the physical lenses, JPEG
         // the multi-lens camera. (One watcher: the chain is long for the type checker.)
         .onChange(of: formatKey) { _, _ in Task { await configureForMode() } }
+        // Field tools: a walkthrough step closes the library onto the camera; the sound level
+        // meter taking or giving back the microphone rebuilds the pipeline without or with it.
+        .modifier(FieldToolsCameraHooks(showLibrary: $showLibrary) { Task { await configureForMode() } })
         // Photos and video are turned to how the phone is held; a recording keeps the angle
         // it started with.
         .onChange(of: orientation.captureAngle, initial: true) { _, angle in camera.captureAngle = angle }
@@ -376,7 +379,9 @@ struct CaptureScreen: View {
             } else {
                 specTags
             }
-            if !model.settings.captureFolder.isEmpty { folderTag }
+            // A walkthrough step files captures in its own folder, in place of the folder tag.
+            FieldToolsTags(busy: busy) { open(.library) }
+            if !model.settings.captureFolder.isEmpty, FieldTools.shared.captureTarget == nil { folderTag }
             Spacer(minLength: 4)
             if let storage = StorageEstimate.label(mode: mode, raw: rawActive, video: model.settings.videoFormat) {
                 HUDTag(storage.replacingOccurrences(of: "≈ ", with: ""), symbol: mode == .photo ? "photo.stack" : "internaldrive",
@@ -627,6 +632,10 @@ struct CaptureScreen: View {
         guard !camera.isRecording else { return }
         switch mode {
         case .photo: await camera.configure(forVideo: false, video: model.settings.videoFormat, rawPhotos: model.settings.photoFormat == .raw)
+        // The sound level meter has the microphone, and a capture session with one would take
+        // over the audio session: show the picture without it; recording waits (startVideo).
+        case .video where MicrophoneBroker.shared.holder == .noiseMeter:
+            await camera.configure(forVideo: false, video: model.settings.videoFormat, rawPhotos: false)
         case .video: await camera.configure(forVideo: true, video: model.settings.videoFormat, appleLog: model.settings.appleLog,
                                             frameRate: model.settings.videoFrameRate)
         case .audio: camera.stop()
@@ -765,6 +774,11 @@ struct CaptureScreen: View {
     }
 
     private func startVideo(retried: Bool = false) {
+        if MicrophoneBroker.shared.holder == .noiseMeter {
+            errorTitle = "Video not started"
+            error = "The sound level meter is using the microphone. Stop the noise log to record video."
+            return
+        }
         let capturedAt = Date()
         let fix = model.settings.recordLocation ? location.current : nil
         let env = model.settings.recordSensors ? sensors.snapshot(at: capturedAt, location: fix, heading: location.latestHeading) : nil

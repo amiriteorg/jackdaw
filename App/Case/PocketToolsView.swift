@@ -9,11 +9,14 @@ struct PocketToolsView: View {
     @State private var link = ""
     @State private var phone = ""
     @State private var text = ""
+    /// The field tools open on this stack (also from the camera's tags and the library's menu).
+    @State private var path: [FieldToolsDestination] = []
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             Form {
                 Group {
+                    FieldToolsSection()
                     linkSection
                     phoneSection
                     textSection
@@ -32,6 +35,8 @@ struct PocketToolsView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
+            .navigationDestination(for: FieldToolsDestination.self) { FieldToolsScreen(destination: $0, path: $path) }
+            .onAppear { if case let pending = FieldTools.shared.takePending(), !pending.isEmpty { path = pending } }
         }
     }
 
