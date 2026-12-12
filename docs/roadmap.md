@@ -45,6 +45,12 @@ Planned releases translating the Jackdaw investigative blueprint into iOS-native
 - **Re-take a view:** an earlier photo (from the format menu, or "Re-take this view" in a photo's details) over the viewfinder, with opacity and edges only, to shoot the same framing again (move-in, move-out). The new capture signs the SHA-256 of the one it matched; the overlay never reaches the file, and it is removed when the app locks or the photo is deleted.
 - **AirPods:** a stem click (AirPods Camera Control, iOS 26) arrives as the same capture event as the volume buttons; in discreet mode the system's capture sound in the AirPods is turned off.
 
+
+**Trust (provenance):**
+- **Timestamp later:** a capture signed while the timestamp server can't be reached is queued (the queue persists) and gets an RFC 3161 timestamp over its SHA-256 once the phone is online and Jackdaw is open (NWPathMonitor, which sends nothing), or in a background refresh when iOS allows. Same server, Settings switch and HTTPS-only rule; nothing queues while timestamping is off. The token is kept beside the untouched file as `timestamp.tsr`, logged as "timestampedLater", exported, and checkable with `openssl ts -verify` (in the export's README). Item details say waiting for a connection, added later at a time, or couldn't be added and why. Own DER TimeStampReq encoder and TimeStampResp parser (status, imprint and nonce checked), tested against OpenSSL. Wipes clear the queue and tokens.
+- **Signed notes:** notes are an append-only history in `notes.json`; each entry is RFC 8785 canonical JSON of the capture hash, the text, the time and the previous entry's hash, signed with the phone's key, and timestamped later when timestamping is on. Editing adds an entry. Details show each entry's signature state; exports carry `notes.json` with the certificates; Verify checks it. Notes from before are kept as a first entry marked "added before notes were signed". C2PA update manifests (c2pa-swift 0.1.0 has the Update intent) aren't used: they would rewrite the signed file.
+- **Witness:** "Ask a witness" on an item and "Be a witness" in Library › Case tools connect two phones directly (MultipeerConnectivity, encryption required, only while the sheet is open). The witness sees exactly what it is asked to sign and accepts; it signs the capture's hash, the requester's key and its own time (and its place only if its person adds it) with its own key. Details show "Witnessed by …"; exports carry `witness-*.json`; Verify checks it.
+
 ## Release 1.2 — Environmental Provenance, Solar Geometry & Forensic Media Inspector
 - **Multi-sensor provenance sidecar (RFC 8785 JCS):** Optional barometric pressure (`CMAltimeter`), 6-axis optical attitude (pitch, roll, yaw), true/magnetic compass heading, and monotonic uptime signed into C2PA (`org.amirite.jackdaw.sensors`) and exported as `sensor-sidecar.json`.
 - **SunCalc solar geometry & shadow verifier:** Pure-Swift astronomical solar azimuth/altitude calculator, viewfinder solar compass HUD, and an interactive digital shadow protractor for verifying claimed time and coordinates (`±1.5°` tolerance).
@@ -102,7 +108,7 @@ Still to do:
 - Trimmed video uses passthrough export and may keep the cut part hidden behind an edit list; re-encode or check the sample tables.
 - Some c2pa results marked invalid are read as valid when the old status list is empty.
 - With location off, true-north attitude and heading can narrow down where a capture was made; record magnetic data only.
-- Smaller: a blocked timestamp isn't shown; the app's transitive packages aren't pinned.
+- Smaller: the app's transitive packages aren't pinned. (A blocked timestamp is shown, and added later, since 1.6.)
 
 ## Release 1.5 — Consumer Mode, PDF Proof Dossiers, Voice Redaction & Encrypted Backup
 - **Dual-mode workspace:** Everyday Protection mode alongside Pro Investigator mode, with Condition Walkthrough presets (Move-In, Rental Car, Insurance Claim, Marketplace Sale).

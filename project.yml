@@ -56,7 +56,9 @@ targets:
         UIRequiresFullScreen: true
         UIStatusBarStyle: UIStatusBarStyleLightContent
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        UIBackgroundModes: [audio]
+        UIBackgroundModes: [audio, fetch]
+        # A timestamp owed by a capture signed offline is retried when iOS allows.
+        BGTaskSchedulerPermittedIdentifiers: [org.amirite.jackdaw.timestamp]
         NSSupportsLiveActivities: true
         LSSupportsOpeningDocumentsInPlace: false
         CFBundleDocumentTypes:
@@ -71,6 +73,9 @@ targets:
         NSSpeechRecognitionUsageDescription: Jackdaw transcribes recordings on this device. Audio is never sent to a server.
         NSLocationWhenInUseUsageDescription: Only when you turn it on, Jackdaw records where a capture was made inside its signed Content Credentials.
         NSMotionUsageDescription: Only when you turn on environmental sensors, Jackdaw records barometric pressure and device attitude inside each capture's signed Content Credentials.
+        # Witness: a direct link between two phones, only while its sheet is open.
+        NSLocalNetworkUsageDescription: Only while you ask for or act as a witness, Jackdaw connects directly to a phone nearby running Jackdaw. Nothing goes over the internet.
+        NSBonjourServices: [_jackdaw-wit._tcp, _jackdaw-wit._udp]
 
   JackdawLockedCapture:
     type: extensionkit-extension

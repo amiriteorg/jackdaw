@@ -250,7 +250,7 @@ private struct TimestampView: View {
                         }
                     }
                 } footer: {
-                    Text("An RFC 3161 server countersigns the moment of signing, proving the file existed then. It receives only a hash, never the media, over an encrypted connection. Offline, captures are signed without it and their history says so.")
+                    Text("An RFC 3161 server countersigns the moment of signing, proving the file existed then. It receives only a hash, never the media, over an encrypted connection. Offline, captures are signed without it, and the timestamp is added over the file's hash once the phone is online and Jackdaw is open; the file isn't changed.")
                 }
             }
             .listRowBackground(Theme.surface)

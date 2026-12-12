@@ -14,6 +14,7 @@ struct LibraryView: View {
     @State private var verifyURL: URL?
     @State private var showConnections = false
     @State private var showTools = false
+    @State private var beWitness = false
     @State private var filter: Filter = .all
     @State private var query = ""
     @State private var folder: String?
@@ -133,6 +134,9 @@ struct LibraryView: View {
                             Label("Proof report (PDF)", systemImage: "doc.text.magnifyingglass")
                         }
                         .disabled(visible.isEmpty)
+                        Button { beWitness = true } label: {
+                            Label("Be a witness", systemImage: "person.2.wave.2")
+                        }
                     } label: {
                         Image(systemName: "point.3.connected.trianglepath.dotted")
                     }
@@ -195,6 +199,7 @@ struct LibraryView: View {
             // The camera's walkthrough and noise log tags open the library on a field tool.
             .onAppear { if !FieldTools.shared.pending.isEmpty { showTools = true } }
             .libraryTools($tool)
+            .sheet(isPresented: $beWitness) { BeWitnessSheet() }
             .fullScreenCover(item: $gallery) { start in
                 let kind = filter.kind, folder = folder, query = query, starredOnly = starredOnly
                 GalleryView(include: { item in
