@@ -404,15 +404,22 @@ struct HistogramView: View {
     }
 }
 
-/// Focus peaking: amber where the frame's edges are sharp, drawn over the viewfinder at the
-/// preview's own fill.
+/// Focus peaking: amber traced along the edges that are sharp, over the picture. The grid is
+/// drawn as a small image and smoothed as it is scaled, so edges read as soft lines rather
+/// than a field of dots.
 struct PeakingOverlay: View {
     let camera: CameraController
 
     var body: some View {
-        Canvas { context, size in
-            guard let grid = camera.peaking, let cells = grid.cells(in: size, inset: 0.25) else { return }
-            context.fill(cells, with: .color(Theme.attention))
+        GeometryReader { proxy in
+            if let grid = camera.peaking, let image = grid.image(Theme.attention) {
+                let rect = grid.shown(in: proxy.size)
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: rect.width, height: rect.height)
+                    .position(x: rect.midX, y: rect.midY)
+            }
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -427,7 +434,7 @@ struct ZebraOverlay: View {
 
     var body: some View {
         Canvas { context, size in
-            guard let grid = camera.zebras, let cells = grid.cells(in: size, inset: 0) else { return }
+            guard let grid = camera.zebras, let cells = grid.cells(in: size) else { return }
             context.clip(to: cells)
             var stripes = Path()
             let pitch: CGFloat = 7
@@ -445,22 +452,44 @@ struct ZebraOverlay: View {
 }
 
 extension MaskGrid {
-    /// The marked cells as one path over a view of `size`, cropped the way the preview fills
-    /// the view (the frame's longer side is cut); each cell shrunk by `inset` of its width on
-    /// every side. Nil when nothing is marked.
-    func cells(in size: CGSize, inset: CGFloat) -> Path? {
+    /// Where the frame, and so the grid, shows in a viewfinder of `size`.
+    func shown(in size: CGSize) -> CGRect {
+        FrameAnalysis.shown(frameWidth: Double(frameWidth), frameHeight: Double(frameHeight),
+                            in: Double(size.width), Double(size.height))
+    }
+
+    /// The marked cells as one path over a viewfinder of `size`. Nil when nothing is marked.
+    func cells(in size: CGSize) -> Path? {
         guard columns > 0, rows > 0, mask.count == columns * rows, mask.contains(where: { $0 != 0 }) else { return nil }
-        let scale = max(size.width / CGFloat(columns), size.height / CGFloat(rows))
-        let originX = (size.width - CGFloat(columns) * scale) / 2
-        let originY = (size.height - CGFloat(rows) * scale) / 2
+        let rect = shown(in: size)
+        let cellW = rect.width / CGFloat(columns), cellH = rect.height / CGFloat(rows)
         var path = Path()
         for row in 0..<rows {
             for column in 0..<columns where mask[row * columns + column] != 0 {
-                path.addRect(CGRect(x: originX + CGFloat(column) * scale + scale * inset,
-                                    y: originY + CGFloat(row) * scale + scale * inset,
-                                    width: scale * (1 - 2 * inset), height: scale * (1 - 2 * inset)))
+                path.addRect(CGRect(x: rect.minX + CGFloat(column) * cellW, y: rect.minY + CGFloat(row) * cellH,
+                                    width: cellW, height: cellH))
             }
         }
         return path
+    }
+
+    /// The grid as an image a pixel per cell: `color` where marked, clear elsewhere. Nil when
+    /// nothing is marked.
+    func image(_ color: Color) -> CGImage? {
+        guard columns > 0, rows > 0, mask.count == columns * rows, mask.contains(where: { $0 != 0 }) else { return nil }
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        UIColor(color).getRed(&r, green: &g, blue: &b, alpha: &a)
+        // Premultiplied RGBA.
+        let alpha = 0.95 * a
+        let marked: [UInt8] = [r, g, b].map { UInt8(min(max($0 * alpha, 0), 1) * 255) } + [UInt8(alpha * 255)]
+        var pixels = [UInt8](repeating: 0, count: columns * rows * 4)
+        for i in 0..<mask.count where mask[i] != 0 {
+            pixels.replaceSubrange(i * 4..<(i * 4 + 4), with: marked)
+        }
+        guard let provider = CGDataProvider(data: Data(pixels) as CFData) else { return nil }
+        return CGImage(width: columns, height: rows, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: columns * 4,
+                       space: CGColorSpaceCreateDeviceRGB(),
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                       provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     }
 }

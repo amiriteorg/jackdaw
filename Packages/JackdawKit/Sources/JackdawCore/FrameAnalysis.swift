@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// What the viewfinder overlays read from a frame's brightness (luma) plane: a histogram
@@ -38,6 +39,30 @@ public enum FrameAnalysis {
         }
         let n = Float(max(total, 1))
         return Histogram(bins: counts.map { Float($0) / n }, clippedHighlights: Float(white) / n, clippedShadows: Float(black) / n)
+    }
+
+    /// Where a frame of `frameWidth` × `frameHeight` shows in a viewfinder of `width` ×
+    /// `height`, so overlays drawn from the frame (peaking, zebras) land on the picture. The
+    /// viewfinder shows the frame whole (letterboxed, as the Camera app does), so it fits.
+    public static func shown(frameWidth: Double, frameHeight: Double, in width: Double, _ height: Double) -> CGRect {
+        guard frameWidth > 0, frameHeight > 0, width > 0, height > 0 else { return .zero }
+        let scale = min(width / frameWidth, height / frameHeight)
+        let size = CGSize(width: frameWidth * scale, height: frameHeight * scale)
+        return CGRect(x: (width - size.width) / 2, y: (height - size.height) / 2, width: size.width, height: size.height)
+    }
+
+    /// The point to magnify the viewfinder of `size` about, `scale` times, for a loupe on
+    /// `point`: the point itself, moved only as far as keeps the magnified `picture` covering
+    /// the whole view, so the band around a letterboxed picture never shows in the loupe.
+    public static func loupeAnchor(_ point: CGPoint, picture: CGRect, in size: CGSize, scale: Double) -> CGPoint {
+        guard scale > 1, !picture.isEmpty else { return point }
+        // Magnified about `a`, an edge at `e` lands at a + scale (e - a).
+        func axis(_ value: Double, low: Double, high: Double, length: Double) -> Double {
+            let least = scale * low / (scale - 1), most = (scale * high - length) / (scale - 1)
+            return least <= most ? min(max(value, least), most) : (low + high) / 2
+        }
+        return CGPoint(x: axis(point.x, low: picture.minX, high: picture.maxX, length: size.width),
+                       y: axis(point.y, low: picture.minY, high: picture.maxY, length: size.height))
     }
 
     /// Focus peaking: a `columns` × `rows` grid of the frame where 255 marks a cell whose

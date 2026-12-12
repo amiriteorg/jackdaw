@@ -536,14 +536,14 @@ final class CameraController {
                 for x in left...right { mask[top * columns + x] = 255 }
                 for y in top..<rows { mask[y * columns + left] = 255; mask[y * columns + right] = 255 }
             }
-            peaking = MaskGrid(columns: columns, rows: rows, mask: mask)
+            peaking = MaskGrid(columns: columns, rows: rows, mask: mask, frameWidth: 3024, frameHeight: 4032)
         }
         if analysis.zebras {
             // A patch of bright sky over the right-hand towers.
             let columns = 96, rows = 128
             var mask = [UInt8](repeating: 0, count: columns * rows)
             for y in 18..<40 { for x in 58..<88 where (x - 73) * (x - 73) + (y - 29) * (y - 29) * 2 < 200 { mask[y * columns + x] = 255 } }
-            zebras = MaskGrid(columns: columns, rows: rows, mask: mask)
+            zebras = MaskGrid(columns: columns, rows: rows, mask: mask, frameWidth: 3024, frameHeight: 4032)
         }
     }
     #endif
@@ -648,12 +648,15 @@ struct ManualSettings: Equatable, Sendable {
     var isEmpty: Bool { !exposureIsManual && lensPosition == nil && kelvin == nil }
 }
 
-/// Focus peaking from the latest analysed frame: `columns` × `rows`, 255 where an edge is sharp.
-/// A coarse grid over the frame: 255 marks a cell (sharp for peaking, clipping for zebras).
+/// A coarse grid over the latest analysed frame: 255 marks a cell (sharp for peaking,
+/// clipping for zebras).
 struct MaskGrid: Equatable, Sendable {
     var columns: Int
     var rows: Int
     var mask: [UInt8]
+    /// The analysed frame's size, for where the grid lies on the viewfinder.
+    var frameWidth: Int
+    var frameHeight: Int
 }
 
 /// Reads frames from a video data output, a few times a second, for the histogram, focus
@@ -696,17 +699,20 @@ final class FrameAnalyser: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
             : nil
         var peaking: MaskGrid?
         if wants.peaking {
-            let (columns, rows) = width >= height ? (128, 96) : (96, 128)
+            // Finer than the zebras: peaking traces edges, drawn as lines.
+            let (columns, rows) = width >= height ? (192, 144) : (144, 192)
             peaking = MaskGrid(columns: columns, rows: rows,
-                                  mask: FrameAnalysis.peaking(luma: luma, width: width, height: height, rowBytes: rowBytes,
-                                                              columns: columns, rows: rows))
+                               mask: FrameAnalysis.peaking(luma: luma, width: width, height: height, rowBytes: rowBytes,
+                                                           columns: columns, rows: rows),
+                               frameWidth: width, frameHeight: height)
         }
         var zebras: MaskGrid?
         if wants.zebras {
             let (columns, rows) = width >= height ? (128, 96) : (96, 128)
             zebras = MaskGrid(columns: columns, rows: rows,
                               mask: FrameAnalysis.zebra(luma: luma, width: width, height: height, rowBytes: rowBytes,
-                                                        columns: columns, rows: rows))
+                                                        columns: columns, rows: rows),
+                              frameWidth: width, frameHeight: height)
         }
         delivery.withLock { $0 }?(histogram, peaking, zebras)
     }
