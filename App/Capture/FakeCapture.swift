@@ -52,8 +52,10 @@ enum FakeCapture {
             CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer)
             guard let buffer else { throw CocoaError(.fileWriteUnknown) }
             CVPixelBufferLockBaseAddress(buffer, [])
-            let base = CVPixelBufferGetBaseAddress(buffer)!.assumingMemoryBound(to: UInt8.self)
-            for i in 0..<CVPixelBufferGetDataSize(buffer) { base[i] = UInt8(truncatingIfNeeded: (i / 4) &+ frame &* 9) }
+            // Row by row (a byte loop is slow in a debug build): bands that move each frame.
+            let base = CVPixelBufferGetBaseAddress(buffer)!
+            let row = CVPixelBufferGetBytesPerRow(buffer)
+            for y in 0..<height { memset(base + y * row, Int32((y &+ frame &* 5) & 0xff), row) }
             CVPixelBufferUnlockBaseAddress(buffer, [])
             adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 30))
         }
