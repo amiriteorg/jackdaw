@@ -304,6 +304,8 @@ struct EvidenceDetailView: View {
             ("input", "Input"), ("audio", "Audio"), ("format_fallback", "Note"), ("origin", "Origin"),
             ("pre_roll", "Pre-roll"), ("interruptions", "Interruptions"), ("ended", "Ended"), ("recovery", "Recovery"),
             ("start_timecode", "Start timecode"), ("timecode_clock", "Timecode clock"),
+            ("self_timer", "Self-timer"), ("series_index", "Series photo"), ("series_planned", "Series planned"),
+            ("series_interval_s", "Series interval (s)"), ("series_id", "Series"),
             ("sha256_at_capture_check", "Capture hash")
         ]
         var rows: [(String, String)] = []

@@ -44,6 +44,8 @@ struct CaptureScreen: View {
     /// swipe from the shutter towards locking has come.
     @State private var recordLocked = false
     @State private var lockProgress = 0.0
+    /// The self-timer and intervalometer, for photos.
+    @State private var timer = CaptureTimer()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     enum Gate: String, Identifiable { case library, settings; var id: String { rawValue } }
@@ -110,11 +112,16 @@ struct CaptureScreen: View {
                 controls
             }
             if busy, !discreet { RecordingRing() }
+            if timer.isRunning, !discreet {
+                TimerOverlay(timer: timer, cancel: { timer.cancel() })
+                    .transition(.opacity)
+            }
             if discreet { DiscreetCover(since: recordingStart, onReveal: { setDiscreet(false) }) }
         }
         .statusBarHidden(discreet)
         .persistentSystemOverlays(discreet ? .hidden : .automatic)
         .modifier(RecordLockReset(recording: busy, locked: $recordLocked, progress: $lockProgress))
+        .modifier(CaptureTimerGuard(timer: timer, mode: mode, scenePhase: scenePhase, say: { show(toast: $0) }))
         .onCameraCaptureEvent(isEnabled: model.settings.volumeShutter && mode != .audio && camera.state == .ready) { event in
             if event.phase == .ended { shutter() }
         }
@@ -427,6 +434,7 @@ struct CaptureScreen: View {
                 QuickTag(HUDTag(rawActive ? "RAW" : "JPEG", trailing: "chevron.down"))
             }
             .accessibilityLabel("Photo format, \(rawActive ? "RAW" : "JPEG")")
+            TimerTag(timer: timer)
         case .video:
             Menu {
                 Picker("Video format", selection: $settings.videoFormat) {
@@ -525,7 +533,7 @@ struct CaptureScreen: View {
             }
             // While the manual controls are open, they take the mode picker's place; the
             // MANUAL tool closes them again.
-            if !busy, !showManual {
+            if !busy, !timer.isRunning, !showManual {
                 ModePicker(mode: Binding(get: { router.mode }, set: { router.mode = $0 }))
                     .opacity(underCameraControl ? 0 : 1)
             }
@@ -536,7 +544,7 @@ struct CaptureScreen: View {
             HStack {
                 leftSlot.frame(width: 64, height: 64)
                 Spacer()
-                ShutterButton(mode: mode, recording: busy, locked: busy && recordLocked, action: shutter)
+                ShutterButton(mode: mode, recording: busy || timer.isRunning, locked: busy && recordLocked, action: shutter)
                     .highPriorityGesture(lockSwipe, including: busy && !recordLocked ? .all : .subviews)
                     .accessibilityActions {
                         if busy && !recordLocked { Button("Lock recording", action: lockRecording) }
@@ -566,7 +574,7 @@ struct CaptureScreen: View {
     }
 
     @ViewBuilder private var rightSlot: some View {
-        if busy && mode != .photo {
+        if (busy && mode != .photo) || timer.isRunning {
             RoundTool(symbol: "eye.slash.fill", label: "Discreet mode", caption: "DARK", orientation: orientation) { setDiscreet(true) }
         } else if mode != .audio, !busy, camera.state == .ready {
             RoundTool(symbol: "dial.medium", label: "Manual controls", caption: "MANUAL",
@@ -612,8 +620,10 @@ struct CaptureScreen: View {
             if !discreet { show(toast: "Recording locked · tap Stop to end it") }
             return
         }
+        // A running self-timer or series: the shutter stops it.
+        if timer.isRunning { timer.cancel(); return }
         switch mode {
-        case .photo: takePhoto()
+        case .photo: timer.plan == nil ? takePhoto() : startTimer()
         case .video: camera.isRecording ? camera.stopRecording() : startVideo()
         case .audio: recorder.isRecording ? recorder.stop() : startAudio()
         }
@@ -677,6 +687,8 @@ struct CaptureScreen: View {
     }
 
     private func show(toast text: String) {
+        // Discreet mode shows and says nothing.
+        guard !discreet else { return }
         withAnimation(.easeOut(duration: 0.12)) { toast = text }
         AccessibilityNotification.Announcement(text.replacingOccurrences(of: " · ", with: ", ")).post()
         Task {
@@ -685,14 +697,21 @@ struct CaptureScreen: View {
         }
     }
 
-    private func takePhoto(retried: Bool = false) {
+    /// Starts the self-timer or the series chosen; each photo signs its place in the series.
+    private func startTimer() {
+        timer.start(quiet: { discreet }, shoot: { series in takePhoto(series: series) }, finished: {
+            if !busy { setDiscreet(false) }
+        })
+    }
+
+    private func takePhoto(retried: Bool = false, series: [String: String] = [:]) {
         let capturedAt = Date()
         let fix = model.settings.recordLocation ? location.current : nil
         let env = model.settings.recordSensors ? sensors.snapshot(at: capturedAt, location: fix, heading: location.latestHeading) : nil
         let raw = model.settings.photoFormat == .raw
         let url = model.newScratchURL(extension: raw && camera.rawSupported ? "dng" : "jpg")
-        UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
-        if model.settings.screenFlash, !UIAccessibility.isReduceMotionEnabled, !UIAccessibility.prefersCrossFadeTransitions {
+        if !discreet { UIImpactFeedbackGenerator(style: .rigid).impactOccurred() }
+        if model.settings.screenFlash, !discreet, !UIAccessibility.isReduceMotionEnabled, !UIAccessibility.prefersCrossFadeTransitions {
             flash = true
             Task { try? await Task.sleep(for: .milliseconds(70)); flash = false }
         }
@@ -702,13 +721,13 @@ struct CaptureScreen: View {
                 // Rebuild the pipeline and try the same shot once more before giving up.
                 Task {
                     await camera.recover()
-                    if case .unavailable(let why) = camera.state { error = why } else { takePhoto(retried: true) }
+                    if case .unavailable(let why) = camera.state { error = why } else { takePhoto(retried: true, series: series) }
                 }
                 return
             }
             switch result {
             case .success(let (file, format, settings)):
-                let context = model.captureContext(at: capturedAt, location: fix, settings: settings, environment: env)
+                let context = model.captureContext(at: capturedAt, location: fix, settings: settings.merging(series) { _, new in new }, environment: env)
                 Task {
                     // A small preview from the file's own embedded thumbnail: a few
                     // milliseconds, off the main thread, before the file moves to the queue.
