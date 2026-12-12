@@ -34,10 +34,13 @@ struct SettingsView: View {
                         Toggle("Volume buttons and Camera Control take the shot", isOn: $settings.volumeShutter)
                         Toggle("Grid and level", isOn: $settings.showGrid)
                         Toggle("Flash the screen on a photo", isOn: $settings.screenFlash)
+                        Picker("Seal feedback", selection: $settings.sealFeedback) {
+                            ForEach(SealCue.Mode.allCases) { Text($0.label).tag($0) }
+                        }
                     } header: {
                         Text("Capture")
                     } footer: {
-                        Text("New captures are filed in the folder chosen here; the folder's name stays in the library and is never signed into the file. RAW is the sensor's own data. Stabilization is always off. Formats a camera can't record fall back to JPEG or HEVC, and the file says so.")
+                        Text("New captures are filed in the folder chosen here; the folder's name stays in the library and is never signed into the file. RAW is the sensor's own data. Stabilization is always off. Formats a camera can't record fall back to JPEG or HEVC, and the file says so. Seal feedback marks the moment a capture is signed; the sound follows the ring/silent switch, and neither plays while the microphone is on or in discreet mode.")
                     }
 
                     Section {

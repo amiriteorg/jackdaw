@@ -53,6 +53,9 @@ final class AppSettings {
     /// A brief white flash on the screen when a photo is taken. Off for discretion: it
     /// lights the face of whoever holds the phone.
     var screenFlash: Bool { didSet { defaults.set(screenFlash, forKey: "screenFlash") } }
+    /// What marks a capture being signed: a soft tone and a haptic, the haptic alone, or
+    /// neither. The library thumbnail shows the seal in every case, except in discreet mode.
+    var sealFeedback: SealCue.Mode { didSet { defaults.set(sealFeedback.rawValue, forKey: "sealFeedback") } }
 
     static let defaultTimestampURL = TimestampServer.defaultURL
 
@@ -102,6 +105,7 @@ final class AppSettings {
         signerCountry = identifying["signerCountry"] ?? anon.country
         captureFolder = identifying["captureFolder"] ?? ""
         screenFlash = defaults.object(forKey: "screenFlash") as? Bool ?? true
+        sealFeedback = SealCue.Mode(rawValue: defaults.string(forKey: "sealFeedback") ?? "") ?? .soundAndHaptic
         if let storedServer, storedServer != server { storeIdentifying(server, "timestampURL") }
     }
 

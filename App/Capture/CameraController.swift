@@ -529,6 +529,22 @@ final class CameraController {
         isStreaming = true
     }
 
+    /// The stand-in camera's "photo": a small dusk gradient, so a capture can be signed and
+    /// checked in the Simulator (UI tests, the first run). Unique each time, like a real frame.
+    nonisolated private static func writeFakePhoto(to url: URL) throws -> URL {
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 480, height: 640)).image { context in
+            let colors = [UIColor(red: 0.16, green: 0.2, blue: 0.3, alpha: 1).cgColor,
+                          UIColor(red: 0.86, green: 0.55, blue: 0.36, alpha: 1).cgColor] as CFArray
+            let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1])!
+            context.cgContext.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 0, y: 640), options: [])
+            UIColor(white: 0.06, alpha: 1).setFill()
+            context.fill(CGRect(x: CGFloat.random(in: 20...200), y: 300, width: 160, height: 340))
+        }
+        guard let data = image.jpegData(compressionQuality: 0.9) else { throw CocoaError(.fileWriteUnknown) }
+        try data.write(to: url, options: .atomic)
+        return url
+    }
+
     /// A plausible histogram (a dusk scene) and peaking along the stand-in scene's edges.
     private func fakeAnalysis() {
         if analysis.histogram {
@@ -575,6 +591,13 @@ final class CameraController {
     /// captured, which may not be the extension of `url`), its format and a description of
     /// the capture settings, or an error.
     func capturePhoto(raw: Bool, to url: URL, completion: @escaping @MainActor @Sendable (Result<(URL, MediaFormat, [String: String]), Error>) -> Void) {
+        #if DEBUG
+        if Self.isFake {
+            let result = Result { try Self.writeFakePhoto(to: url.deletingPathExtension().appendingPathExtension("jpg")) }
+            Task { @MainActor in completion(result.map { ($0, .jpeg, ["camera": "stand-in (debug build)"]) }) }
+            return
+        }
+        #endif
         worker.capturePhoto(raw: raw, to: url, angle: captureAngle) { result in
             Task { @MainActor in completion(result) }
         }

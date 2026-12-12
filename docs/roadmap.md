@@ -2,6 +2,10 @@
 
 Planned releases translating the Jackdaw investigative blueprint into iOS-native, zero-telemetry releases.
 
+## Release 1.6
+**Craft:**
+- **Seal moment:** when a capture finishes signing, a soft two-step haptic (Core Haptics, UIKit fallback), an optional short tone synthesised for Jackdaw (`scripts/brand/render-seal-sounds.swift`), and the library thumbnail drawing its hash bars and settling into the intact green. Settings › Capture › Seal feedback: Sound and haptic, Haptic only or Off. Nothing in discreet mode; no sound or haptic while a microphone is live. `SealFeedback.play(kind:)` for later events such as a timestamp landing.
+
 ## Release 1.2 — Environmental Provenance, Solar Geometry & Forensic Media Inspector
 - **Multi-sensor provenance sidecar (RFC 8785 JCS):** Optional barometric pressure (`CMAltimeter`), 6-axis optical attitude (pitch, roll, yaw), true/magnetic compass heading, and monotonic uptime signed into C2PA (`org.amirite.jackdaw.sensors`) and exported as `sensor-sidecar.json`.
 - **SunCalc solar geometry & shadow verifier:** Pure-Swift astronomical solar azimuth/altitude calculator, viewfinder solar compass HUD, and an interactive digital shadow protractor for verifying claimed time and coordinates (`±1.5°` tolerance).

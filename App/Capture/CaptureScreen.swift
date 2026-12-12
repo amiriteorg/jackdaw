@@ -104,6 +104,7 @@ struct CaptureScreen: View {
         }
         .statusBarHidden(discreet)
         .persistentSystemOverlays(discreet ? .hidden : .automatic)
+        .modifier(SealWatch(items: model.items, conditions: sealConditions))
         .onCameraCaptureEvent(isEnabled: model.settings.volumeShutter && mode != .audio && camera.state == .ready) { event in
             if event.phase == .ended { shutter() }
         }
@@ -219,6 +220,14 @@ struct CaptureScreen: View {
     private var preRollWanted: Bool {
         guard model.settings.preRoll, mode == .audio, !busy else { return false }
         return !showLibrary && !showSettings && pinFor == nil && scenePhase == .active
+    }
+
+    /// What the seal moment may do now: nothing in discreet mode, no sound or haptic while a
+    /// microphone is live (recording, starting or pre-roll).
+    private var sealConditions: SealCue.Conditions {
+        SealCue.Conditions(mode: model.settings.sealFeedback, discreet: discreet,
+                           microphoneLive: busy || recorder.isStarting || recorder.isPreRolling,
+                           active: scenePhase == .active)
     }
 
     /// A thumbnail of a photo file, from the preview the file carries (JPEG and DNG both do).
@@ -1422,6 +1431,7 @@ private struct LibraryButton: View {
                     .frame(width: 52, height: 52)
                     .clipShape(RoundedRectangle(cornerRadius: 6))
                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.rim, lineWidth: 1))
+                    .overlay(SealMark(item: latest))
                 if pending > 0 {
                     Text("\(pending)")
                         .font(.system(size: 11, weight: .bold, design: .monospaced))
@@ -1433,6 +1443,7 @@ private struct LibraryButton: View {
             }
         }
         .accessibilityLabel(pending > 0 ? "Library, \(pending) signing" : "Library")
+        .accessibilityValue(latest != nil && SealFeedback.shared.sealing?.id == latest?.id ? "Signed" : "")
     }
 }
 
