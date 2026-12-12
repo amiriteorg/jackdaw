@@ -78,6 +78,17 @@ public enum RFC3161 {
         case nonceMismatch
         case malformed(String)
 
+        /// Whether asking again can't help. A "waiting" status asks to be asked later (RFC
+        /// 3161), and a malformed reply may be a proxy or captive portal in the way, not the
+        /// server: both are tried again. A refusal or a reply about other data is final.
+        public var isPermanent: Bool {
+            switch self {
+            case .rejected(let status, _): status != 3
+            case .malformed: false
+            case .imprintMismatch, .nonceMismatch: true
+            }
+        }
+
         public var errorDescription: String? {
             switch self {
             case .rejected(let status, let text):
