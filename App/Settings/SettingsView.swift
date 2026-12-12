@@ -99,6 +99,11 @@ struct SettingsView: View {
 
                     Section("About") {
                         LabeledContent("Version", value: model.appVersion)
+                        Button("Hands-on walkthrough") {
+                            FirstRunGuide.shared.begin()
+                            dismiss()
+                        }
+                        .accessibilityHint("Closes Settings and walks through taking, sealing and checking a photo")
                         Link(destination: URL(string: "https://contentcredentials.org/verify")!) {
                             LabeledContent("Verify online", value: "contentcredentials.org")
                         }

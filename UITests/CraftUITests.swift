@@ -120,4 +120,71 @@ final class CraftUITests: XCTestCase {
         app.buttons["Shutter speed"].tap()
         XCTAssertTrue(readout(containing: "how long the sensor gathers light").waitForExistence(timeout: 5))
     }
+
+    // MARK: First run
+
+    /// Start leads into the hands-on run: take a photo, watch it seal, check it (INTACT), then
+    /// a copy with one byte changed (ALTERED); the photo itself stays intact.
+    func testFirstRunTakesSealsAndChecksAPhoto() {
+        launch(["-JackdawShowIntro"])
+        let start = app.buttons["Start"]
+        XCTAssertTrue(start.waitForExistence(timeout: 10), "no first-run screen")
+        start.tap()
+        let new = app.buttons["New to this"]
+        XCTAssertTrue(new.waitForExistence(timeout: 5), "the walkthrough didn't ask")
+        XCTAssertTrue(app.buttons["I know cameras"].exists)
+        snap("first-run-ask")
+        new.tap()
+        XCTAssertTrue(readout(containing: "round button").waitForExistence(timeout: 5), "no line for the capture step")
+        app.buttons["Take photo"].tap()
+        let check = app.buttons["Check it"]
+        XCTAssertTrue(check.waitForExistence(timeout: 30), "the walkthrough didn't see the photo sealed")
+        snap("first-run-sealed")
+        check.tap()
+        let intact = app.staticTexts["INTACT"]
+        XCTAssertTrue(intact.waitForExistence(timeout: 15), "the photo didn't check as intact")
+        let alter = app.buttons["Change one byte in a copy"]
+        XCTAssertTrue(alter.waitForExistence(timeout: 5))
+        alter.tap()
+        XCTAssertTrue(app.staticTexts["ALTERED"].waitForExistence(timeout: 15), "the altered copy didn't check as altered")
+        XCTAssertTrue(intact.exists, "the original stopped being intact")
+        snap("first-run-altered")
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.buttons["Take photo"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Check it"].exists)
+
+        // The library holds the one photo, still intact: the altered copy never went there.
+        libraryButton.tap()
+        XCTAssertTrue(app.navigationBars["Library"].waitForExistence(timeout: 5))
+        let rows = app.buttons.matching(NSPredicate(format: "label CONTAINS ' KB' OR label CONTAINS ' MB'"))
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(rows.count, 1, "the library should hold only the walkthrough's photo")
+        rows.firstMatch.tap()
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label == 'INTACT'")).firstMatch
+            .waitForExistence(timeout: 15), "the photo in the library isn't intact")
+    }
+
+    /// Every step can be left, and Settings starts the walkthrough again.
+    func testFirstRunCanBeSkippedAndReopened() {
+        launch(["-JackdawShowIntro"])
+        let start = app.buttons["Start"]
+        XCTAssertTrue(start.waitForExistence(timeout: 10))
+        start.tap()
+        XCTAssertTrue(app.buttons["Not now"].waitForExistence(timeout: 5))
+        app.buttons["Not now"].tap()
+        XCTAssertTrue(eventually { !self.app.buttons["New to this"].exists }, "Not now didn't end it")
+
+        app.buttons["Settings"].tap()
+        let again = app.buttons["Hands-on walkthrough"]
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        for _ in 0..<6 where !again.isHittable { app.swipeUp() }
+        again.tap()
+        let knows = app.buttons["I know cameras"]
+        XCTAssertTrue(knows.waitForExistence(timeout: 5), "Settings didn't start the walkthrough")
+        knows.tap()
+        XCTAssertTrue(readout(containing: "signed on this iPhone").waitForExistence(timeout: 5), "no line for someone who knows cameras")
+        app.buttons["Skip"].tap()
+        XCTAssertTrue(eventually { !self.app.buttons["Skip"].exists }, "Skip didn't end it")
+        XCTAssertTrue(app.buttons["Take photo"].exists)
+    }
 }

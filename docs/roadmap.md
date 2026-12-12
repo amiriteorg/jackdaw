@@ -5,6 +5,7 @@ Planned releases translating the Jackdaw investigative blueprint into iOS-native
 ## Release 1.6
 **Craft:**
 - **Seal moment:** when a capture finishes signing, a soft two-step haptic (Core Haptics, UIKit fallback), an optional short tone synthesised for Jackdaw (`scripts/brand/render-seal-sounds.swift`), and the library thumbnail drawing its hash bars and settling into the intact green. Settings › Capture › Seal feedback: Sound and haptic, Haptic only or Off. Nothing in discreet mode; no sound or haptic while a microphone is live. `SealFeedback.play(kind:)` for later events such as a timestamp landing.
+- **Hands-on first run:** after the intro, an optional walkthrough on the camera itself: new to this or knows cameras, take a photo, watch it seal, check it (INTACT), then a copy with one byte changed in tmp (ALTERED). Skippable at every step; Settings › About › Hands-on walkthrough starts it again.
 - **Readout above the shutter:** one line saying what the next capture signs ("RAW · 24 mm · location on · timestamp"), or what a manual control does when touched; fades after 2 s, announced to VoiceOver only when it changes.
 - **Glass that catches the light:** the panes' sheen and rim (and the pre-iOS 26 glass rim) turn up to 4° with the phone's tilt, smoothed, at most 30 Hz, only while on screen; off with Reduce Motion or Low Power Mode. Tilt comes from one shared motion manager, now also used for the phone's orientation.
 

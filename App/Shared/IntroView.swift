@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Shown once, on the first launch: what the app does with a capture, what it keeps to
-/// itself, and how to send a file so it can still be checked.
+/// itself, and how to send a file so it can still be checked. Start leads into the hands-on
+/// walkthrough (`FirstRunCoach`) on the capture screen.
 struct IntroView: View {
     @Environment(\.dismiss) private var dismiss
 
@@ -30,6 +31,9 @@ struct IntroView: View {
         .safeAreaInset(edge: .bottom) {
             Button("Start") {
                 UserDefaults.standard.set(true, forKey: Self.seenKey)
+                // Then a short hands-on run on the camera itself; it asks first and can be
+                // skipped, and Settings starts it again.
+                FirstRunGuide.shared.begin()
                 dismiss()
             }
             .buttonStyle(PillButtonStyle())

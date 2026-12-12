@@ -100,6 +100,8 @@ struct CaptureScreen: View {
                 }
                 controls
             }
+            // The hands-on first run, when it is running; never over discreet mode.
+            if !discreet { FirstRunCoach(cameraAvailable: camera.state == .ready, busy: busy) }
             if discreet { DiscreetCover(since: recordingStart, onReveal: { setDiscreet(false) }) }
         }
         .statusBarHidden(discreet)
