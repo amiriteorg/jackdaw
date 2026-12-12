@@ -8,10 +8,15 @@
 @MainActor
 public final class LatestRequest<Request> {
     private let perform: @MainActor (Request) async -> Void
+    /// Combines a waiting request with the one replacing it, so what the waiting one needed
+    /// isn't lost (a rebuild asked to be forced stays forced). By default the new one wins.
+    private let merge: @MainActor (Request, Request) -> Request
     private var pending: Request?
     private var running: Task<Void, Never>?
 
-    public init(perform: @escaping @MainActor (Request) async -> Void) {
+    public init(merge: @escaping @MainActor (_ waiting: Request, _ new: Request) -> Request = { _, new in new },
+                perform: @escaping @MainActor (Request) async -> Void) {
+        self.merge = merge
         self.perform = perform
     }
 
@@ -19,7 +24,7 @@ public final class LatestRequest<Request> {
     public var isBusy: Bool { running != nil }
 
     public func submit(_ request: Request) async {
-        pending = request
+        pending = pending.map { merge($0, request) } ?? request
         if running == nil {
             running = Task { [weak self] in
                 // On the main actor throughout: taking `pending` and clearing `running`
