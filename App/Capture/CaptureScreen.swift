@@ -116,12 +116,15 @@ struct CaptureScreen: View {
                 TimerOverlay(timer: timer, cancel: { timer.cancel() })
                     .transition(.opacity)
             }
+            // The hands-on first run, when it is running; never over discreet mode.
+            if !discreet { FirstRunCoach(cameraAvailable: camera.state == .ready, busy: busy) }
             if discreet { DiscreetCover(since: recordingStart, onReveal: { setDiscreet(false) }) }
         }
         .statusBarHidden(discreet)
         .persistentSystemOverlays(discreet ? .hidden : .automatic)
         .modifier(RecordLockReset(recording: busy, locked: $recordLocked, progress: $lockProgress))
         .modifier(CaptureTimerGuard(timer: timer, mode: mode, scenePhase: scenePhase, say: { show(toast: $0) }))
+        .modifier(SealWatch(items: model.items, conditions: sealConditions))
         .onCameraCaptureEvent(isEnabled: model.settings.volumeShutter && mode != .audio && camera.state == .ready) { event in
             if event.phase == .ended { shutter() }
         }
@@ -237,6 +240,14 @@ struct CaptureScreen: View {
     private var preRollWanted: Bool {
         guard model.settings.preRoll, mode == .audio, !busy else { return false }
         return !showLibrary && !showSettings && pinFor == nil && scenePhase == .active
+    }
+
+    /// What the seal moment may do now: nothing in discreet mode, no sound or haptic while a
+    /// microphone is live (recording, starting or pre-roll).
+    private var sealConditions: SealCue.Conditions {
+        SealCue.Conditions(mode: model.settings.sealFeedback, discreet: discreet,
+                           microphoneLive: busy || recorder.isStarting || recorder.isPreRolling,
+                           active: scenePhase == .active)
     }
 
     /// A thumbnail of a photo file, from the preview the file carries (JPEG and DNG both do).
@@ -553,6 +564,15 @@ struct CaptureScreen: View {
                 rightSlot.frame(width: 64, height: 64)
             }
             .padding(.horizontal, 26)
+            // One line in the gap above the shutter row: what the next capture signs, or what
+            // a control just touched does. Not while recording, and never in discreet mode.
+            .overlay(alignment: .top) {
+                if !busy, !discreet {
+                    ShutterReadout(camera: camera, location: location, mode: mode,
+                                   control: showManual ? (manualControl?.rawValue ?? "manual") : nil)
+                        .visualEffect { content, proxy in content.offset(y: -proxy.size.height - 1) }
+                }
+            }
         }
         .animation(.easeOut(duration: 0.2), value: underCameraControl)
         .padding(.bottom, 20)
@@ -1496,6 +1516,7 @@ private struct LibraryButton: View {
                     .frame(width: 52, height: 52)
                     .clipShape(RoundedRectangle(cornerRadius: 6))
                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.rim, lineWidth: 1))
+                    .overlay(SealMark(item: latest))
                 if pending > 0 {
                     Text("\(pending)")
                         .font(.system(size: 11, weight: .bold, design: .monospaced))
@@ -1507,6 +1528,7 @@ private struct LibraryButton: View {
             }
         }
         .accessibilityLabel(pending > 0 ? "Library, \(pending) signing" : "Library")
+        .accessibilityValue(latest != nil && SealFeedback.shared.sealing?.id == latest?.id ? "Signed" : "")
     }
 }
 

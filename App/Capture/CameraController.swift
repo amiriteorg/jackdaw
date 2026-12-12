@@ -606,7 +606,12 @@ final class CameraController {
     /// the capture settings, or an error.
     func capturePhoto(raw: Bool, to url: URL, completion: @escaping @MainActor @Sendable (Result<(URL, MediaFormat, [String: String]), Error>) -> Void) {
         #if DEBUG
-        if Self.isFake { completion(Result { (try FakeCapture.photo(to: url), .jpeg, FakeCapture.settings) }); return }
+        if Self.isFake {
+            // Completes on a later turn of the main actor, as a real capture does.
+            let result = Result { (try FakeCapture.photo(to: url), MediaFormat.jpeg, FakeCapture.settings) }
+            Task { @MainActor in completion(result) }
+            return
+        }
         #endif
         worker.capturePhoto(raw: raw, to: url, angle: captureAngle) { result in
             Task { @MainActor in completion(result) }

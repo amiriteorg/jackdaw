@@ -12,7 +12,8 @@ import UIKit
 @MainActor @Observable
 final class DeviceOrientation {
     private(set) var orientation: UIDeviceOrientation = .portrait
-    private let motion = CMMotionManager()
+    /// Gravity comes from the shared motion manager (`MotionHub`), not one of our own.
+    private var reading: UUID?
     private var forced = false
 
     init() {
@@ -39,18 +40,15 @@ final class DeviceOrientation {
 
     /// Follows the phone while the capture screen is in front.
     func setActive(_ active: Bool) {
-        guard !forced, motion.isDeviceMotionAvailable else { return }
-        if active, !motion.isDeviceMotionActive {
-            motion.deviceMotionUpdateInterval = 0.1
-            motion.startDeviceMotionUpdates(to: .main) { [weak self] data, _ in
-                guard let gravity = data?.gravity else { return }
-                let reading = Self.orientation(gravityX: gravity.x, gravityY: gravity.y, gravityZ: gravity.z)
-                MainActor.assumeIsolated {
-                    if let reading, reading != self?.orientation { self?.orientation = reading }
-                }
+        guard !forced, MotionHub.shared.isAvailable else { return }
+        if active, reading == nil {
+            reading = MotionHub.shared.start(interval: 0.1) { [weak self] gravity in
+                let next = Self.orientation(gravityX: gravity.x, gravityY: gravity.y, gravityZ: gravity.z)
+                if let next, next != self?.orientation { self?.orientation = next }
             }
         } else if !active {
-            motion.stopDeviceMotionUpdates()
+            MotionHub.shared.stop(reading)
+            reading = nil
         }
     }
 
