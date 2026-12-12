@@ -121,4 +121,36 @@ struct ManualCaptureTests {
         let short = [UInt8](repeating: 255, count: 10).withUnsafeBytes { FrameAnalysis.zebra(luma: $0, width: width, height: height, rowBytes: width, columns: 8, rows: 6) }
         #expect(short.isEmpty)
     }
+
+    @Test("Overlays from a frame land on the picture, which the viewfinder shows whole")
+    func overlayPlacement() {
+        // A 3:4 photo frame on a 402 × 874 point screen: letterboxed, full width, centred.
+        let shown = FrameAnalysis.shown(frameWidth: 3024, frameHeight: 4032, in: 402, 874)
+        #expect(abs(shown.minX) < 0.001 && abs(shown.width - 402) < 0.001)
+        #expect(abs(shown.height - 536) < 0.001 && abs(shown.minY - 169) < 0.001)
+        // A 16:9 video frame on a wide view: pillarboxed, full height.
+        let video = FrameAnalysis.shown(frameWidth: 1920, frameHeight: 1080, in: 1000, 400)
+        #expect(abs(video.height - 400) < 0.001 && abs(video.midX - 500) < 0.001)
+        #expect(abs(video.width - 400 * 16 / 9) < 0.001)
+        #expect(FrameAnalysis.shown(frameWidth: 0, frameHeight: 4, in: 10, 10) == .zero)
+    }
+
+    @Test("The focus loupe stays on the picture, never on the band around it")
+    func loupeStaysOnThePicture() {
+        let size = CGSize(width: 402, height: 874)
+        let picture = FrameAnalysis.shown(frameWidth: 3, frameHeight: 4, in: 402, 874)  // y 169…705
+        func covered(_ anchor: CGPoint) -> Bool {
+            // Magnified about the anchor, the picture must still cover the whole view.
+            let top = anchor.y + 2.5 * (picture.minY - anchor.y), bottom = anchor.y + 2.5 * (picture.maxY - anchor.y)
+            let left = anchor.x + 2.5 * (picture.minX - anchor.x), right = anchor.x + 2.5 * (picture.maxX - anchor.x)
+            return top <= 0.001 && bottom >= size.height - 0.001 && left <= 0.001 && right >= size.width - 0.001
+        }
+        // A tap near the picture's top edge, as on the lamp in the field report.
+        let nearTop = FrameAnalysis.loupeAnchor(CGPoint(x: 200, y: 180), picture: picture, in: size, scale: 2.5)
+        #expect(covered(nearTop))
+        #expect(covered(FrameAnalysis.loupeAnchor(CGPoint(x: 5, y: 700), picture: picture, in: size, scale: 2.5)))
+        // In the middle the loupe stays where it was asked.
+        let middle = FrameAnalysis.loupeAnchor(CGPoint(x: 150, y: 430), picture: picture, in: size, scale: 2.5)
+        #expect(middle == CGPoint(x: 150, y: 430))
+    }
 }

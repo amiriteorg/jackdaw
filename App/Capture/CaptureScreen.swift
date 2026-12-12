@@ -248,14 +248,17 @@ struct CaptureScreen: View {
             ZStack {
                 viewfinder
                 #if DEBUG
-                if CameraController.isFake, mode != .audio { FakeScene().allowsHitTesting(false) }
+                // Letterboxed, as the real viewfinder shows the frame whole.
+                if CameraController.isFake, mode != .audio {
+                    FakeScene().aspectRatio(mode == .video ? 9.0 / 16 : 3.0 / 4, contentMode: .fit).allowsHitTesting(false)
+                }
                 #endif
                 if manualControl == .focus, showManual, mode == .photo { PeakingOverlay(camera: camera) }
                 if zebrasWanted { ZebraOverlay(camera: camera) }
             }
             // Magnified around the point last tapped, or the middle; with Reduce Motion, no
             // zoom (peaking still shows what is sharp).
-            .scaleEffect(focusing && !reduceMotion ? 2.5 : 1, anchor: loupeAnchor(in: proxy.size))
+            .scaleEffect(focusing && !reduceMotion ? Self.loupeScale : 1, anchor: loupeAnchor(in: proxy.size))
             .animation(.snappy(duration: 0.22), value: focusing)
         }
         .clipped()
@@ -265,10 +268,20 @@ struct CaptureScreen: View {
         }
     }
 
+    /// The loupe magnifies about the point last tapped, or the picture's middle, kept far
+    /// enough inside the picture that the band around it never shows.
     private func loupeAnchor(in size: CGSize) -> UnitPoint {
-        guard let point = focus?.point, size.width > 0, size.height > 0 else { return .center }
-        return UnitPoint(x: min(max(point.x / size.width, 0), 1), y: min(max(point.y / size.height, 0), 1))
+        guard size.width > 0, size.height > 0 else { return .center }
+        // The viewfinder shows the frame whole: 3:4 for photos, 9:16 for video, upright.
+        let picture = mode == .video
+            ? FrameAnalysis.shown(frameWidth: 9, frameHeight: 16, in: size.width, size.height)
+            : FrameAnalysis.shown(frameWidth: 3, frameHeight: 4, in: size.width, size.height)
+        let point = focus?.point ?? CGPoint(x: picture.midX, y: picture.midY)
+        let anchor = FrameAnalysis.loupeAnchor(point, picture: picture, in: size, scale: Self.loupeScale)
+        return UnitPoint(x: anchor.x / size.width, y: anchor.y / size.height)
     }
+
+    private static let loupeScale = 2.5
 
     /// What the manual controls need from the camera now.
     private struct ManualWants: Equatable {
@@ -1104,6 +1117,7 @@ private struct ZoomStops: View {
                         Text(on ? ZoomPlanner.label(zoom) + "×" : ZoomPlanner.label(stop))
                             .font(.system(size: 12, weight: .semibold, design: .monospaced))
                             .foregroundStyle(on ? Theme.onPale : Theme.primary)
+                            .fixedSize()
                             // Only the label turns: animating a turn of Liquid Glass makes it
                             // balloon mid-turn.
                             .upright(orientation)
