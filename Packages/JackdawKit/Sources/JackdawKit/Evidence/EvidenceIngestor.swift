@@ -54,7 +54,13 @@ public struct EvidenceIngestor: Sendable {
             if let tsaError = outcome.timestampError {
                 custody.append(CustodyEvent(.timestampUnavailable, at: signedAt, detail: tsaError))
             }
-            let item = EvidenceItem(
+            // Dictaphone notes made while recording: library-only, never in the manifest.
+            var transcript = signingContext.transcript
+            transcript?.sourceSHA256 = sha
+            if let transcript {
+                custody.append(CustodyEvent(.transcribed, at: signedAt, detail: "On-device, live while recording, \(transcript.localeIdentifier)"))
+            }
+            var item = EvidenceItem(
                 id: id,
                 kind: kind,
                 createdAt: signingContext.capturedAt,
@@ -79,6 +85,8 @@ public struct EvidenceIngestor: Sendable {
                 folder: signingContext.folder.flatMap { $0.isEmpty ? nil : $0 },
                 custody: custody
             )
+            item.transcript = transcript
+            item.markerNames = signingContext.markerNames.flatMap { $0.allSatisfy(\.isEmpty) ? nil : $0 }
             try await store.save(item)
             try await store.advanceSequence(to: link.number, sha256: sha)
             try? FileManager.default.removeItem(at: unsignedFile)

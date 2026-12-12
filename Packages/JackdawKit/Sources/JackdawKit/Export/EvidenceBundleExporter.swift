@@ -213,6 +213,8 @@ public struct EvidenceBundleExporter: Sendable {
         item.json holds the capture metadata and its history. transcript.txt, where present,
         is a machine transcript and is not part of the signed recording. recognized-text.txt,
         where present, is text machine-read from a photo and is not part of the signed photo.
+        In item.json, "summary" is generated on the phone from the transcript and "markerNames"
+        are the person's notes; neither is signed (the marker times are).
         """
     }
 

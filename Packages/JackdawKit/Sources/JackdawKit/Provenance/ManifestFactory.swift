@@ -21,6 +21,12 @@ public struct CaptureContext: Codable, Sendable, Hashable {
     /// The library folder to file the capture under. Kept in the library only: folder
     /// names are private and never go into the signed manifest.
     public var folder: String?
+    /// Names given to markers while recording, by index. Kept in the library only, like the
+    /// folder: never signed.
+    public var markerNames: [String]? = nil
+    /// The transcript made live while recording, on the device. Kept in the library only;
+    /// the ingestor binds it to the signed file's hash.
+    public var transcript: Transcript? = nil
 
     public init(
         capturedAt: Date,

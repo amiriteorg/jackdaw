@@ -44,6 +44,12 @@ public struct EvidenceItem: Codable, Identifiable, Hashable, Sendable {
     public var starred: Bool?
     /// Append-only record of what happened to this item. Use `appendCustody` to add.
     public private(set) var custody: [CustodyEvent]
+    /// Names the person gave markers, by index into `markers` ("" for none). Their notes:
+    /// the marker times are signed, the names are not.
+    public var markerNames: [String]? = nil
+    /// A summary generated from the transcript on the device. Not signed and not part of
+    /// the recording.
+    public var summary: GeneratedSummary? = nil
 
     public init(
         id: UUID,
