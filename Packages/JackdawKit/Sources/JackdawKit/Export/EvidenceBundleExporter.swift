@@ -107,6 +107,9 @@ public struct EvidenceBundleExporter: Sendable {
                 """
                 try write(Data(text.utf8), to: folder, name: "recognized-text.txt", sums: &sums, prefix: folderName)
             }
+            for file in await trustFiles(for: item) {
+                try write(file.data, to: folder, name: file.name, sums: &sums, prefix: folderName)
+            }
             var entry = ["id": item.id.uuidString, "kind": item.kind.rawValue, "folder": folderName, "sha256": item.sha256]
             if let link = item.sequence {
                 entry["sequence"] = String(link.number)
@@ -209,6 +212,7 @@ public struct EvidenceBundleExporter: Sendable {
 
            To check: openssl x509 -in signer-chain.pem -pubkey -noout \\
                        | openssl pkey -pubin -outform DER | shasum -a 256
+        \(trustReadme)
 
         item.json holds the capture metadata and its history. transcript.txt, where present,
         is a machine transcript and is not part of the signed recording. recognized-text.txt,
