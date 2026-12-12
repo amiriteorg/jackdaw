@@ -28,12 +28,12 @@ public enum MediaStill {
         return try? await generator.image(at: CMTime(seconds: max(0, seconds), preferredTimescale: 600)).image
     }
 
-    /// A still for `item`: the photo, or a video's frame at `seconds`; nil for audio.
+    /// A still for `item`: the photo, or a video's frame at `seconds`; nil for audio and noise logs.
     public static func of(_ item: EvidenceItem, at url: URL, seconds: Double = 0, maxPixel: Int) async -> CGImage? {
         switch item.kind {
         case .photo: photo(at: url, maxPixel: maxPixel)
         case .video: await videoFrame(at: url, seconds: seconds, maxPixel: maxPixel)
-        case .audio: nil
+        case .audio, .log: nil
         }
     }
 }
