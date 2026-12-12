@@ -43,7 +43,9 @@ public struct EvidenceBundleExporter: Sendable {
 
     /// Writes the bundle folder inside `workDirectory` and returns its URL. Each item's
     /// file is re-hashed first; a file that no longer matches its record stops the export.
-    public func makeBundle(items: [EvidenceItem], in workDirectory: URL, now: Date = Date()) async throws -> URL {
+    /// `proofReport`, when given, is written as `proof-report.pdf` and listed in SHA256SUMS.
+    public func makeBundle(items: [EvidenceItem], in workDirectory: URL, now: Date = Date(),
+                           proofReport: Data? = nil) async throws -> URL {
         let fm = FileManager.default
         let stamp = now.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false).timeSeparator(.omitted).dateSeparator(.omitted))
         let bundle = workDirectory.appendingPathComponent("Jackdaw-Export-\(stamp)", isDirectory: true)
@@ -138,6 +140,7 @@ public struct EvidenceBundleExporter: Sendable {
                   to: bundle, name: "bundle.json", sums: &sums, prefix: nil)
         let csv = rows.map { $0.map(Self.csvField).joined(separator: ",") }.joined(separator: "\n") + "\n"
         try write(Data(csv.utf8), to: bundle, name: "proof.csv", sums: &sums, prefix: nil)
+        if let proofReport { try write(proofReport, to: bundle, name: "proof-report.pdf", sums: &sums, prefix: nil) }
         var keys: [String] = []
         for chain in chains { if let key = chain.first.flatMap { Self.keyFingerprint(ofCertificate: $0) }, !keys.contains(key) { keys.append(key) } }
         try write(Data(Self.readme(keyFingerprints: keys).utf8), to: bundle, name: "README.txt", sums: &sums, prefix: nil)
