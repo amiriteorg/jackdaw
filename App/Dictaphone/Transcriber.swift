@@ -26,7 +26,18 @@ enum Transcriber {
             throw TranscriberError.onDeviceUnavailable(locale.identifier)
         }
 
-        let request = SFSpeechURLRecognitionRequest(url: url)
+        // A stereo recording is mixed to a temporary mono file for the recogniser, which wants
+        // one voice channel; the recording itself is only read. The "export-" prefix puts the
+        // temporary file under launch clean-up if this is cut short.
+        var source = url
+        if (AudioDownmix.channels(of: url) ?? 1) > 1 {
+            let mono = FileManager.default.temporaryDirectory.appendingPathComponent("export-transcribe-\(UUID().uuidString).wav")
+            try AudioDownmix.mono(from: url, to: mono)
+            source = mono
+        }
+        defer { if source != url { try? FileManager.default.removeItem(at: source) } }
+
+        let request = SFSpeechURLRecognitionRequest(url: source)
         request.requiresOnDeviceRecognition = true
         request.addsPunctuation = true
         request.shouldReportPartialResults = false

@@ -103,10 +103,14 @@ enum Waveform {
             var frameIndex = 0
             while file.framePosition < file.length {
                 do { try file.read(into: buffer, frameCount: 65_536) } catch { break }
-                guard let channel = buffer.floatChannelData?[0] else { break }
-                for i in 0..<Int(buffer.frameLength) {
-                    let bin = min(bins - 1, (frameIndex + i) / perBin)
-                    peaks[bin] = max(peaks[bin], abs(channel[i]))
+                guard let data = buffer.floatChannelData else { break }
+                // Every channel: a stereo recording's voice may be on one side.
+                for c in 0..<Int(format.channelCount) {
+                    let channel = data[c]
+                    for i in 0..<Int(buffer.frameLength) {
+                        let bin = min(bins - 1, (frameIndex + i) / perBin)
+                        peaks[bin] = max(peaks[bin], abs(channel[i]))
+                    }
                 }
                 frameIndex += Int(buffer.frameLength)
             }

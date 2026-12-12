@@ -49,6 +49,8 @@ struct SettingsView: View {
                         Text("Lock Screen: a red dot, the time, and Mark and Stop in the Dynamic Island. Pre-roll: while the dictaphone is open, the last 10 seconds are kept in memory and start the recording when you press Record. The microphone is on meanwhile, and iOS shows that it is.")
                     }
 
+                    DictaphoneSettingsSection()
+
                     Section {
                         Toggle("Record location", isOn: $settings.recordLocation)
                         Toggle("Environmental sensors", isOn: $settings.recordSensors)

@@ -48,6 +48,7 @@ enum DebugSeed {
             model.submit(file: wav, kind: .audio, format: .wav, context: context)
         }
         if ProcessInfo.processInfo.arguments.contains("-JackdawSeedNotes") { await notes(model) }
+        if ProcessInfo.processInfo.arguments.contains("-JackdawSeedTranscript") { await DictaphoneSeed.transcript(model) }
         if ProcessInfo.processInfo.arguments.contains("-JackdawSeedMore") { await more(model) }
         if ProcessInfo.processInfo.arguments.contains("-JackdawSeedRaw") { raw(model) }
     }

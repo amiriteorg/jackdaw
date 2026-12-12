@@ -7,6 +7,10 @@ import Observation
 /// processing. What is in the file is what the microphone heard.
 ///
 /// Recording continues with the screen locked (the app declares background audio).
+///
+/// Mono unless the person turns on stereo; then two channels where the built-in microphones
+/// give them, with the layout signed into the file. A live transcript, when turned on, runs
+/// beside the recorder on its own engine tap and never touches the file.
 @MainActor @Observable
 final class AudioRecorder: NSObject {
     private(set) var isRecording = false
@@ -36,6 +40,20 @@ final class AudioRecorder: NSObject {
     private var preRollFile: (url: URL, seconds: TimeInterval)?
     /// True while the pre-roll is listening.
     private(set) var isPreRolling = false
+    /// The last few seconds of levels, for the scrolling waveform.
+    private(set) var history = LevelHistory(seconds: 6, rate: 20)
+    /// Channels in the recording under way: 2 only when stereo was asked for and given.
+    private(set) var channels = 1
+    /// Stereo was asked for but the input couldn't give it, so this recording is mono.
+    private(set) var stereoUnavailable = false
+    /// The transcript being made while recording, when turned on in Settings.
+    private(set) var liveTranscriber: LiveTranscriber?
+    /// Names given to markers during this recording, by marker index.
+    private(set) var markerNames: [Int: String] = [:]
+    /// What the last recording's notes were when it ended, read by whoever signs it.
+    private(set) var lastNotes = DictaphoneNotes()
+    /// Stereo was set up on the session, so a mono recording has to undo it.
+    private static var stereoPreferred = false
 
     #if DEBUG
     static let debugMediaReset = Notification.Name("JackdawDebugMediaServicesReset")
@@ -44,23 +62,66 @@ final class AudioRecorder: NSObject {
     static let sampleRate = 48_000.0
     static let bitDepth = 24
 
-    private static let fileSettings: [String: Any] = [
-        AVFormatIDKey: kAudioFormatLinearPCM,
-        AVSampleRateKey: sampleRate,
-        AVNumberOfChannelsKey: 1,
-        AVLinearPCMBitDepthKey: bitDepth,
-        AVLinearPCMIsFloatKey: false,
-        AVLinearPCMIsBigEndianKey: false,
-        AVLinearPCMIsNonInterleaved: false
-    ]
+    private static func fileSettings(channels: Int) -> [String: Any] {
+        [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: sampleRate,
+            AVNumberOfChannelsKey: channels,
+            AVLinearPCMBitDepthKey: bitDepth,
+            AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false
+        ]
+    }
 
-    private static func configureSession() throws -> AVAudioSession {
+    private static func configureSession(stereo: Bool = DictaphoneOptions.stereo) throws -> AVAudioSession {
         let session = AVAudioSession.sharedInstance()
         // No Bluetooth options: HFP would drop the microphone to 16 kHz narrowband.
         try session.setCategory(.record, mode: .measurement)
         try session.setPreferredSampleRate(sampleRate)
+        if stereo { preferStereo(session) } else { preferMono(session) }
         try session.setActive(true)
         return session
+    }
+
+    /// Asks for the built-in microphones' stereo pattern. Only when they are the input in
+    /// use: a headset or USB microphone someone plugged in stays theirs.
+    private static func preferStereo(_ session: AVAudioSession) {
+        let current = session.currentRoute.inputs.first?.portType
+        guard current == nil || current == .builtInMic,
+              let mic = session.availableInputs?.first(where: { $0.portType == .builtInMic }),
+              let sources = mic.dataSources else { return }
+        let stereo = sources.filter { $0.supportedPolarPatterns?.contains(.stereo) == true }
+        guard let source = stereo.first(where: { $0.orientation == .front }) ?? stereo.first else { return }
+        do {
+            try source.setPreferredPolarPattern(.stereo)
+            try mic.setPreferredDataSource(source)
+            try session.setPreferredInput(mic)
+            // The app is portrait only: left and right as the phone is held upright.
+            try session.setPreferredInputOrientation(.portrait)
+            stereoPreferred = true
+        } catch {
+            // Left as it was; the recording says it is mono.
+        }
+    }
+
+    private static func preferMono(_ session: AVAudioSession) {
+        guard stereoPreferred else { return }
+        stereoPreferred = false
+        if let mic = session.availableInputs?.first(where: { $0.portType == .builtInMic }) {
+            try? mic.preferredDataSource?.setPreferredPolarPattern(nil)
+            try? mic.setPreferredDataSource(nil)
+        }
+        try? session.setPreferredInput(nil)
+    }
+
+    /// The stereo layout the session actually gives, read back after it is active; nil when
+    /// it gives anything else.
+    private static func stereoLayout(_ session: AVAudioSession) -> String? {
+        guard session.inputNumberOfChannels >= 2,
+              let input = session.currentRoute.inputs.first, input.portType == .builtInMic,
+              let source = input.selectedDataSource, source.selectedPolarPattern == .stereo else { return nil }
+        return "stereo: channel 1 left, channel 2 right, from the built-in microphones (\(source.dataSourceName) data source, portrait input orientation)"
     }
 
     /// Starts keeping the last `seconds` in memory. Only with microphone permission already
@@ -68,8 +129,9 @@ final class AudioRecorder: NSObject {
     func armPreRoll(seconds: Double) {
         guard !isRecording, !isStarting, preRoll == nil, AVAudioApplication.shared.recordPermission == .granted else { return }
         do {
-            _ = try Self.configureSession()
-            let roll = PreRoll(seconds: seconds)
+            let stereo = DictaphoneOptions.stereo
+            let session = try Self.configureSession(stereo: stereo)
+            let roll = PreRoll(seconds: seconds, channels: stereo && Self.stereoLayout(session) != nil ? 2 : 1)
             try roll.start()
             preRoll = roll
             isPreRolling = true
@@ -97,23 +159,29 @@ final class AudioRecorder: NSObject {
         }
         // Take what the pre-roll kept before the recorder claims the microphone.
         preRollFile = nil
+        var kept: (samples: [Float], rate: Double, channels: Int)?
         if let roll = preRoll {
-            let samples = roll.take()
-            let rate = roll.sampleRate
+            kept = (roll.take(), roll.sampleRate, roll.channels)
             preRoll = nil
             isPreRolling = false
-            if !samples.isEmpty, rate == Self.sampleRate {
-                let file = Self.tempURL(for: url, suffix: "preroll")
-                if (try? PreRoll.write(samples, sampleRate: rate, to: file, settings: Self.fileSettings)) != nil {
-                    preRollFile = (file, Double(samples.count) / rate)
-                }
-            }
         }
         do {
-            let session = try Self.configureSession()
+            let stereo = DictaphoneOptions.stereo
+            let session = try Self.configureSession(stereo: stereo)
             inputName = Self.describe(session.currentRoute.inputs.first)
+            let layout = stereo ? Self.stereoLayout(session) : nil
+            channels = layout == nil ? 1 : 2
+            stereoUnavailable = stereo && layout == nil
+            // Joined only when it matches the recording; a mono pre-roll can't start a stereo file.
+            if let kept, !kept.samples.isEmpty, kept.rate == Self.sampleRate, kept.channels == channels {
+                let file = Self.tempURL(for: url, suffix: "preroll")
+                if (try? PreRoll.write(kept.samples, channels: channels, sampleRate: kept.rate, to: file,
+                                       settings: Self.fileSettings(channels: channels))) != nil {
+                    preRollFile = (file, Double(kept.samples.count / channels) / kept.rate)
+                }
+            }
 
-            let recorder = try AVAudioRecorder(url: url, settings: Self.fileSettings)
+            let recorder = try AVAudioRecorder(url: url, settings: Self.fileSettings(channels: channels))
             recorder.isMeteringEnabled = true
             recorder.delegate = self
             guard recorder.record() else { throw RecorderError.couldNotStart }
@@ -124,17 +192,28 @@ final class AudioRecorder: NSObject {
                 "encoding": "linear PCM, uncompressed",
                 "sample_rate_hz": String(Int(session.sampleRate)),
                 "bit_depth": String(Self.bitDepth),
-                "channels": "1",
+                "channels": String(channels),
                 "audio_session_mode": "measurement (no AGC or voice processing)",
                 "input": inputName
             ]
+            if let layout { settingsDescription["channel_layout"] = layout }
+            if stereoUnavailable { settingsDescription["channel_layout"] = "mono: stereo was asked for, but this input doesn't give it" }
             // The clock and markers count from the start of the pre-roll.
             startedAt = Date().addingTimeInterval(-(preRollFile?.seconds ?? 0))
             interruptions = 0
             recordedSeconds = nil
+            history.reset()
+            markerNames = [:]
+            lastNotes = DictaphoneNotes()
             isRecording = true
             startMetering()
             observeInterruptions()
+            if DictaphoneOptions.liveTranscript {
+                let live = LiveTranscriber()
+                liveTranscriber = live
+                let offset = currentTime
+                Task { await live.start(fileOffset: offset) }
+            }
             #if DEBUG
             // UI tests: iOS resetting its media services mid-recording, which the Simulator
             // can't be made to do. (Posting the system's own notice hangs AVFoundation, which
@@ -149,6 +228,8 @@ final class AudioRecorder: NSObject {
         } catch {
             if let file = preRollFile?.url { try? FileManager.default.removeItem(at: file) }
             preRollFile = nil
+            liveTranscriber?.cancel()
+            liveTranscriber = nil
             completion(.failure(error))
         }
     }
@@ -171,6 +252,12 @@ final class AudioRecorder: NSObject {
     func stop() {
         recordedSeconds = recorder?.currentTime
         recorder?.stop()
+    }
+
+    /// Names marker `index` of the recording under way (empty clears it).
+    func nameMarker(_ index: Int, _ name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        markerNames[index] = trimmed.isEmpty ? nil : trimmed
     }
 
     /// A call (or another app taking the audio session) pauses the recorder, and it does not
@@ -203,6 +290,8 @@ final class AudioRecorder: NSObject {
                     let active = (try? AVAudioSession.sharedInstance().setActive(true)) != nil
                     if !active || !(recorder.isRecording || recorder.record()) {
                         self.endEarly(.couldNotResume, fileClosed: true)
+                    } else {
+                        self.liveTranscriber?.resume()
                     }
                 default: break
                 }
@@ -231,8 +320,10 @@ final class AudioRecorder: NSObject {
             while !Task.isCancelled {
                 guard let self, let recorder = self.recorder else { return }
                 recorder.updateMeters()
-                let db = recorder.averagePower(forChannel: 0)
+                // The louder channel, so a voice on one side still shows.
+                let db = (0..<self.channels).map { recorder.averagePower(forChannel: $0) }.max() ?? -160
                 self.level = max(0, min(1, (db + 60) / 60))
+                self.history.append(self.level)
                 try? await Task.sleep(for: .milliseconds(50))
             }
         }
@@ -259,12 +350,25 @@ final class AudioRecorder: NSObject {
             if successfully || keepPreRoll, let url { duration = joinPreRoll(file, seconds: seconds, to: url) ?? duration }
             try? FileManager.default.removeItem(at: file)
         }
-        if successfully, let url {
-            completion?(.success((url, duration, settingsDescription)))
+        let settings = settingsDescription
+        let names = markerNames
+        let deliver: (Transcript?) -> Void = { [weak self] transcript in
+            self?.lastNotes = DictaphoneNotes(markerNames: names, transcript: transcript)
+            if successfully, let url {
+                completion?(.success((url, duration, settings)))
+            } else {
+                // With the settings it was recorded with, so a partial is signed with them.
+                let reason = (error ?? RecorderError.stoppedEarly).localizedDescription
+                completion?(.failure(RecordingEndedEarly(reason: reason, settings: settings)))
+            }
+        }
+        if let live = liveTranscriber {
+            // The file is already closed; only the hand-over waits (at most a couple of
+            // seconds) for the last words to settle.
+            liveTranscriber = nil
+            Task { deliver(await live.finish()) }
         } else {
-            // With the settings it was recorded with, so a partial is signed with them.
-            let reason = (error ?? RecorderError.stoppedEarly).localizedDescription
-            completion?(.failure(RecordingEndedEarly(reason: reason, settings: settingsDescription)))
+            deliver(nil)
         }
     }
 

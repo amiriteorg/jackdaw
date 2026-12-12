@@ -328,7 +328,7 @@ struct CaptureScreen: View {
                 Text(message).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(40)
             }
         case .audio:
-            AudioPanel(recorder: recorder, markers: markers)
+            DictaphoneFace(recorder: recorder, markers: markers)
         }
     }
 
@@ -710,7 +710,8 @@ struct CaptureScreen: View {
     /// A recording that ends with an error keeps what was written: it's signed with a note
     /// saying how it ended, instead of waiting in the recording folder for the next launch.
     private func keepPartial(_ url: URL, kind: EvidenceItem.Kind, format: MediaFormat, capturedAt: Date,
-                             location fix: CaptureLocation?, environment env: EnvironmentalContext? = nil, markers marks: [TimeInterval], failure: Error) {
+                             location fix: CaptureLocation?, environment env: EnvironmentalContext? = nil, markers marks: [TimeInterval], failure: Error,
+                             notes: DictaphoneNotes? = nil) {
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         guard size > 0 else {
             error = failure.localizedDescription
@@ -723,8 +724,9 @@ struct CaptureScreen: View {
             settings["recovery"] = "WAV header sizes rewritten to match the samples on disk; samples untouched"
         }
         let message = "The recording stopped early (\(failure.localizedDescription)). What was recorded is saved and being signed."
-        submit(url, kind: kind, format: format,
-               context: model.captureContext(at: capturedAt, location: fix, duration: duration, settings: settings, markers: marks, environment: env),
+        var context = model.captureContext(at: capturedAt, location: fix, duration: duration, settings: settings, markers: marks, environment: env)
+        notes?.apply(to: &context, markerCount: marks.count)
+        submit(url, kind: kind, format: format, context: context,
                saved: nil, onQueued: { errorTitle = "Recording stopped"; error = message })
     }
 
@@ -758,11 +760,14 @@ struct CaptureScreen: View {
                 let marks = markers
                 switch result {
                 case .success(let (file, duration, settings)):
-                    submit(file, kind: .audio, format: .wav,
-                           context: model.captureContext(at: capturedAt, location: fix, duration: duration, settings: settings, markers: marks, environment: env),
+                    // Marker names and the live transcript go with it, kept apart from what is signed.
+                    var context = model.captureContext(at: capturedAt, location: fix, duration: duration, settings: settings, markers: marks, environment: env)
+                    recorder.lastNotes.apply(to: &context, markerCount: marks.count)
+                    submit(file, kind: .audio, format: .wav, context: context,
                            saved: "Saved \(Self.clock(duration)) · signing")
                 case .failure(let failure):
-                    keepPartial(url, kind: .audio, format: .wav, capturedAt: capturedAt, location: fix, environment: env, markers: marks, failure: failure)
+                    keepPartial(url, kind: .audio, format: .wav, capturedAt: capturedAt, location: fix, environment: env, markers: marks, failure: failure,
+                                notes: recorder.lastNotes)
                 }
             }
         }
@@ -1433,64 +1438,6 @@ private struct LibraryButton: View {
             }
         }
         .accessibilityLabel(pending > 0 ? "Library, \(pending) signing" : "Library")
-    }
-}
-
-/// Dictaphone face: big clock, live level, markers.
-private struct AudioPanel: View {
-    let recorder: AudioRecorder
-    let markers: [TimeInterval]
-
-    var body: some View {
-        VStack(spacing: 18) {
-            Spacer()
-            // The waves run the width of the screen; the glass sits in the middle.
-            VoiceOrb(level: recorder.level, active: recorder.isRecording)
-                .frame(maxWidth: .infinity)
-                .frame(height: 260)
-            if let start = recorder.startedAt {
-                TimelineView(.periodic(from: start, by: 1)) { context in
-                    Theme.clockText(CaptureScreen.clock(context.date.timeIntervalSince(start)), size: 56)
-                        .foregroundStyle(Theme.primary)
-                        .accessibilityLabel("Recorded")
-                        .accessibilityValue(CaptureScreen.spoken(context.date.timeIntervalSince(start)))
-                }
-            } else {
-                Theme.clockText("00:00", size: 56)
-                    .foregroundStyle(Theme.tertiary)
-            }
-            GeometryReader { proxy in
-                ZStack(alignment: .leading) {
-                    Rectangle().fill(.white.opacity(0.08))
-                    Rectangle().fill(recorder.level > 0.92 ? Theme.live : recorder.level > 0.75 ? Theme.attention : Theme.primary)
-                        .frame(width: proxy.size.width * CGFloat(recorder.level))
-                        .animation(.linear(duration: 0.05), value: recorder.level)
-                }
-            }
-            .frame(height: 3)
-            .padding(.horizontal, 70)
-            Text(recorder.isInterrupted
-                 ? "Paused by a call. Recording resumes when it ends."
-                 : recorder.isRecording
-                 ? (recorder.inputName.isEmpty ? "Recording" : recorder.inputName)
-                 : recorder.isPreRolling
-                 ? "Pre-roll on · the last 10 s are kept in memory and start the recording"
-                 : "WAV · 24-bit · no processing · runs when locked")
-                .font(.footnote)
-                .foregroundStyle(recorder.isInterrupted ? AnyShapeStyle(Theme.attention) : AnyShapeStyle(.secondary))
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 40)
-            if !markers.isEmpty {
-                Text(markers.enumerated().map { "M\($0.offset + 1) \(CaptureScreen.clock($0.element))" }.joined(separator: "   "))
-                    .accessibilityLabel(markers.enumerated().map { "Marker \($0.offset + 1) at \(CaptureScreen.spoken($0.element))" }.joined(separator: ", "))
-                    .font(.caption.monospaced())
-                    .foregroundStyle(Theme.attention)
-                    .lineLimit(2)
-                    .padding(.horizontal, 30)
-            }
-            Spacer()
-            Spacer()
-        }
     }
 }
 
