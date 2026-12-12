@@ -86,6 +86,9 @@ public struct VerificationReport: Sendable, Hashable {
     public var sensorSidecarDigestMatches: Bool?
     /// 5-second raw PCM chunk SHA-256 digests signed into WAV captures.
     public var signedAudioChunkHashes: [String] = []
+    /// Per-segment sample digests signed into video captures, and the span each covers.
+    public var signedVideoSegmentHashes: [String] = []
+    public var signedVideoSegmentSeconds: Double?
 
     /// True when any action in the active manifest declares generative-AI content.
     public var declaresGenerativeAI: Bool { actions.contains(where: \.declaresGenerativeAI) }
@@ -220,6 +223,9 @@ public enum ProvenanceVerifier {
             signedAudioChunkHashes: (captureData?["audio_chunk_sha256_5s"] as? [String]) ?? []
         )
         report.sensorSidecarDigestMatches = digestMatches
+        let segments = assertions.first { ($0["label"] as? String) == ManifestFactory.videoSegmentsAssertionLabel }?["data"] as? [String: Any]
+        report.signedVideoSegmentHashes = (segments?["sha256"] as? [String]) ?? []
+        report.signedVideoSegmentSeconds = (segments?["segment_seconds"] as? NSNumber)?.doubleValue
         return report
     }
 }

@@ -36,6 +36,12 @@ public struct EvidenceIngestor: Sendable {
                     signingContext.audioChunkHashes = hashes
                 }
             }
+            // Per-segment sample hashes for video, partial recordings included: each intact
+            // fragment of a recording that stopped early still checks.
+            if kind == .video, signingContext.videoSegmentHashes == nil,
+               let hashes = try? MovieSegments.segmentHashes(ofMovieAt: unsignedFile), !hashes.isEmpty {
+                signingContext.videoSegmentHashes = hashes
+            }
             let link = try await store.nextSequenceLink()
             let manifest = try ManifestFactory.manifestJSON(kind: kind, format: format, title: title, context: signingContext, sequence: link)
             let outcome = try signer.sign(

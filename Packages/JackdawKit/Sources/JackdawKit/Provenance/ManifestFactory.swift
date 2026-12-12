@@ -21,6 +21,8 @@ public struct CaptureContext: Codable, Sendable, Hashable {
     /// The library folder to file the capture under. Kept in the library only: folder
     /// names are private and never go into the signed manifest.
     public var folder: String?
+    /// SHA-256 of each 2-second span of a video's samples (`MovieSegments`); set at signing.
+    public var videoSegmentHashes: [String]?
 
     public init(
         capturedAt: Date,
@@ -54,6 +56,7 @@ public struct CaptureContext: Codable, Sendable, Hashable {
 public enum ManifestFactory {
     public static let captureAssertionLabel = "org.amirite.jackdaw.capture"
     public static let sensorsAssertionLabel = "org.amirite.jackdaw.sensors"
+    public static let videoSegmentsAssertionLabel = "org.amirite.jackdaw.video-segments"
     static let digitalCapture = "http://cv.iptc.org/newscodes/digitalsourcetype/digitalCapture"
 
     public static func manifestJSON(kind: EvidenceItem.Kind, format: MediaFormat, title: String, context: CaptureContext,
@@ -124,6 +127,19 @@ public enum ManifestFactory {
             assertions.append([
                 "label": sensorsAssertionLabel,
                 "data": sidecarDict
+            ])
+        }
+
+        // Its own assertion, with the rule spelled out, so the list can be checked without
+        // this app (the audio hashes came first and stay in the capture assertion).
+        if let segments = context.videoSegmentHashes, !segments.isEmpty {
+            assertions.append([
+                "label": videoSegmentsAssertionLabel,
+                "data": [
+                    "segment_seconds": MovieSegments.defaultSegmentSeconds,
+                    "scheme": MovieSegments.scheme,
+                    "sha256": segments
+                ] as [String: Any]
             ])
         }
 

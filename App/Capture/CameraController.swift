@@ -1086,6 +1086,10 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
     private func applyMovieSettings(video: VideoFormat) {
         guard let connection = movieOutput.connection(with: .video) else { return }
         if connection.isVideoStabilizationSupported { connection.preferredVideoStabilizationMode = .off }
+        // A fragment every 2 s (the default is 10): a recording cut off by a crash, a full
+        // disk or a dead battery keeps every complete fragment, and the segment hashes signed
+        // with it cover the same spans.
+        movieOutput.movieFragmentInterval = CMTime(seconds: MovieSegments.defaultSegmentSeconds, preferredTimescale: 600)
         let available = movieOutput.availableVideoCodecTypes
         let wanted: [AVVideoCodecType]
         switch video {
