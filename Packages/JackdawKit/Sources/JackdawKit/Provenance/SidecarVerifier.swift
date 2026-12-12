@@ -55,10 +55,10 @@ public enum SidecarVerifier {
         switch verdict {
         case .intact:
             title = "Signed notes intact"
-            detail = "Every entry is signed and follows the one before it, so none was changed, removed or reordered."
+            detail = "Every entry is signed and names the one before it, so none of them was changed or reordered and none was taken out from between them. Entries removed from the end can't be detected."
         case .partial:
             title = "Signed notes intact, some entries unsigned"
-            detail = "The signed entries check out. Entries marked not signed were written before notes were signed and are not covered."
+            detail = "The signed entries check out. The unsigned entries come first and say they were written before notes were signed; they are not covered. Entries removed from the end can't be detected."
         case .broken:
             title = "Notes don't check out"
             detail = "At least one entry was changed, removed or reordered after it was signed, or its signature doesn't match."

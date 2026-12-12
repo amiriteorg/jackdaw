@@ -21,6 +21,9 @@ public struct NoteEntry: Codable, Hashable, Sendable {
         public var note: String
         public var createdAt: Date?
         public var previousSHA256: String?
+        /// Where an unsigned entry came from (`SignedNotes.legacyReason` for a note written
+        /// before notes were signed).
+        public var origin: String?
     }
 
     public var fields: Fields? {
@@ -28,7 +31,8 @@ public struct NoteEntry: Codable, Hashable, Sendable {
               let capture = object["capture_sha256"] as? String, let note = object["note"] as? String else { return nil }
         return Fields(captureSHA256: capture, note: note,
                       createdAt: (object["created_at"] as? String).flatMap(DetachedSignature.date),
-                      previousSHA256: object["previous_entry_sha256"] as? String)
+                      previousSHA256: object["previous_entry_sha256"] as? String,
+                      origin: object["origin"] as? String)
     }
 }
 
@@ -108,10 +112,13 @@ public enum SignedNotes {
     }
 
     /// Checks every entry: its signature, that it names the previous entry, and that it is
-    /// about `captureSHA256` (the history's own when nil).
+    /// about `captureSHA256` (the history's own when nil). An unsigned entry is accepted only
+    /// as a note from before notes were signed: before the first signed entry, and saying so
+    /// in its payload. Anywhere else anyone could have appended it, so it doesn't check out.
     public static func verify(_ history: NoteHistory, captureSHA256: String? = nil) -> [Check] {
         let capture = captureSHA256 ?? history.captureSHA256
         var previous: String?
+        var signedSeen = false
         return history.entries.map { entry in
             defer { previous = entry.sha256 }
             guard let fields = entry.fields,
@@ -120,8 +127,11 @@ public enum SignedNotes {
             guard fields.captureSHA256 == capture else { return .otherCapture }
             guard fields.previousSHA256 == previous else { return .brokenChain }
             guard let signatureText = entry.signature else {
-                return .unsigned(reason: entry.unsignedReason ?? "no signature")
+                // The reason shown comes from the payload, not the free-text field beside it.
+                guard !signedSeen, fields.origin == legacyReason else { return .badSignature }
+                return .unsigned(reason: legacyReason)
             }
+            signedSeen = true
             guard let signature = Data(base64Encoded: signatureText), let chain = entry.certificateChainPEM else { return .badSignature }
             let check = DetachedSignature.verify(entry.payload, signature: signature, certificateChainPEM: chain)
             return check.valid ? .signed(keySHA256: check.keySHA256, commonName: check.commonName) : .badSignature

@@ -89,6 +89,26 @@ struct SignedNotesTests {
         #expect(SignedNotes.verify(forged)[2] == .badSignature)
     }
 
+    @Test("An unsigned entry after a signed one is a forgery, not a note from before signing")
+    func unsignedAfterSignedIsBroken() async throws {
+        let item = try await capture()
+        let (history, _) = try await store.appendNote("Signed note", to: item.id, identity: identity)
+        guard case .signed = SignedNotes.verify(history)[0] else { Issue.record("the first entry isn't signed"); return }
+        // Anyone can add an entry that names the last one and claims to predate signing.
+        var forged = history
+        let payload = try SignedNotes.payload(captureSHA256: item.sha256, note: "Forged note", createdAt: Date(),
+                                              previousSHA256: history.entries[0].sha256, origin: SignedNotes.legacyReason)
+        forged.entries.append(NoteEntry(payload: payload, unsignedReason: SignedNotes.legacyReason))
+        #expect(SignedNotes.verify(forged)[1] == .badSignature)
+        let report = try #require(SidecarVerifier.inspect(SignedNotes.encode(forged), fileName: "notes.json"))
+        #expect(report.verdict == SidecarVerifier.Report.Verdict.broken)
+        // A leading unsigned entry that doesn't say it came from before signing is no better.
+        var unmarked = NoteHistory(captureSHA256: item.sha256)
+        let bare = try SignedNotes.payload(captureSHA256: item.sha256, note: "No origin", createdAt: nil, previousSHA256: nil)
+        unmarked.entries.append(NoteEntry(payload: bare, unsignedReason: SignedNotes.legacyReason))
+        #expect(SignedNotes.verify(unmarked) == [.badSignature])
+    }
+
     @Test("A note from before signing becomes a first entry marked as such, and the next one chains to it")
     func migration() async throws {
         let item = try await capture(notes: "Written in 1.5")
