@@ -749,6 +749,9 @@ struct CaptureScreen: View {
         let fix = model.settings.recordLocation ? location.current : nil
         let env = model.settings.recordSensors ? sensors.snapshot(at: capturedAt, location: fix, heading: location.latestHeading) : nil
         let raw = model.settings.photoFormat == .raw
+        // Taps faster than photos can be saved are dropped before any feedback, as the Camera
+        // app does; the shutter stays quiet rather than promising a photo it won't take.
+        guard camera.photoSlotFree(raw: raw) else { return }
         let aidNotes = aids.captureNotes(for: .photo)
         let url = model.newScratchURL(extension: raw && camera.rawSupported ? "dng" : "jpg")
         if !discreet { UIImpactFeedbackGenerator(style: .rigid).impactOccurred() }
@@ -758,9 +761,17 @@ struct CaptureScreen: View {
         }
 
         camera.capturePhoto(raw: raw, to: url) { result in
+            if case .failure(let failure) = result, case CameraError.busy = failure { return }
             if case .failure(let failure) = result, case CameraError.notStreaming = failure, !retried {
-                // Rebuild the pipeline and try the same shot once more before giving up.
+                // Mid-rebuild (a lens or mode change): wait for it and try once more. Only a
+                // camera that stopped on its own is rebuilt; rebuilding for every tap during a
+                // change stacked rebuild after rebuild and stalled the app.
                 Task {
+                    if camera.isRebuilding {
+                        await camera.rebuildsSettled()
+                        takePhoto(retried: true, series: series)
+                        return
+                    }
                     await camera.recover()
                     if case .unavailable(let why) = camera.state { error = why } else { takePhoto(retried: true, series: series) }
                 }
@@ -801,6 +812,12 @@ struct CaptureScreen: View {
         camera.startRecording(to: url) { result in
             if case .failure(let failure) = result, case CameraError.notStreaming = failure, !retried {
                 Task {
+                    // Mid-rebuild: wait for it rather than starting another.
+                    if camera.isRebuilding {
+                        await camera.rebuildsSettled()
+                        startVideo(retried: true)
+                        return
+                    }
                     await camera.recover()
                     if case .unavailable(let why) = camera.state { error = why } else { startVideo(retried: true) }
                 }

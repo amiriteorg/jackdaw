@@ -153,8 +153,27 @@ final class CameraController {
     private var lastRequest: (forVideo: Bool, video: VideoFormat, rawPhotos: Bool)?
     private var observers: [NSObjectProtocol] = []
     private var recoveryAttempts = 0
+    /// One camera rebuild at a time; taps that ask for more while one runs collapse into the
+    /// latest (LatestRequest). Each rebuild holds the camera for about a second.
+    @ObservationIgnored private var rebuilds: LatestRequest<Rebuild>!
+    /// A rebuild is running or waiting: photos wait for it rather than starting another.
+    var isRebuilding: Bool { rebuilds.isBusy }
+    /// Photos taken but not yet handed back. Fast tapping can't stack more than a few: each
+    /// RAW holds tens of megabytes until it is written.
+    private(set) var photosInFlight = 0
+
+    struct Rebuild {
+        var forVideo: Bool
+        var video: VideoFormat
+        var appleLog: Bool
+        var rawPhotos: Bool
+        var lensID: String?
+        var force: Bool
+        var userZoom: Double?
+    }
 
     init() {
+        rebuilds = nil
         let center = NotificationCenter.default
         let session = session
         // Handlers get the interruption reason, the only part of a note they read.
@@ -164,6 +183,7 @@ final class CameraController {
                 MainActor.assumeIsolated { handle(reason) }
             })
         }
+        rebuilds = LatestRequest { [weak self] request in await self?.performRebuild(request) }
         worker.setControlHandlers(.init(zoom: { [weak self] wanted in
             self?.cameraControlZoom(to: wanted)
         }, settled: { [weak self] in
@@ -199,7 +219,11 @@ final class CameraController {
         }
         on(AVCaptureSession.interruptionEndedNotification) { [weak self] _ in
             self?.interruption = nil
-            self?.isStreaming = self?.session.isRunning ?? false
+            // Asked on the camera queue: reading the session here waits on its lock.
+            Task { @MainActor in
+                guard let self else { return }
+                self.isStreaming = await self.worker.sessionRunning()
+            }
         }
         on(AVCaptureSession.runtimeErrorNotification) { [weak self] _ in
             // The capture service failed or was reset (for example under memory pressure).
@@ -230,11 +254,10 @@ final class CameraController {
             state = .unavailable(Self.cameraOff)
             return
         }
-        let result = await worker.configure(session: session, forVideo: last.forVideo, video: last.video, appleLog: appleLog,
-                                            rawPhotos: last.rawPhotos, lensID: currentLensID, force: true, userZoom: zoom)
-        apply(result)
+        await rebuilds.submit(Rebuild(forVideo: last.forVideo, video: last.video, appleLog: appleLog,
+                                      rawPhotos: last.rawPhotos, lensID: currentLensID, force: true, userZoom: zoom))
         await restoreZoom()
-        if session.isRunning { isStreaming = true }
+        if await worker.sessionRunning() { isStreaming = true }
     }
 
     static let cameraOff = "Camera access is off. Turn it on in Settings › Jackdaw."
@@ -261,11 +284,10 @@ final class CameraController {
             return
         }
         if forVideo { microphoneOff = !(await Self.authorize(.audio)) }
-        let result = await worker.configure(session: session, forVideo: forVideo, video: video, appleLog: appleLog,
-                                            rawPhotos: rawPhotos, lensID: currentLensID, userZoom: zoom)
-        apply(result)
+        await rebuilds.submit(Rebuild(forVideo: forVideo, video: video, appleLog: appleLog,
+                                      rawPhotos: rawPhotos, lensID: currentLensID, force: false, userZoom: zoom))
         await restoreZoom()
-        isStreaming = session.isRunning && interruption == nil
+        isStreaming = await worker.sessionRunning() && interruption == nil
     }
 
     /// A new format or camera resets the zoom; put back what the user chose.
@@ -373,13 +395,16 @@ final class CameraController {
         let plan = ZoomPlanner.plan(zoom: wanted, on: lens.zoomLens)
         currentLensID = lens.id
         let bias = exposureBias
-        let result = await worker.configure(session: session, forVideo: forVideo, video: video, appleLog: appleLog,
-                                            rawPhotos: lastRequest?.rawPhotos ?? true, lensID: lens.id, force: true,
-                                            userZoom: plan.zoom)
-        apply(result)
-        // Exposure compensation carries over; a focus lock belongs to the old lens.
-        if bias != 0, case .ready = state { setExposureBias(bias) }
-        zoom = plan.zoom
+        await rebuilds.submit(Rebuild(forVideo: forVideo, video: video, appleLog: appleLog,
+                                      rawPhotos: lastRequest?.rawPhotos ?? true, lensID: lens.id, force: true,
+                                      userZoom: plan.zoom))
+        // A later request (a mode change, another lens) may have replaced this one; the
+        // zoom and exposure then belong to it.
+        if currentLensID == lens.id {
+            // Exposure compensation carries over; a focus lock belongs to the old lens.
+            if bias != 0, case .ready = state { setExposureBias(bias) }
+            zoom = plan.zoom
+        }
         try? await Task.sleep(for: .milliseconds(150))
         switchingLens = false
         // Catch up with a pinch that went on during the change; it may cross another lens.
@@ -424,6 +449,16 @@ final class CameraController {
         zoom = final || isRecording ? plan.zoom : min(max(wanted, ZoomPlanner.range(lenses).lowerBound), ZoomPlanner.range(lenses).upperBound)
         await worker.setZoom(plan.deviceZoom, rate: final && !isRecording ? 6 : nil)
     }
+
+    private func performRebuild(_ request: Rebuild) async {
+        let result = await worker.configure(session: session, forVideo: request.forVideo, video: request.video,
+                                            appleLog: request.appleLog, rawPhotos: request.rawPhotos, lensID: request.lensID,
+                                            force: request.force, userZoom: request.userZoom)
+        apply(result)
+    }
+
+    /// Waits for any camera rebuild under way (and the latest one asked for) to finish.
+    func rebuildsSettled() async { await rebuilds.idle() }
 
     private func apply(_ result: CameraWorker.ConfigureResult) {
         switch result {
@@ -631,6 +666,10 @@ final class CameraController {
     /// Takes a photo. `completion` gets the unsigned file (named for the format actually
     /// captured, which may not be the extension of `url`), its format and a description of
     /// the capture settings, or an error.
+    /// Two RAW photos or four others at a time: each holds its full-size buffers until it is
+    /// written, and stacking more made the phone run short of memory.
+    func photoSlotFree(raw: Bool) -> Bool { photosInFlight < (raw ? 2 : 4) }
+
     func capturePhoto(raw: Bool, to url: URL, completion: @escaping @MainActor @Sendable (Result<(URL, MediaFormat, [String: String]), Error>) -> Void) {
         #if DEBUG
         if Self.isFake {
@@ -640,8 +679,16 @@ final class CameraController {
             return
         }
         #endif
+        guard photoSlotFree(raw: raw) else {
+            completion(.failure(CameraError.busy))
+            return
+        }
+        photosInFlight += 1
         worker.capturePhoto(raw: raw, to: url, angle: captureAngle) { result in
-            Task { @MainActor in completion(result) }
+            Task { @MainActor in
+                self.photosInFlight -= 1
+                completion(result)
+            }
         }
     }
 
@@ -821,8 +868,11 @@ final class FrameAnalyser: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
 enum CameraError: LocalizedError {
     case notStreaming
     case rejected(String)
+    /// Too many photos still being processed; the tap is dropped, as the Camera app does.
+    case busy
     var errorDescription: String? {
         switch self {
+        case .busy: "Still saving the last photos."
         case .rejected(let reason): "The camera refused this photo's settings (\(reason)). Try JPEG, or zoom back to a lens."
         case .notStreaming: "The camera isn't delivering frames. Restarting it didn't help; close Jackdaw and open it again. If it happens with ProRes, try HEVC."
         }
@@ -893,6 +943,14 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
 
     /// `userZoom` (against the main lens) is turned into the chosen camera's own zoom before
     /// its first frame, so it opens at the framing the user had.
+    /// Whether the session runs, read on the camera queue. The main thread never asks the
+    /// session directly: while this queue commits a configuration, that read blocks.
+    func sessionRunning() async -> Bool {
+        await withCheckedContinuation { continuation in
+            queue.async { continuation.resume(returning: self.session?.isRunning == true) }
+        }
+    }
+
     func configure(session: AVCaptureSession, forVideo: Bool, video: VideoFormat, appleLog: Bool, rawPhotos: Bool, lensID: String?,
                    force: Bool = false, userZoom: Double? = nil) async -> ConfigureResult {
         await withCheckedContinuation { continuation in
@@ -1332,7 +1390,8 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
         guard let device = videoInput?.device, (try? device.lockForConfiguration()) != nil else { return }
         defer { device.unlockForConfiguration() }
         let format = device.activeFormat
-        if let exposure = manualApply.exposure, device.isExposureModeSupported(.custom) {
+        if let exposure = manualApply.exposure, exposure.duration.isFinite, exposure.duration > 0, exposure.iso.isFinite,
+           device.isExposureModeSupported(.custom) {
             // Clamped as times, not seconds: a rounded double can land a nanosecond outside
             // the range, which throws. In video the shutter stays within one frame, so a long
             // exposure can't drag the frame rate down.
@@ -1344,20 +1403,32 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
             // A longer exposure than the frame lengthens the frame, and a shorter one doesn't
             // shorten it again: put the frame back first.
             restoreFrameDuration(device)
-            device.setExposureModeCustom(duration: duration, iso: iso)
+            // The device raises (an Objective-C exception, which would end the app) for values
+            // it won't take, which a lens or format change mid-gesture can cause: hand back to
+            // automatic exposure instead.
+            if JDCatchException({ device.setExposureModeCustom(duration: duration, iso: iso) }) != nil,
+               device.isExposureModeSupported(.continuousAutoExposure) {
+                device.exposureMode = .continuousAutoExposure
+            }
         } else if device.exposureMode == .custom {
             let mode: AVCaptureDevice.ExposureMode = userFocus.locked ? .autoExpose : .continuousAutoExposure
             if device.isExposureModeSupported(mode) { device.exposureMode = mode }
             restoreFrameDuration(device)
         }
         if let position = manualApply.lensPosition, device.isLockingFocusWithCustomLensPositionSupported {
-            device.setFocusModeLocked(lensPosition: min(max(position, 0), 1))
+            if JDCatchException({ device.setFocusModeLocked(lensPosition: min(max(position, 0), 1)) }) != nil,
+               device.isFocusModeSupported(.continuousAutoFocus) {
+                device.focusMode = .continuousAutoFocus
+            }
         } else if device.focusMode == .locked, !userFocus.locked, device.isFocusModeSupported(.continuousAutoFocus) {
             device.focusMode = .continuousAutoFocus
         }
         if let kelvin = manualApply.kelvin, device.isLockingWhiteBalanceWithCustomDeviceGainsSupported,
            let gains = Self.clamped(device.deviceWhiteBalanceGains(for: .init(temperature: Float(kelvin), tint: 0)), device) {
-            device.setWhiteBalanceModeLocked(with: gains)
+            if JDCatchException({ device.setWhiteBalanceModeLocked(with: gains) }) != nil,
+               device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
+                device.whiteBalanceMode = .continuousAutoWhiteBalance
+            }
         } else if device.whiteBalanceMode == .locked, device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
             device.whiteBalanceMode = .continuousAutoWhiteBalance
         }
