@@ -112,10 +112,13 @@ public struct EvidenceIngestor: Sendable {
     /// source's metadata in it) and stores it as a new item. A copy takes no sequence number and
     /// no location; its manifest names the source by hash only.
     /// `duration` is the copy's own length (nil: the source's), for trimmed copies.
+    /// `kind` is the copy's own kind when it differs from the source's (a still drawn from a
+    /// video); such a copy takes no length from its source.
     public func ingestDerived(unsignedFile: URL, format: MediaFormat, source: EvidenceItem, edit: String,
                               regions: Int, appVersion: String, duration: TimeInterval? = nil,
                               method: String = ManifestFactory.DerivedMethod.cover, details: [String: String] = [:],
-                              now: Date = Date()) async throws -> EvidenceItem {
+                              kind: EvidenceItem.Kind? = nil, now: Date = Date()) async throws -> EvidenceItem {
+        let copyKind = kind ?? source.kind
         let id = UUID()
         let stamp = now.formatted(
             Date.VerbatimFormatStyle(
@@ -147,8 +150,8 @@ public struct EvidenceIngestor: Sendable {
                 custody.append(CustodyEvent(.timestampUnavailable, at: signedAt, detail: tsaError))
             }
             let item = EvidenceItem(
-                id: id, kind: source.kind, createdAt: now, fileName: fileName, mimeType: format.mimeType,
-                sha256: sha, byteCount: size, duration: duration ?? source.duration,
+                id: id, kind: copyKind, createdAt: now, fileName: fileName, mimeType: format.mimeType,
+                sha256: sha, byteCount: size, duration: copyKind == source.kind ? duration ?? source.duration : duration,
                 signature: SignatureRecord(
                     signedAt: signedAt, timestamped: outcome.timestamped,
                     timestampAuthority: outcome.timestamped ? signer.timestampAuthority?.absoluteString : nil,

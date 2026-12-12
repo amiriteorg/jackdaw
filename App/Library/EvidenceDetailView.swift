@@ -34,6 +34,8 @@ struct EvidenceDetailView: View {
     /// The recording player and the disguised-voice copy (App/Dictaphone).
     @State private var showPlayer = false
     @State private var disguising = false
+    /// "Compare with…" (LibraryTools.swift).
+    @State private var tool: LibraryTool?
     @Environment(\.openURL) private var openURL
     @FocusState private var editingNotes: Bool
 
@@ -82,6 +84,7 @@ struct EvidenceDetailView: View {
             .sheet(isPresented: $editing) { EditCopyView(item: item) { savedCopy = $0.id } }
             .sheet(isPresented: $disguising) { DisguiseCopyView(item: item) { savedCopy = $0.id } }
             .fullScreenCover(isPresented: $showPlayer) { RecordingPlayerView(id: item.id) }
+            .libraryTools($tool) { savedCopy = $0.id }
             .sheet(isPresented: $showInspector) {
                 ForensicInspectorView(
                     url: model.mediaURL(for: item),
@@ -127,6 +130,11 @@ struct EvidenceDetailView: View {
                                 Button { disguising = true } label: {
                                     Label("Disguised voice copy…", systemImage: "person.wave.2")
                                 }
+                            }
+                        }
+                        if CompareView.comparable(item) {
+                            Button { tool = .compare(item.id, nil) } label: {
+                                Label("Compare with…", systemImage: "rectangle.split.2x1")
                             }
                         }
                     } label: { Image(systemName: "square.and.arrow.up") }

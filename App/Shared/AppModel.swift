@@ -327,10 +327,12 @@ final class AppModel {
     }
 
     /// Renders a copy off the main thread (`render` returns its length when it changes),
-    /// signs it as derived from `item`, and notes it in the original's history.
+    /// signs it as derived from `item`, and notes it in the original's history. `copyKind` is
+    /// the copy's own kind when it isn't the original's (a comparison still from a video).
     func signCopy(of item: EvidenceItem, at rendered: URL, format: MediaFormat, kind: String, edit: String,
-                          regions: Int = 0, method: String = ManifestFactory.DerivedMethod.cover, details: [String: String] = [:],
-                          render: @escaping @Sendable () async throws -> TimeInterval?) async throws -> EvidenceItem {
+                  regions: Int = 0, method: String = ManifestFactory.DerivedMethod.cover, details: [String: String] = [:],
+                  copyKind: EvidenceItem.Kind? = nil,
+                  render: @escaping @Sendable () async throws -> TimeInterval?) async throws -> EvidenceItem {
         let wipesBefore = wipes
         temporaryInUse.insert(rendered.lastPathComponent)
         defer { temporaryInUse.remove(rendered.lastPathComponent) }
@@ -344,7 +346,7 @@ final class AppModel {
             try throwIfWiped(since: wipesBefore)
             let copy = try await ingestor.ingestDerived(
                 unsignedFile: rendered, format: format, source: item, edit: edit, regions: regions, appVersion: appVersion,
-                duration: duration, method: method, details: details
+                duration: duration, method: method, details: details, kind: copyKind
             )
             try? await update(item.id) {
                 $0.appendCustody(CustodyEvent(.derived, detail: "\(kind) copy made, SHA-256 \(copy.sha256.prefix(16).uppercased())"))
@@ -394,17 +396,19 @@ final class AppModel {
         }
     }
 
-    func exportBundle(_ items: [EvidenceItem]) async throws -> URL {
+    /// `proofReport` adds a PDF proof report of the same items, checked as the bundle is made.
+    func exportBundle(_ items: [EvidenceItem], proofReport: Bool = false) async throws -> URL {
         let wipesBefore = wipes
         if identity == nil { await loadIdentity() }
         guard identity != nil else { throw SigningKeyUnavailable(reason: identityError) }
+        let reportPDF = proofReport ? await makeProofReport(items, scope: ProofReportScope.export(items.count)).pdf : nil
         // The bundle's certificates come from the files' own signatures.
         let exporter = EvidenceBundleExporter(store: store, appVersion: appVersion)
         let work = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(UUID().uuidString)", isDirectory: true)
         temporaryInUse.insert(work.lastPathComponent)
         defer { temporaryInUse.remove(work.lastPathComponent) }
         do {
-            let folder = try await exporter.makeBundle(items: items, in: work)
+            let folder = try await exporter.makeBundle(items: items, in: work, proofReport: reportPDF)
             try throwIfWiped(since: wipesBefore)
             let zip = try await Task.detached {
                 try EvidenceBundleExporter.zip(folder, to: work.appendingPathComponent("\(folder.lastPathComponent).zip"))

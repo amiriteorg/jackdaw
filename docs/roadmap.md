@@ -32,6 +32,12 @@ Planned releases translating the Jackdaw investigative blueprint into iOS-native
 - **One microphone user at a time:** the dictaphone, its pre-roll, video and the meter refuse plainly while another has it.
 - **Walkthroughs:** move-in, move-out, rental car, insurance claim, marketplace sale or custom checklists; each step opens the camera filing into the walkthrough's folder under the step's name, with progress, notes per step, a summary, and a move-out listing what its move-in captured for the same room.
 
+
+**Library tools:**
+- **Compare two captures:** two photos or video frames side by side, as a wipe, an onion skin or their difference, zoomed and panned together, each with its state as checked now, its capture time and its lens. Saved as a new picture signed as a copy that names both originals by SHA-256 (no place, no device). From a selection of two in the library, or "Compare with…" on an item.
+- **Proof report (PDF):** for a folder or a selection, made on the device: a cover with the count, time span, signing key and how many items are intact, altered or can't be checked as checked now, then one entry per item (thumbnail, signed time, place and lens, timestamp, markers and notes, SHA-256 with a QR code) and plain steps to check the files independently. Shareable, and optionally added to export bundles (`proof-report.pdf`, in SHA256SUMS).
+- **Timeline:** the library on a time axis by day, from the whole case down to minutes, long stretches folded into gaps, filtered by folder and type; each capture says whether its time rests on a trusted timestamp or the phone's clock alone.
+
 ## Release 1.2 — Environmental Provenance, Solar Geometry & Forensic Media Inspector
 - **Multi-sensor provenance sidecar (RFC 8785 JCS):** Optional barometric pressure (`CMAltimeter`), 6-axis optical attitude (pitch, roll, yaw), true/magnetic compass heading, and monotonic uptime signed into C2PA (`org.amirite.jackdaw.sensors`) and exported as `sensor-sidecar.json`.
 - **SunCalc solar geometry & shadow verifier:** Pure-Swift astronomical solar azimuth/altitude calculator, viewfinder solar compass HUD, and an interactive digital shadow protractor for verifying claimed time and coordinates (`±1.5°` tolerance).
