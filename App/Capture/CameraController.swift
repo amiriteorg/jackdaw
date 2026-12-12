@@ -509,7 +509,8 @@ final class CameraController {
 
     #if DEBUG
     /// `-JackdawFakeCamera` (debug builds only): a stand-in camera for the Simulator, which
-    /// has none, so the controls can be seen, tested and photographed. Nothing is captured.
+    /// has none, so the controls can be seen, tested and photographed. Nothing is captured:
+    /// photos and recordings are generated pictures (`FakeCapture`), labelled as such.
     static let isFake = ProcessInfo.processInfo.arguments.contains("-JackdawFakeCamera")
 
     private func configureFake() {
@@ -527,6 +528,35 @@ final class CameraController {
         }
         state = .ready
         isStreaming = true
+    }
+
+    /// The stand-in recording under way: where its movie goes and who hears when it stops.
+    private var fakeRecording: (url: URL, completion: @MainActor @Sendable (Result<(TimeInterval, [String: String]), Error>) -> Void)?
+
+    /// The stand-in camera "records": the clock runs, and stopping writes a short generated
+    /// movie (`FakeCapture`), so the recording controls and signing can be tested.
+    private func startFakeRecording(to url: URL, completion: @escaping @MainActor @Sendable (Result<(TimeInterval, [String: String]), Error>) -> Void) {
+        isRecording = true
+        recordingStarted = Date()
+        fakeRecording = (url, completion)
+    }
+
+    private func stopFakeRecording() {
+        guard let recording = fakeRecording, let started = recordingStarted else { return }
+        fakeRecording = nil
+        let duration = Date().timeIntervalSince(started)
+        Task {
+            let result: Result<(TimeInterval, [String: String]), Error>
+            do {
+                try await FakeCapture.movie(to: recording.url, seconds: min(duration, 6))
+                result = .success((min(duration, 6), FakeCapture.settings))
+            } catch {
+                result = .failure(error)
+            }
+            isRecording = false
+            recordingStarted = nil
+            recording.completion(result)
+        }
     }
 
     /// A plausible histogram (a dusk scene) and peaking along the stand-in scene's edges.
@@ -575,12 +605,18 @@ final class CameraController {
     /// captured, which may not be the extension of `url`), its format and a description of
     /// the capture settings, or an error.
     func capturePhoto(raw: Bool, to url: URL, completion: @escaping @MainActor @Sendable (Result<(URL, MediaFormat, [String: String]), Error>) -> Void) {
+        #if DEBUG
+        if Self.isFake { completion(Result { (try FakeCapture.photo(to: url), .jpeg, FakeCapture.settings) }); return }
+        #endif
         worker.capturePhoto(raw: raw, to: url, angle: captureAngle) { result in
             Task { @MainActor in completion(result) }
         }
     }
 
     func startRecording(to url: URL, completion: @escaping @MainActor @Sendable (Result<(TimeInterval, [String: String]), Error>) -> Void) {
+        #if DEBUG
+        if Self.isFake { startFakeRecording(to: url, completion: completion); return }
+        #endif
         // The virtual camera holds its current lens for the take (the movie output enforces it).
         recordingLensIndex = virtualZoom.map { $0.lensIndex(forDevice: $0.deviceZoom(for: zoom)) }
         isRecording = true
@@ -607,6 +643,9 @@ final class CameraController {
     }
 
     func stopRecording() {
+        #if DEBUG
+        if Self.isFake { stopFakeRecording(); return }
+        #endif
         worker.stopRecording()
     }
 
