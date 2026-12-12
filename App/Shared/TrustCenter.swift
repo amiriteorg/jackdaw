@@ -91,6 +91,9 @@ final class TrustCenter {
         if summary.added > 0 {
             revision += 1
             await model.reload()
+            // A soft tap when a timestamp lands while the app is in use; SealFeedback
+            // keeps it silent in discreet mode, with a live microphone, or when turned off.
+            if !inBackground { SealFeedback.play(kind: .timestamped) }
         }
     }
 
