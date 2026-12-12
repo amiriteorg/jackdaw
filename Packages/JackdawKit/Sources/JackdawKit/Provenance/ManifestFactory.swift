@@ -21,6 +21,11 @@ public struct CaptureContext: Codable, Sendable, Hashable {
     /// The library folder to file the capture under. Kept in the library only: folder
     /// names are private and never go into the signed manifest.
     public var folder: String?
+    /// The title to give the capture in the library (a walkthrough step's name), instead of
+    /// the kind and time. Library only, like the folder: the signed title stays generic.
+    public var libraryTitle: String?
+    /// The walkthrough step the capture is for. Library only.
+    public var walkthroughStep: UUID?
 
     public init(
         capturedAt: Date,

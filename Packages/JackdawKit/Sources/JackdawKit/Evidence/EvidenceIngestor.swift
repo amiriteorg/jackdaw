@@ -25,6 +25,7 @@ public struct EvidenceIngestor: Sendable {
         )
         let fileName = "\(kind.rawValue)-\(stamp)Z.\(format.fileExtension)"
         let title = "\(kind.rawValue.capitalized) \(stamp)"
+        let libraryTitle = context.libraryTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
         let dir = store.directory(for: id)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: EvidenceStore.protection)
         let destination = dir.appendingPathComponent(fileName)
@@ -54,7 +55,7 @@ public struct EvidenceIngestor: Sendable {
             if let tsaError = outcome.timestampError {
                 custody.append(CustodyEvent(.timestampUnavailable, at: signedAt, detail: tsaError))
             }
-            let item = EvidenceItem(
+            var item = EvidenceItem(
                 id: id,
                 kind: kind,
                 createdAt: signingContext.capturedAt,
@@ -75,10 +76,11 @@ public struct EvidenceIngestor: Sendable {
                     signerFingerprint: signer.identity.fingerprint,
                     manifestLabel: report?.activeManifestLabel
                 ),
-                title: title,
+                title: libraryTitle.flatMap { $0.isEmpty ? nil : $0 } ?? title,
                 folder: signingContext.folder.flatMap { $0.isEmpty ? nil : $0 },
                 custody: custody
             )
+            item.walkthroughStep = signingContext.walkthroughStep
             try await store.save(item)
             try await store.advanceSequence(to: link.number, sha256: sha)
             try? FileManager.default.removeItem(at: unsignedFile)

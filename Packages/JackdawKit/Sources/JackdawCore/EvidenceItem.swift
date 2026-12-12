@@ -44,6 +44,8 @@ public struct EvidenceItem: Codable, Identifiable, Hashable, Sendable {
     public var starred: Bool?
     /// Append-only record of what happened to this item. Use `appendCustody` to add.
     public private(set) var custody: [CustodyEvent]
+    /// The walkthrough step this was captured for; nil otherwise. Not signed.
+    public var walkthroughStep: UUID?
 
     public init(
         id: UUID,
