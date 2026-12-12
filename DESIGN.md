@@ -226,7 +226,7 @@ The icon's eye. An 80pt glass ring stroked 4pt in Eye Pale, a 64pt Eye Pale disc
 - **Dictaphone face** (`VoiceOrb`): a 200pt lens of untinted glass in the middle of three Frost waves that run the width of the screen behind it, crisp outside the lens and diffused through it. They swell with the input level, and an ice-steel light behind the lens brightens with it. Holds still under Reduce Motion.
 
 ### App icon
-`App/Assets.xcassets/AppIcon` carries default, dark and tinted variants of the frosted-glass jackdaw; the interface palette is drawn from it.
+`App/Assets.xcassets/AppIcon` carries default, dark and tinted variants of the frosted-glass jackdaw; the default sits on a charcoal gradient, lighter at the top. The interface palette is drawn from the glass.
 
 ## Do's and Don'ts
 

@@ -6,8 +6,8 @@ import AppKit
 //
 //   swift scripts/brand/prepare-icon.swift assets/brand/icon-source.png App/Assets.xcassets/AppIcon.appiconset assets/icon.png
 //
-// - icon-1024.png: the glass on the app's ground colour, fully opaque (the App Store refuses
-//   an icon with transparency).
+// - icon-1024.png: the glass on a dark charcoal gradient, lighter at the top, fully opaque (the
+//   App Store refuses an icon with transparency).
 // - icon-1024-dark.png: the glass alone on a transparent ground, for the system's dark
 //   backdrop.
 // - icon-1024-tinted.png: the glass's luminance in grey on black, which the system tints.
@@ -32,8 +32,12 @@ guard let src = CGImageSourceCreateWithURL(source as CFURL, nil),
 }
 
 let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
-/// Theme.ground: #050608.
-let ground = CGColor(srgbRed: 5 / 255, green: 6 / 255, blue: 8 / 255, alpha: 1)
+/// The background: cool charcoal at the top fading to near-black at the bottom.
+let ground = CGGradient(colorsSpace: sRGB, colors: [
+    CGColor(srgbRed: 52 / 255, green: 55 / 255, blue: 60 / 255, alpha: 1),
+    CGColor(srgbRed: 26 / 255, green: 28 / 255, blue: 32 / 255, alpha: 1),
+    CGColor(srgbRed: 11 / 255, green: 12 / 255, blue: 15 / 255, alpha: 1),
+] as CFArray, locations: [0, 0.5, 1])!
 
 /// The artwork scaled to `size`, premultiplied RGBA, with the cut-out residue cleared.
 func cleanArt(size: Int) -> [UInt8] {
@@ -63,13 +67,13 @@ func artImage(size: Int) -> CGImage {
     return ctx.makeImage()!
 }
 
-/// The artwork on the ground, with no alpha channel.
+/// The artwork on the gradient, with no alpha channel.
 func opaque(size: Int, clip: CGPath? = nil) -> CGImage {
     let ctx = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
                         space: sRGB, bitmapInfo: clip == nil ? CGImageAlphaInfo.noneSkipLast.rawValue : CGImageAlphaInfo.premultipliedLast.rawValue)!
     if let clip { ctx.addPath(clip); ctx.clip() }
-    ctx.setFillColor(ground)
-    ctx.fill(CGRect(x: 0, y: 0, width: size, height: size))
+    // Core Graphics' origin is bottom left: start the light end at the top.
+    ctx.drawLinearGradient(ground, start: CGPoint(x: 0, y: size), end: .zero, options: [])
     ctx.interpolationQuality = .high
     ctx.draw(artImage(size: size), in: CGRect(x: 0, y: 0, width: size, height: size))
     return ctx.makeImage()!
