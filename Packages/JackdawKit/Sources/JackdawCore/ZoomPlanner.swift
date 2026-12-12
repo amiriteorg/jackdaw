@@ -78,14 +78,22 @@ public enum ZoomPlanner {
 
     /// "0.5", "1", "2.6" — how the zoom is written on its button.
     /// The zooms the Camera Control steps through, smallest first: each of `marks` (the
-    /// lenses and 2×) exactly, the ends of `range`, and between them tenths up to 3×, halves
-    /// up to 10× and whole steps above, so each step reads as a different label.
+    /// lenses and 2×) exactly, the ends of `range`, and round stops about 1.4× apart between
+    /// them (0.7, 1.5, 3, 5, 7, 10, 15…), each reading as a different label. Finer steps
+    /// (a stop every tenth) meant swiping through dozens of detents to change lens.
     public static func controlStops(range: ClosedRange<Double>, marks: [Double]) -> [Double] {
-        var stops: [Double] = [range.lowerBound, range.upperBound] + marks.filter(range.contains)
-        var zoom = (range.lowerBound * 10).rounded(.up) / 10
-        while zoom < range.upperBound {
-            stops.append(zoom)
-            zoom = zoom < 3 ? (zoom * 10 + 1).rounded() / 10 : zoom < 10 ? (zoom * 2 + 1).rounded(.down) / 2 : zoom.rounded(.down) + 1
+        // Round stops about 1.4× apart, so each detent is a similar change in framing and a
+        // short swipe crosses the whole range, as the Camera app's zoom does.
+        let round: [Double] = [0.5, 0.7, 1, 1.5, 2, 3, 4, 5, 7, 10, 15, 20, 25, 30, 40, 50, 70, 100]
+        let lenses = marks.filter(range.contains)
+        // A round stop within 15% of a lens gives way to it (no 7× beside an 8× lens).
+        let near = { (stop: Double) in lenses.contains { max(stop, $0) / min(stop, $0) < 1.15 } }
+        var stops = [range.lowerBound, range.upperBound] + lenses
+        stops += round.filter { $0 > range.lowerBound && $0 < range.upperBound && !near($0) }
+        // The ends stay exact; a round stop crowding an end gives way to it too.
+        stops = stops.filter { stop in
+            stop == range.lowerBound || stop == range.upperBound || lenses.contains(stop)
+                || (stop / range.lowerBound >= 1.15 && range.upperBound / stop >= 1.15)
         }
         // One stop per label; a mark wins over a step that reads the same.
         var byLabel: [String: Double] = [:]
