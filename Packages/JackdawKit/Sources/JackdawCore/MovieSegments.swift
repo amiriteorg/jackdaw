@@ -94,7 +94,7 @@ public enum MovieSegments {
                 let segment = Int(index)
                 if segment >= segments.count { segments.append(contentsOf: Array(repeating: [], count: segment - segments.count + 1)) }
                 // Neighbouring samples are read as one: the bytes hashed are the same.
-                if let last = segments[segment].last, last.offset + last.length == sample.offset {
+                if let last = segments[segment].last, last.offset.addingReportingOverflow(last.length) == (sample.offset, false) {
                     segments[segment][segments[segment].count - 1].length += UInt64(sample.size)
                 } else {
                     segments[segment].append(Run(offset: sample.offset, length: UInt64(sample.size)))
@@ -292,7 +292,7 @@ public enum MovieSegments {
                     var offset = chunks[chunk - 1]
                     for _ in 0..<perChunk where offsets.count < sizes.count {
                         offsets.append(offset)
-                        offset += UInt64(sizes[offsets.count - 1])
+                        offset = try offset.adding(UInt64(sizes[offsets.count - 1]), "chunk offset past the end of the range")
                     }
                 }
             }
@@ -310,7 +310,7 @@ public enum MovieSegments {
                 let delta = UInt64(Bytes.u32(b, first + entry * 8 + 4))
                 for _ in 0..<min(run, samples - starts.count) {
                     starts.append(time)
-                    time += delta
+                    time = try time.adding(delta, "sample times past the end of the range")
                 }
             }
             guard starts.count == samples else { throw Failure.malformed("stts covers fewer samples than stsz lists") }
@@ -362,8 +362,9 @@ public enum MovieSegments {
                     if runFlags & 0x1 != 0 {
                         guard at + 4 <= p.upperBound else { throw Failure.malformed("trun") }
                         let relative = Int64(Int32(bitPattern: Bytes.u32(b, at)))
-                        let start = Int64(clamping: base) + relative
-                        guard start >= 0 else { throw Failure.malformed("trun data offset before the file") }
+                        guard base <= UInt64(Int64.max) else { throw Failure.malformed("fragment base offset past the end of the range") }
+                        let (start, overflow) = Int64(base).addingReportingOverflow(relative)
+                        guard !overflow, start >= 0 else { throw Failure.malformed("trun data offset outside the file") }
                         data = UInt64(start)
                         at += 4
                     }
@@ -382,8 +383,8 @@ public enum MovieSegments {
                         if runFlags & 0x400 != 0 { at += 4 }
                         if runFlags & 0x800 != 0 { at += 4 }
                         tracks[index].samples.append(Sample(offset: data, size: size, time: time))
-                        data += UInt64(size)
-                        time += UInt64(duration)
+                        data = try data.adding(UInt64(size), "sample offset past the end of the range")
+                        time = try time.adding(UInt64(duration), "sample times past the end of the range")
                     }
                 }
                 tracks[index].end = time
@@ -447,5 +448,15 @@ public enum MovieSegments {
             }
             return boxes
         }
+    }
+}
+
+/// Sums of offsets, sizes and times read from a file: a crafted file can put them near the top
+/// of their range, and an overflowing `+` traps, which would close the app from Verify.
+extension UInt64 {
+    fileprivate func adding(_ other: UInt64, _ what: String) throws -> UInt64 {
+        let (sum, overflow) = addingReportingOverflow(other)
+        guard !overflow else { throw MovieSegments.Failure.malformed(what) }
+        return sum
     }
 }
