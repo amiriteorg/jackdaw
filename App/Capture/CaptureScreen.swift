@@ -535,6 +535,15 @@ struct CaptureScreen: View {
                 rightSlot.frame(width: 64, height: 64)
             }
             .padding(.horizontal, 26)
+            // One line in the gap above the shutter row: what the next capture signs, or what
+            // a control just touched does. Not while recording, and never in discreet mode.
+            .overlay(alignment: .top) {
+                if !busy, !discreet {
+                    ShutterReadout(camera: camera, location: location, mode: mode,
+                                   control: showManual ? (manualControl?.rawValue ?? "manual") : nil)
+                        .visualEffect { content, proxy in content.offset(y: -proxy.size.height - 1) }
+                }
+            }
         }
         .animation(.easeOut(duration: 0.2), value: underCameraControl)
         .padding(.bottom, 20)

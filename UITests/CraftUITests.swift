@@ -81,4 +81,43 @@ final class CraftUITests: XCTestCase {
         shutter.tap()
         XCTAssertTrue(eventually(timeout: 20) { (self.libraryButton.value as? String) == "Signed" }, "no seal on the thumbnail with feedback off")
     }
+
+    // MARK: Readout
+
+    /// The line above the shutter says what the next capture signs, fades, and comes back when
+    /// a setting changes or a control is touched.
+    func testReadoutSaysWhatTheNextCaptureSigns() {
+        launch([])
+        // It shows as the screen opens too, but that can fade before the test gets to look:
+        // change mode and back to bring it up.
+        XCTAssertTrue(app.buttons["VIDEO"].waitForExistence(timeout: 10))
+        app.buttons["VIDEO"].tap()
+        app.buttons["PHOTO"].tap()
+        let line = readout(containing: "location off")
+        XCTAssertTrue(line.waitForExistence(timeout: 5), "no readout above the shutter")
+        XCTAssertTrue(line.label.hasPrefix("RAW, 24 millimetres"), line.label)
+        XCTAssertTrue(line.label.hasSuffix("timestamp"), line.label)
+        snap("readout")
+        // It sits above the shutter, clear of it.
+        XCTAssertLessThanOrEqual(line.frame.maxY, app.buttons["Take photo"].frame.minY, "the readout overlaps the shutter")
+        XCTAssertTrue(eventually(timeout: 4) { !line.exists }, "the readout didn't fade")
+
+        app.buttons["VIDEO"].tap()
+        XCTAssertTrue(readout(containing: "fps").waitForExistence(timeout: 5), "switching to video didn't say what it records")
+        app.buttons["PHOTO"].tap()
+        XCTAssertTrue(readout(containing: "RAW").waitForExistence(timeout: 5))
+    }
+
+    /// Touching a manual control says what it does. (`-JackdawReadoutHold` keeps the line up
+    /// longer than the 2 s a person gets: opening the panel animates, and the test can't look
+    /// until it settles.)
+    func testReadoutSaysWhatAControlDoes() {
+        launch(["-JackdawReadoutHold"])
+        let manual = app.buttons["Manual controls"]
+        XCTAssertTrue(manual.waitForExistence(timeout: 10))
+        manual.tap()
+        XCTAssertTrue(readout(containing: "signed with the photo").waitForExistence(timeout: 5), "the manual tool didn't say what it does")
+        app.buttons["Shutter speed"].tap()
+        XCTAssertTrue(readout(containing: "how long the sensor gathers light").waitForExistence(timeout: 5))
+    }
 }
