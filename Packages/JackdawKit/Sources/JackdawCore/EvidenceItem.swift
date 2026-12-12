@@ -254,6 +254,12 @@ public struct Transcript: Codable, Hashable, Sendable {
 public struct CustodyEvent: Codable, Hashable, Sendable {
     public enum Action: String, Codable, Sendable {
         case captured, signed, timestampUnavailable, verified, transcribed, annotated, exported, derived, textRecognized
+        /// An RFC 3161 timestamp over the signed file, added after signing; the file is unchanged.
+        case timestampedLater
+        /// A note added to the signed note history.
+        case noteSigned
+        /// Another phone countersigned the capture's hash.
+        case witnessed
     }
 
     public var action: Action
