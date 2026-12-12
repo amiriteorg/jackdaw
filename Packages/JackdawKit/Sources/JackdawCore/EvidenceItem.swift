@@ -7,6 +7,9 @@ import Foundation
 public struct EvidenceItem: Codable, Identifiable, Hashable, Sendable {
     public enum Kind: String, Codable, CaseIterable, Sendable {
         case photo, video, audio
+        /// A measurement log the app wrote (the sound level meter's noise log): data, not a
+        /// recording of the scene.
+        case log
     }
 
     public let id: UUID
@@ -44,6 +47,14 @@ public struct EvidenceItem: Codable, Identifiable, Hashable, Sendable {
     public var starred: Bool?
     /// Append-only record of what happened to this item. Use `appendCustody` to add.
     public private(set) var custody: [CustodyEvent]
+    /// Names the person gave markers, by index into `markers` ("" for none). Their notes:
+    /// the marker times are signed, the names are not.
+    public var markerNames: [String]? = nil
+    /// A summary generated from the transcript on the device. Not signed and not part of
+    /// the recording.
+    public var summary: GeneratedSummary? = nil
+    /// The walkthrough step this was captured for; nil otherwise. Not signed.
+    public var walkthroughStep: UUID?
 
     public init(
         id: UUID,
@@ -153,6 +164,8 @@ public struct MediaFormat: Codable, Hashable, Sendable {
     /// Uncompressed linear PCM.
     public static let wav = MediaFormat(mimeType: "audio/wav", fileExtension: "wav")
     public static let m4a = MediaFormat(mimeType: "audio/mp4", fileExtension: "m4a")
+    /// A document the app drew (the noise log), signed with Content Credentials embedded.
+    public static let svg = MediaFormat(mimeType: "image/svg+xml", fileExtension: "svg")
 }
 
 /// A link in the signing sequence: each capture names the one signed before it, so a run of
@@ -254,6 +267,12 @@ public struct Transcript: Codable, Hashable, Sendable {
 public struct CustodyEvent: Codable, Hashable, Sendable {
     public enum Action: String, Codable, Sendable {
         case captured, signed, timestampUnavailable, verified, transcribed, annotated, exported, derived, textRecognized
+        /// An RFC 3161 timestamp over the signed file, added after signing; the file is unchanged.
+        case timestampedLater
+        /// A note added to the signed note history.
+        case noteSigned
+        /// Another phone countersigned the capture's hash.
+        case witnessed
     }
 
     public var action: Action

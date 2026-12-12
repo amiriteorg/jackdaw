@@ -28,6 +28,8 @@ final class AppModel {
     let store: EvidenceStore
     let inbox: CaptureInbox
     let identityStore: IdentityStore
+    /// Timestamps added later, signed notes and witnesses (TrustCenter.swift).
+    let trust: TrustCenter
     let scratch: URL
     /// Recordings left in `scratch` by the last run, listed before anything can start a new
     /// one. Recovery takes only these: a recording started from an intent while the app is
@@ -59,6 +61,7 @@ final class AppModel {
             fatalError("Cannot create the capture store: \(error)")
         }
         identityStore = IdentityStore(directory: support.appendingPathComponent("Identity", isDirectory: true))
+        trust = TrustCenter(storeRoot: store.root)
 
         NotificationCenter.default.addObserver(
             forName: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil, queue: .main
@@ -91,6 +94,7 @@ final class AppModel {
         await loadIdentity()
         await recoverInterruptedCaptures()
         await reload()
+        trust.start(model: self)
         await processInbox()
         #if DEBUG
         await DebugSeed.runIfRequested(self)
@@ -184,6 +188,7 @@ final class AppModel {
         let pending = await inbox.pending()
         lastSigningError = pending.compactMap(\.lastError).last
         if !signed.isEmpty { await reload() } else { pendingCount = pending.count }
+        await trust.refresh()
     }
 
     func captureContext(
@@ -207,6 +212,8 @@ final class AppModel {
         )
         let folder = settings.captureFolder.trimmingCharacters(in: .whitespacesAndNewlines)
         context.folder = folder.isEmpty ? nil : folder
+        // A walkthrough step being captured files into its folder, titled with the step.
+        FieldTools.shared.apply(to: &context)
         return context
     }
 
@@ -282,6 +289,9 @@ final class AppModel {
             }
         case .audio, .video:
             return try await makeEditedCopy(of: item, keep: nil, mute: [])
+        case .log:
+            // The log's device and calibration are part of the measurement, not extras to strip.
+            throw CocoaError(.featureUnsupported, userInfo: [NSLocalizedDescriptionKey: "A noise log has no clean copy; share the signed original."])
         }
     }
 
@@ -317,15 +327,17 @@ final class AppModel {
 
     /// The rendered file sits in tmp under the export prefix, so if anything fails, launch
     /// clean-up removes it; it never touches the recording folder, which recovery would sign.
-    private static func copyURL(extension ext: String) -> URL {
+    static func copyURL(extension ext: String) -> URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("export-copy-\(UUID().uuidString).\(ext)")
     }
 
     /// Renders a copy off the main thread (`render` returns its length when it changes),
-    /// signs it as derived from `item`, and notes it in the original's history.
-    private func signCopy(of item: EvidenceItem, at rendered: URL, format: MediaFormat, kind: String, edit: String,
-                          regions: Int = 0, method: String = ManifestFactory.DerivedMethod.cover, details: [String: String] = [:],
-                          render: @escaping @Sendable () async throws -> TimeInterval?) async throws -> EvidenceItem {
+    /// signs it as derived from `item`, and notes it in the original's history. `copyKind` is
+    /// the copy's own kind when it isn't the original's (a comparison still from a video).
+    func signCopy(of item: EvidenceItem, at rendered: URL, format: MediaFormat, kind: String, edit: String,
+                  regions: Int = 0, method: String = ManifestFactory.DerivedMethod.cover, details: [String: String] = [:],
+                  copyKind: EvidenceItem.Kind? = nil,
+                  render: @escaping @Sendable () async throws -> TimeInterval?) async throws -> EvidenceItem {
         let wipesBefore = wipes
         temporaryInUse.insert(rendered.lastPathComponent)
         defer { temporaryInUse.remove(rendered.lastPathComponent) }
@@ -339,7 +351,7 @@ final class AppModel {
             try throwIfWiped(since: wipesBefore)
             let copy = try await ingestor.ingestDerived(
                 unsignedFile: rendered, format: format, source: item, edit: edit, regions: regions, appVersion: appVersion,
-                duration: duration, method: method, details: details
+                duration: duration, method: method, details: details, kind: copyKind
             )
             try? await update(item.id) {
                 $0.appendCustody(CustodyEvent(.derived, detail: "\(kind) copy made, SHA-256 \(copy.sha256.prefix(16).uppercased())"))
@@ -389,17 +401,19 @@ final class AppModel {
         }
     }
 
-    func exportBundle(_ items: [EvidenceItem]) async throws -> URL {
+    /// `proofReport` adds a PDF proof report of the same items, checked as the bundle is made.
+    func exportBundle(_ items: [EvidenceItem], proofReport: Bool = false) async throws -> URL {
         let wipesBefore = wipes
         if identity == nil { await loadIdentity() }
         guard identity != nil else { throw SigningKeyUnavailable(reason: identityError) }
+        let reportPDF = proofReport ? await makeProofReport(items, scope: ProofReportScope.export(items.count)).pdf : nil
         // The bundle's certificates come from the files' own signatures.
         let exporter = EvidenceBundleExporter(store: store, appVersion: appVersion)
         let work = FileManager.default.temporaryDirectory.appendingPathComponent("export-\(UUID().uuidString)", isDirectory: true)
         temporaryInUse.insert(work.lastPathComponent)
         defer { temporaryInUse.remove(work.lastPathComponent) }
         do {
-            let folder = try await exporter.makeBundle(items: items, in: work)
+            let folder = try await exporter.makeBundle(items: items, in: work, proofReport: reportPDF)
             try throwIfWiped(since: wipesBefore)
             let zip = try await Task.detached {
                 try EvidenceBundleExporter.zip(folder, to: work.appendingPathComponent("\(folder.lastPathComponent).zip"))
@@ -432,13 +446,18 @@ final class AppModel {
     @discardableResult
     func panicWipe() async -> PanicWipe.Report {
         wipes += 1
+        await trust.wipe()
         let fm = FileManager.default
         let tmp = fm.temporaryDirectory
         // Documents holds only what other apps hand over (Documents/Inbox); Caches, thumbnails
         // and system caches that may hold pictures of the library.
         let handedOver = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        let directories = [store.root, inbox.root, identityStore.directory, scratch, tmp, handedOver, caches]
+        // Stop a running noise log (and its clip) without saving, and forget the walkthroughs,
+        // before their files go.
+        FieldTools.shared.didWipe()
+        let directories = [store.root, inbox.root, identityStore.directory, scratch, tmp, handedOver, caches,
+                           WalkthroughStore.directory]
         let identityStore = identityStore
         let report = await Task.detached {
             PanicWipe.wipe(directories: directories) { try identityStore.destroyKey() }

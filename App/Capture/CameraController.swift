@@ -98,6 +98,9 @@ final class CameraController {
     private(set) var peaking: MaskGrid?
     /// Highlights about to clip to white in the latest analysed frame, while zebras are wanted.
     private(set) var zebras: MaskGrid?
+    /// Brightness bands of the latest analysed frame, while false colour is wanted
+    /// (viewfinder aids, ViewfinderAids.swift).
+    private(set) var falseColour: MaskGrid?
     private var readoutTask: Task<Void, Never>?
     /// Live values for the manual controls, a few times a second while they are on screen.
     var readoutLive = false {
@@ -126,6 +129,7 @@ final class CameraController {
             if !analysis.histogram { histogram = .empty }
             if !analysis.peaking { peaking = nil }
             if !analysis.zebras { zebras = nil }
+            if !analysis.falseColour { falseColour = nil }
             #if DEBUG
             if Self.isFake { fakeAnalysis() }
             #endif
@@ -149,8 +153,27 @@ final class CameraController {
     private var lastRequest: (forVideo: Bool, video: VideoFormat, rawPhotos: Bool)?
     private var observers: [NSObjectProtocol] = []
     private var recoveryAttempts = 0
+    /// One camera rebuild at a time; taps that ask for more while one runs collapse into the
+    /// latest (LatestRequest). Each rebuild holds the camera for about a second.
+    @ObservationIgnored private var rebuilds: LatestRequest<Rebuild>!
+    /// A rebuild is running or waiting: photos wait for it rather than starting another.
+    var isRebuilding: Bool { rebuilds.isBusy }
+    /// Photos taken but not yet handed back. Fast tapping can't stack more than a few: each
+    /// RAW holds tens of megabytes until it is written.
+    private(set) var photosInFlight = 0
+
+    struct Rebuild {
+        var forVideo: Bool
+        var video: VideoFormat
+        var appleLog: Bool
+        var rawPhotos: Bool
+        var lensID: String?
+        var force: Bool
+        var userZoom: Double?
+    }
 
     init() {
+        rebuilds = nil
         let center = NotificationCenter.default
         let session = session
         // Handlers get the interruption reason, the only part of a note they read.
@@ -160,6 +183,7 @@ final class CameraController {
                 MainActor.assumeIsolated { handle(reason) }
             })
         }
+        rebuilds = LatestRequest { [weak self] request in await self?.performRebuild(request) }
         worker.setControlHandlers(.init(zoom: { [weak self] wanted in
             self?.cameraControlZoom(to: wanted)
         }, settled: { [weak self] in
@@ -177,6 +201,12 @@ final class CameraController {
                 if let zebras, self.analysis.zebras { self.zebras = zebras }
             }
         }
+        worker.analyser.onFalseColour { [weak self] grid in
+            Task { @MainActor in
+                guard let self, self.analysis.falseColour else { return }
+                self.falseColour = grid
+            }
+        }
         on(AVCaptureSession.didStartRunningNotification) { [weak self] _ in
             self?.isStreaming = true
             self?.interruption = nil
@@ -189,7 +219,11 @@ final class CameraController {
         }
         on(AVCaptureSession.interruptionEndedNotification) { [weak self] _ in
             self?.interruption = nil
-            self?.isStreaming = self?.session.isRunning ?? false
+            // Asked on the camera queue: reading the session here waits on its lock.
+            Task { @MainActor in
+                guard let self else { return }
+                self.isStreaming = await self.worker.sessionRunning()
+            }
         }
         on(AVCaptureSession.runtimeErrorNotification) { [weak self] _ in
             // The capture service failed or was reset (for example under memory pressure).
@@ -220,11 +254,10 @@ final class CameraController {
             state = .unavailable(Self.cameraOff)
             return
         }
-        let result = await worker.configure(session: session, forVideo: last.forVideo, video: last.video, appleLog: appleLog,
-                                            rawPhotos: last.rawPhotos, lensID: currentLensID, force: true, userZoom: zoom)
-        apply(result)
+        await rebuilds.submit(Rebuild(forVideo: last.forVideo, video: last.video, appleLog: appleLog,
+                                      rawPhotos: last.rawPhotos, lensID: currentLensID, force: true, userZoom: zoom))
         await restoreZoom()
-        if session.isRunning { isStreaming = true }
+        if await worker.sessionRunning() { isStreaming = true }
     }
 
     static let cameraOff = "Camera access is off. Turn it on in Settings › Jackdaw."
@@ -251,11 +284,10 @@ final class CameraController {
             return
         }
         if forVideo { microphoneOff = !(await Self.authorize(.audio)) }
-        let result = await worker.configure(session: session, forVideo: forVideo, video: video, appleLog: appleLog,
-                                            rawPhotos: rawPhotos, lensID: currentLensID, userZoom: zoom)
-        apply(result)
+        await rebuilds.submit(Rebuild(forVideo: forVideo, video: video, appleLog: appleLog,
+                                      rawPhotos: rawPhotos, lensID: currentLensID, force: false, userZoom: zoom))
         await restoreZoom()
-        isStreaming = session.isRunning && interruption == nil
+        isStreaming = await worker.sessionRunning() && interruption == nil
     }
 
     /// A new format or camera resets the zoom; put back what the user chose.
@@ -363,13 +395,16 @@ final class CameraController {
         let plan = ZoomPlanner.plan(zoom: wanted, on: lens.zoomLens)
         currentLensID = lens.id
         let bias = exposureBias
-        let result = await worker.configure(session: session, forVideo: forVideo, video: video, appleLog: appleLog,
-                                            rawPhotos: lastRequest?.rawPhotos ?? true, lensID: lens.id, force: true,
-                                            userZoom: plan.zoom)
-        apply(result)
-        // Exposure compensation carries over; a focus lock belongs to the old lens.
-        if bias != 0, case .ready = state { setExposureBias(bias) }
-        zoom = plan.zoom
+        await rebuilds.submit(Rebuild(forVideo: forVideo, video: video, appleLog: appleLog,
+                                      rawPhotos: lastRequest?.rawPhotos ?? true, lensID: lens.id, force: true,
+                                      userZoom: plan.zoom))
+        // A later request (a mode change, another lens) may have replaced this one; the
+        // zoom and exposure then belong to it.
+        if currentLensID == lens.id {
+            // Exposure compensation carries over; a focus lock belongs to the old lens.
+            if bias != 0, case .ready = state { setExposureBias(bias) }
+            zoom = plan.zoom
+        }
         try? await Task.sleep(for: .milliseconds(150))
         switchingLens = false
         // Catch up with a pinch that went on during the change; it may cross another lens.
@@ -414,6 +449,16 @@ final class CameraController {
         zoom = final || isRecording ? plan.zoom : min(max(wanted, ZoomPlanner.range(lenses).lowerBound), ZoomPlanner.range(lenses).upperBound)
         await worker.setZoom(plan.deviceZoom, rate: final && !isRecording ? 6 : nil)
     }
+
+    private func performRebuild(_ request: Rebuild) async {
+        let result = await worker.configure(session: session, forVideo: request.forVideo, video: request.video,
+                                            appleLog: request.appleLog, rawPhotos: request.rawPhotos, lensID: request.lensID,
+                                            force: request.force, userZoom: request.userZoom)
+        apply(result)
+    }
+
+    /// Waits for any camera rebuild under way (and the latest one asked for) to finish.
+    func rebuildsSettled() async { await rebuilds.idle() }
 
     private func apply(_ result: CameraWorker.ConfigureResult) {
         switch result {
@@ -509,7 +554,8 @@ final class CameraController {
 
     #if DEBUG
     /// `-JackdawFakeCamera` (debug builds only): a stand-in camera for the Simulator, which
-    /// has none, so the controls can be seen, tested and photographed. Nothing is captured.
+    /// has none, so the controls can be seen, tested and photographed. Nothing is captured:
+    /// photos and recordings are generated pictures (`FakeCapture`), labelled as such.
     static let isFake = ProcessInfo.processInfo.arguments.contains("-JackdawFakeCamera")
 
     private func configureFake() {
@@ -527,6 +573,35 @@ final class CameraController {
         }
         state = .ready
         isStreaming = true
+    }
+
+    /// The stand-in recording under way: where its movie goes and who hears when it stops.
+    private var fakeRecording: (url: URL, completion: @MainActor @Sendable (Result<(TimeInterval, [String: String]), Error>) -> Void)?
+
+    /// The stand-in camera "records": the clock runs, and stopping writes a short generated
+    /// movie (`FakeCapture`), so the recording controls and signing can be tested.
+    private func startFakeRecording(to url: URL, completion: @escaping @MainActor @Sendable (Result<(TimeInterval, [String: String]), Error>) -> Void) {
+        isRecording = true
+        recordingStarted = Date()
+        fakeRecording = (url, completion)
+    }
+
+    private func stopFakeRecording() {
+        guard let recording = fakeRecording, let started = recordingStarted else { return }
+        fakeRecording = nil
+        let duration = Date().timeIntervalSince(started)
+        Task {
+            let result: Result<(TimeInterval, [String: String]), Error>
+            do {
+                try await FakeCapture.movie(to: recording.url, seconds: min(duration, 6))
+                result = .success((min(duration, 6), FakeCapture.settings))
+            } catch {
+                result = .failure(error)
+            }
+            isRecording = false
+            recordingStarted = nil
+            recording.completion(result)
+        }
     }
 
     /// A plausible histogram (a dusk scene) and peaking along the stand-in scene's edges.
@@ -555,6 +630,19 @@ final class CameraController {
             for y in 18..<40 { for x in 58..<88 where (x - 73) * (x - 73) + (y - 29) * (y - 29) * 2 < 200 { mask[y * columns + x] = 255 } }
             zebras = MaskGrid(columns: columns, rows: rows, mask: mask, frameWidth: 3024, frameHeight: 4032)
         }
+        if analysis.falseColour {
+            // The same sky at white, its rim near white, and the towers' faces at mid grey.
+            let columns = 96, rows = 128
+            var bands = [UInt8](repeating: LumaBand.other.rawValue, count: columns * rows)
+            for y in 14..<44 { for x in 54..<92 {
+                let d = (x - 73) * (x - 73) + (y - 29) * (y - 29) * 2
+                if d < 200 { bands[y * columns + x] = LumaBand.clippedHighlights.rawValue }
+                else if d < 420 { bands[y * columns + x] = LumaBand.nearHighlights.rawValue }
+            } }
+            for y in 80..<rows { for x in 36..<50 { bands[y * columns + x] = LumaBand.midGrey.rawValue } }
+            for y in 118..<rows { for x in 0..<columns where bands[y * columns + x] == 0 { bands[y * columns + x] = LumaBand.clippedShadows.rawValue } }
+            falseColour = MaskGrid(columns: columns, rows: rows, mask: bands, frameWidth: 3024, frameHeight: 4032)
+        }
     }
     #endif
 
@@ -571,16 +659,43 @@ final class CameraController {
         worker.setExposureBias(clamped)
     }
 
+    /// Hears each analysed frame, on the analysis queue, while `analysis.frameTap` is on: for
+    /// checks that read a whole frame (the lens-smudge check, ViewfinderAids.swift).
+    func setFrameTap(_ tap: FrameAnalyser.FrameTap?) { worker.analyser.setFrameTap(tap) }
+
     /// Takes a photo. `completion` gets the unsigned file (named for the format actually
     /// captured, which may not be the extension of `url`), its format and a description of
     /// the capture settings, or an error.
+    /// Two RAW photos or four others at a time: each holds its full-size buffers until it is
+    /// written, and stacking more made the phone run short of memory.
+    func photoSlotFree(raw: Bool) -> Bool { photosInFlight < (raw ? 2 : 4) }
+
     func capturePhoto(raw: Bool, to url: URL, completion: @escaping @MainActor @Sendable (Result<(URL, MediaFormat, [String: String]), Error>) -> Void) {
-        worker.capturePhoto(raw: raw, to: url, angle: captureAngle) { result in
+        #if DEBUG
+        if Self.isFake {
+            // Completes on a later turn of the main actor, as a real capture does.
+            let result = Result { (try FakeCapture.photo(to: url), MediaFormat.jpeg, FakeCapture.settings) }
             Task { @MainActor in completion(result) }
+            return
+        }
+        #endif
+        guard photoSlotFree(raw: raw) else {
+            completion(.failure(CameraError.busy))
+            return
+        }
+        photosInFlight += 1
+        worker.capturePhoto(raw: raw, to: url, angle: captureAngle) { result in
+            Task { @MainActor in
+                self.photosInFlight -= 1
+                completion(result)
+            }
         }
     }
 
     func startRecording(to url: URL, completion: @escaping @MainActor @Sendable (Result<(TimeInterval, [String: String]), Error>) -> Void) {
+        #if DEBUG
+        if Self.isFake { startFakeRecording(to: url, completion: completion); return }
+        #endif
         // The virtual camera holds its current lens for the take (the movie output enforces it).
         recordingLensIndex = virtualZoom.map { $0.lensIndex(forDevice: $0.deviceZoom(for: zoom)) }
         isRecording = true
@@ -607,6 +722,9 @@ final class CameraController {
     }
 
     func stopRecording() {
+        #if DEBUG
+        if Self.isFake { stopFakeRecording(); return }
+        #endif
         worker.stopRecording()
     }
 
@@ -676,7 +794,10 @@ final class FrameAnalyser: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
         var histogram = false
         var peaking = false
         var zebras = false
-        var any: Bool { histogram || peaking || zebras }
+        /// Viewfinder aids (ViewfinderAids.swift): false colour, and frames for the lens check.
+        var falseColour = false
+        var frameTap = false
+        var any: Bool { histogram || peaking || zebras || falseColour || frameTap }
     }
     typealias Delivery = @Sendable (FrameAnalysis.Histogram?, MaskGrid?, MaskGrid?) -> Void
 
@@ -688,6 +809,13 @@ final class FrameAnalyser: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
     var wants: Wants { state.withLock { $0.wants } }
     func set(_ wants: Wants) { state.withLock { $0.wants = wants } }
     func onResult(_ deliver: @escaping Delivery) { delivery.withLock { $0 = deliver } }
+
+    // Viewfinder aids, delivered on their own beside the overlays above.
+    typealias FrameTap = @Sendable (CVPixelBuffer) -> Void
+    private let falseColourDelivery = Mutex<(@Sendable (MaskGrid) -> Void)?>(nil)
+    private let frameTap = Mutex<FrameTap?>(nil)
+    func onFalseColour(_ deliver: @escaping @Sendable (MaskGrid) -> Void) { falseColourDelivery.withLock { $0 = deliver } }
+    func setFrameTap(_ tap: FrameTap?) { frameTap.withLock { $0 = tap } }
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         let now = DispatchTime.now().uptimeNanoseconds
@@ -725,14 +853,26 @@ final class FrameAnalyser: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
                               frameWidth: width, frameHeight: height)
         }
         delivery.withLock { $0 }?(histogram, peaking, zebras)
+        if wants.falseColour, let deliver = falseColourDelivery.withLock({ $0 }) {
+            // As fine as peaking: bands follow the scene's shapes.
+            let (columns, rows) = width >= height ? (192, 144) : (144, 192)
+            deliver(MaskGrid(columns: columns, rows: rows,
+                             mask: FrameAnalysis.falseColour(luma: luma, width: width, height: height, rowBytes: rowBytes,
+                                                             columns: columns, rows: rows),
+                             frameWidth: width, frameHeight: height))
+        }
+        if wants.frameTap, let tap = frameTap.withLock({ $0 }) { tap(pixels) }
     }
 }
 
 enum CameraError: LocalizedError {
     case notStreaming
     case rejected(String)
+    /// Too many photos still being processed; the tap is dropped, as the Camera app does.
+    case busy
     var errorDescription: String? {
         switch self {
+        case .busy: "Still saving the last photos."
         case .rejected(let reason): "The camera refused this photo's settings (\(reason)). Try JPEG, or zoom back to a lens."
         case .notStreaming: "The camera isn't delivering frames. Restarting it didn't help; close Jackdaw and open it again. If it happens with ProRes, try HEVC."
         }
@@ -803,6 +943,14 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
 
     /// `userZoom` (against the main lens) is turned into the chosen camera's own zoom before
     /// its first frame, so it opens at the framing the user had.
+    /// Whether the session runs, read on the camera queue. The main thread never asks the
+    /// session directly: while this queue commits a configuration, that read blocks.
+    func sessionRunning() async -> Bool {
+        await withCheckedContinuation { continuation in
+            queue.async { continuation.resume(returning: self.session?.isRunning == true) }
+        }
+    }
+
     func configure(session: AVCaptureSession, forVideo: Bool, video: VideoFormat, appleLog: Bool, rawPhotos: Bool, lensID: String?,
                    force: Bool = false, userZoom: Double? = nil) async -> ConfigureResult {
         await withCheckedContinuation { continuation in
@@ -1086,6 +1234,10 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
     private func applyMovieSettings(video: VideoFormat) {
         guard let connection = movieOutput.connection(with: .video) else { return }
         if connection.isVideoStabilizationSupported { connection.preferredVideoStabilizationMode = .off }
+        // A fragment every 2 s (the default is 10): a recording cut off by a crash, a full
+        // disk or a dead battery keeps every complete fragment, and the segment hashes signed
+        // with it cover the same spans.
+        movieOutput.movieFragmentInterval = CMTime(seconds: MovieSegments.defaultSegmentSeconds, preferredTimescale: 600)
         let available = movieOutput.availableVideoCodecTypes
         let wanted: [AVVideoCodecType]
         switch video {
@@ -1238,7 +1390,8 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
         guard let device = videoInput?.device, (try? device.lockForConfiguration()) != nil else { return }
         defer { device.unlockForConfiguration() }
         let format = device.activeFormat
-        if let exposure = manualApply.exposure, device.isExposureModeSupported(.custom) {
+        if let exposure = manualApply.exposure, exposure.duration.isFinite, exposure.duration > 0, exposure.iso.isFinite,
+           device.isExposureModeSupported(.custom) {
             // Clamped as times, not seconds: a rounded double can land a nanosecond outside
             // the range, which throws. In video the shutter stays within one frame, so a long
             // exposure can't drag the frame rate down.
@@ -1250,20 +1403,32 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
             // A longer exposure than the frame lengthens the frame, and a shorter one doesn't
             // shorten it again: put the frame back first.
             restoreFrameDuration(device)
-            device.setExposureModeCustom(duration: duration, iso: iso)
+            // The device raises (an Objective-C exception, which would end the app) for values
+            // it won't take, which a lens or format change mid-gesture can cause: hand back to
+            // automatic exposure instead.
+            if JDCatchException({ device.setExposureModeCustom(duration: duration, iso: iso) }) != nil,
+               device.isExposureModeSupported(.continuousAutoExposure) {
+                device.exposureMode = .continuousAutoExposure
+            }
         } else if device.exposureMode == .custom {
             let mode: AVCaptureDevice.ExposureMode = userFocus.locked ? .autoExpose : .continuousAutoExposure
             if device.isExposureModeSupported(mode) { device.exposureMode = mode }
             restoreFrameDuration(device)
         }
         if let position = manualApply.lensPosition, device.isLockingFocusWithCustomLensPositionSupported {
-            device.setFocusModeLocked(lensPosition: min(max(position, 0), 1))
+            if JDCatchException({ device.setFocusModeLocked(lensPosition: min(max(position, 0), 1)) }) != nil,
+               device.isFocusModeSupported(.continuousAutoFocus) {
+                device.focusMode = .continuousAutoFocus
+            }
         } else if device.focusMode == .locked, !userFocus.locked, device.isFocusModeSupported(.continuousAutoFocus) {
             device.focusMode = .continuousAutoFocus
         }
         if let kelvin = manualApply.kelvin, device.isLockingWhiteBalanceWithCustomDeviceGainsSupported,
            let gains = Self.clamped(device.deviceWhiteBalanceGains(for: .init(temperature: Float(kelvin), tint: 0)), device) {
-            device.setWhiteBalanceModeLocked(with: gains)
+            if JDCatchException({ device.setWhiteBalanceModeLocked(with: gains) }) != nil,
+               device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
+                device.whiteBalanceMode = .continuousAutoWhiteBalance
+            }
         } else if device.whiteBalanceMode == .locked, device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
             device.whiteBalanceMode = .continuousAutoWhiteBalance
         }
@@ -1768,10 +1933,16 @@ extension CameraWorker: AVCaptureFileOutputRecordingDelegate {
         queue.async {
             // The first frame was captured a little before this call: count from it.
             var started = told
+            var fromFirstFrame = false
             if startPTS.isValid, let clock = self.session?.synchronizationClock {
                 let lag = (hostNow - CMSyncConvertTime(startPTS, from: clock, to: CMClockGetHostTimeClock())).seconds
-                if lag.isFinite, (0..<2).contains(lag) { started = told.addingTimeInterval(-lag) }
+                if lag.isFinite, (0..<2).contains(lag) { started = told.addingTimeInterval(-lag); fromFirstFrame = true }
             }
+            // The first frame's time of day as a timecode, signed with the recording (a
+            // recording that ends early carries these settings too).
+            let frame = self.videoInput?.device.activeVideoMinFrameDuration
+            let rate = frame.flatMap { $0.isValid && $0.seconds > 0 ? Int((1 / $0.seconds).rounded()) : nil } ?? self.frameRate
+            self.movieSettings.merge(Timecode.startSettings(at: started, rate: rate, fromFirstFrame: fromFirstFrame)) { _, new in new }
             let log = self.videoInput.map { Self.isLog($0.device.activeColorSpace) } ?? false
             self.movieStarted?(started, self.codecLabel, log)
             self.movieStarted = nil

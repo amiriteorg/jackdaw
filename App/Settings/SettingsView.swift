@@ -34,10 +34,13 @@ struct SettingsView: View {
                         Toggle("Volume buttons and Camera Control take the shot", isOn: $settings.volumeShutter)
                         Toggle("Grid and level", isOn: $settings.showGrid)
                         Toggle("Flash the screen on a photo", isOn: $settings.screenFlash)
+                        Picker("Seal feedback", selection: $settings.sealFeedback) {
+                            ForEach(SealCue.Mode.allCases) { Text($0.label).tag($0) }
+                        }
                     } header: {
                         Text("Capture")
                     } footer: {
-                        Text("New captures are filed in the folder chosen here; the folder's name stays in the library and is never signed into the file. RAW is the sensor's own data. Stabilization is always off. Formats a camera can't record fall back to JPEG or HEVC, and the file says so.")
+                        Text("New captures are filed in the folder chosen here; the folder's name stays in the library and is never signed into the file. RAW is the sensor's own data. Stabilization is always off. Formats a camera can't record fall back to JPEG or HEVC, and the file says so. Seal feedback marks the moment a capture is signed; the sound follows the ring/silent switch, and neither plays while the microphone is on or in discreet mode.")
                     }
 
                     Section {
@@ -48,6 +51,8 @@ struct SettingsView: View {
                     } footer: {
                         Text("Lock Screen: a red dot, the time, and Mark and Stop in the Dynamic Island. Pre-roll: while the dictaphone is open, the last 10 seconds are kept in memory and start the recording when you press Record. The microphone is on meanwhile, and iOS shows that it is.")
                     }
+
+                    DictaphoneSettingsSection()
 
                     Section {
                         Toggle("Record location", isOn: $settings.recordLocation)
@@ -96,6 +101,11 @@ struct SettingsView: View {
 
                     Section("About") {
                         LabeledContent("Version", value: model.appVersion)
+                        Button("Hands-on walkthrough") {
+                            FirstRunGuide.shared.begin()
+                            dismiss()
+                        }
+                        .accessibilityHint("Closes Settings and walks through taking, sealing and checking a photo")
                         Link(destination: URL(string: "https://contentcredentials.org/verify")!) {
                             LabeledContent("Verify online", value: "contentcredentials.org")
                         }
@@ -240,7 +250,7 @@ private struct TimestampView: View {
                         }
                     }
                 } footer: {
-                    Text("An RFC 3161 server countersigns the moment of signing, proving the file existed then. It receives only a hash, never the media, over an encrypted connection. Offline, captures are signed without it and their history says so.")
+                    Text("An RFC 3161 server countersigns the moment of signing, proving the file existed then. It receives only a hash, never the media, over an encrypted connection. Offline, captures are signed without it, and the timestamp is added over the file's hash once the phone is online and Jackdaw is open; the file isn't changed.")
                 }
             }
             .listRowBackground(Theme.surface)

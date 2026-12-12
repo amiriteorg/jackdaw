@@ -24,7 +24,7 @@ colors:
 typography:
   clock:
     fontFamily: "SF Pro, monospaced digits"
-    fontSize: "20pt (HUD) / 56pt (dictaphone)"
+    fontSize: "20pt (HUD) / 56pt (dictaphone idle) / 64pt (recording)"
     fontWeight: "500 below 36pt, 300 at display sizes"
   headline:
     fontFamily: "SF Pro"
@@ -152,7 +152,7 @@ One named use of amber beyond warnings: **focus**. The focus box and focus peaki
 **Character:** SF does the talking; Mono marks the facts you would read aloud or compare; clocks are plain, light SF digits that hold still as they count. (A dot-matrix face, Doto, was dropped in December 2026: next to the Liquid Glass controls it read as a costume, and it was harder to read.)
 
 ### Hierarchy
-- **Clock** (SF, monospaced digits; medium below 36pt, light at display sizes; 20pt on the recording HUD, 56pt on the dictaphone; relative to `.largeTitle` so it scales): times and counters only, drawn by `ClockText`.
+- **Clock** (SF, monospaced digits; medium below 36pt, light at display sizes; 20pt on the recording HUD, 56pt on the idle dictaphone and 64pt while it records; relative to `.largeTitle` so it scales): times and counters only, drawn by `ClockText`.
 - **Headline** (SF `.headline`, semibold): titles inside panes and overlays ("Camera stopped").
 - **Body** (SF `.subheadline`): FactTable rows and pane copy; footnotes and captions in `.footnote` / `.caption`.
 - **Section label** (SF `.footnote` semibold, Steel, sentence case): a card's heading ("Capture", "Notes", "Text in photo"), with an optional qualifier at the trailing edge in the same style ("signed", "on device"). Implemented as `Eyebrow` in Theme.swift; it is a card heading, not a kicker above a title.
@@ -220,10 +220,13 @@ The icon's eye. An 80pt glass ring stroked 4pt in Eye Pale, a 64pt Eye Pale disc
 - **Dial** (`ScaleDial`): replaces the strip in the same capsule, led by the chosen chip (tap to go back) and ended by AUTO (Eye Pale while automatic). A native horizontal scroll of ticks every 12pt (major ticks labelled in mono 9pt Steel) under a fixed 2pt Eye Pale index, with the value above in mono 15pt. Momentum and snapping are the system's; a selection haptic fires only for stops a finger moves past. While automatic it follows the camera and sets nothing.
 - **Histogram:** 96x36 on dark-tinted glass at the top left, Frost fill on a square-root scale, amber bars at either end when highlights or shadows clip.
 - **Focus peaking:** amber cells over sharp edges while the focus dial is open; the viewfinder magnifies 2.5x around the last tapped point while the dial turns (no zoom with Reduce Motion).
+- **Viewfinder aids** (`ViewfinderAidsViews.swift`): frame guides are a 1pt Eye Pale outline over a 3pt dark hairline, outline only. False colour uses the state colours by meaning (red: detail lost at black or white; amber: about to clip; green: mid grey) at 85%, with a legend on dark-tinted glass beside the histogram's place. The re-take overlay is the earlier photo at an adjustable opacity (or its white outlines), with its controls on a dark-tinted glass capsule under the HUD. The lens hint is an amber capsule with black text, like an attention tag.
 - **Zoom stops** also carry the 35 mm-equivalent focal length below them (mono 11pt Steel); dragging along them zooms, with the zoom shown in mono 15pt on dark glass above.
 - **Library button:** 52pt thumbnail, 6pt corners with a rim; pending count as an Eye Pale mono badge.
 - **Recording clock:** glass capsule with an 8pt red dot and a 20pt clock (`ClockText`).
-- **Dictaphone face** (`VoiceOrb`): a 200pt lens of untinted glass in the middle of three Frost waves that run the width of the screen behind it, crisp outside the lens and diffused through it. They swell with the input level, and an ice-steel light behind the lens brightens with it. Holds still under Reduce Motion.
+- **Dictaphone face** (`DictaphoneFace`): one focus at a time. Idle, the orb (`VoiceOrb`), the clock at zero in Dim Steel and one quiet footnote line; the options (stereo, live transcript, pre-roll) sit behind the `WAV 24/48` tag's menu as well as in Settings. While recording, the orb steps back and the face is the 64pt clock and the scrolling waveform with its amber marker lines; the HUD drops its own clock and marker tag. Under them, one Steel footnote line names the input (and stereo, or amber when stereo isn't available); once there are markers it counts them and opens them, to name, with a tap. The live transcript, when on, is one Steel line that opens to six with a tap. Nothing else: Mark, the shutter and Dark are the shutter row.
+- **Orb** (`VoiceOrb`): a 200pt lens of untinted glass in the middle of three Frost waves that run the width of the screen behind it, crisp outside the lens and diffused through it. They swell with the input level while pre-roll listens (the only time the idle microphone is on), and an ice-steel light behind the lens brightens with it. Holds still under Reduce Motion.
+- **Player** (`RecordingPlayerView`): the waveform to scrub (120pt, on the ground, no pane) and a 72pt pale play are the top; speed and ±15 s flank play, and More (ellipsis) holds voice boost, the summary (a sheet) and a disguised-voice copy. Voice boost, while on, shows as an Eye Pale outlined capsule that turns it off. Transcript and Markers are a two-part segmented control below.
 
 ### App icon
 `App/Assets.xcassets/AppIcon` carries default, dark and tinted variants of the frosted-glass jackdaw; the default sits on a charcoal gradient, lighter at the top. The interface palette is drawn from the glass.

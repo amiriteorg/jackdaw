@@ -12,7 +12,6 @@ struct EvidenceDetailView: View {
     @State private var verifying = false
     @State private var transcribing = false
     @State private var transcribeError: String?
-    @State private var notes = ""
     @State private var exportURL: URL?
     @State private var exporting = false
     @State private var exportError: String?
@@ -31,8 +30,12 @@ struct EvidenceDetailView: View {
     @State private var readingText = false
     @State private var readTextError: String?
     @State private var confirmMaps = false
+    /// The recording player and the disguised-voice copy (App/Dictaphone).
+    @State private var showPlayer = false
+    @State private var disguising = false
+    /// "Compare with…" (LibraryTools.swift).
+    @State private var tool: LibraryTool?
     @Environment(\.openURL) private var openURL
-    @FocusState private var editingNotes: Bool
 
     private var item: EvidenceItem? { model.items.first { $0.id == id } }
 
@@ -43,15 +46,18 @@ struct EvidenceDetailView: View {
                     if let savedCopy { copyBanner(savedCopy) }
                     media(item)
                     receipt(item)
+                    LaterTimestampCard(item: item)
                     if let env = item.environment, !env.isEmpty, item.derivedFrom == nil {
                         sensorsCard(item, env: env)
                     }
                     if let report, !report.signedCaptureSettings.isEmpty { captureCard(report) }
                     if !facts.isEmpty { fileCard() }
-                    if let marks = item.markers, !marks.isEmpty { markers(marks) }
+                    if let marks = item.markers, !marks.isEmpty { markers(marks, item: item) }
                     if item.kind == .audio { transcript(item) }
+                    if item.kind == .audio, item.transcript != nil { Card { SummaryPanel(item: item) } }
                     if item.kind == .photo { photoText(item) }
-                    notesCard(item)
+                    SignedNotesCard(item: item)
+                    if item.derivedFrom == nil { WitnessCard(item: item) }
                     MentionsCard(item: item, index: model.caseIndex)
                     custody(item)
                     if let report, !report.rawJSON.isEmpty { raw(report) }
@@ -76,6 +82,9 @@ struct EvidenceDetailView: View {
             .fullScreenCover(isPresented: $zoomPhoto) { ZoomablePhoto(url: model.mediaURL(for: item)) }
             .fullScreenCover(isPresented: $covering) { CoverAreasView(item: item) { savedCopy = $0.id } }
             .sheet(isPresented: $editing) { EditCopyView(item: item) { savedCopy = $0.id } }
+            .sheet(isPresented: $disguising) { DisguiseCopyView(item: item) { savedCopy = $0.id } }
+            .fullScreenCover(isPresented: $showPlayer) { RecordingPlayerView(id: item.id) }
+            .libraryTools($tool) { savedCopy = $0.id }
             .sheet(isPresented: $showInspector) {
                 ForensicInspectorView(
                     url: model.mediaURL(for: item),
@@ -91,10 +100,12 @@ struct EvidenceDetailView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
-                        Button { Task { await shareClean(item) } } label: {
-                            Label("Share clean copy", systemImage: "eye.slash")
+                        if item.kind != .log {
+                            Button { Task { await shareClean(item) } } label: {
+                                Label("Share clean copy", systemImage: "eye.slash")
+                            }
+                            .disabled(makingClean)
                         }
-                        .disabled(makingClean)
                         Section {
                             Button { shareOriginal = model.mediaURL(for: item) } label: {
                                 Label("Share original file", systemImage: "doc")
@@ -110,10 +121,26 @@ struct EvidenceDetailView: View {
                             Button { covering = true } label: {
                                 Label("Cover areas…", systemImage: "rectangle.dashed.badge.record")
                             }
+                            // Back to the camera with this photo over the viewfinder (ViewfinderAids.swift).
+                            if item.derivedFrom == nil {
+                                Button { RetakeRouter.shared.requested = item.id } label: {
+                                    Label("Re-take this view", systemImage: "square.on.square")
+                                }
+                            }
                         } else if item.mimeType == MediaFormat.wav.mimeType || item.mimeType == MediaFormat.quickTime.mimeType {
                             Divider()
                             Button { editing = true } label: {
                                 Label(item.kind == .audio ? "Trim or mute…" : "Trim…", systemImage: "scissors")
+                            }
+                            if item.kind == .audio {
+                                Button { disguising = true } label: {
+                                    Label("Disguised voice copy…", systemImage: "person.wave.2")
+                                }
+                            }
+                        }
+                        if CompareView.comparable(item) {
+                            Button { tool = .compare(item.id, nil) } label: {
+                                Label("Compare with…", systemImage: "rectangle.split.2x1")
                             }
                         }
                     } label: { Image(systemName: "square.and.arrow.up") }
@@ -128,9 +155,8 @@ struct EvidenceDetailView: View {
                 Button("OK", role: .cancel) {}
             } message: { Text(cleanCopyError ?? "") }
             .task {
-                notes = item.notes
                 let url = model.mediaURL(for: item)
-                if item.kind != .photo, playback == nil { playback = PlayerModel(url: url) }
+                if item.kind == .video || item.kind == .audio, playback == nil { playback = PlayerModel(url: url) }
                 if item.kind == .audio, peaks.isEmpty { peaks = await Waveform.peaks(of: url) }
                 facts = await MediaFacts.of(url: url, kind: item.kind)
                 await verify(item, log: false)
@@ -185,8 +211,10 @@ struct EvidenceDetailView: View {
                 Button { Task { await verify(item, log: true) } } label: { Text(verifying ? "Checking…" : "Verify again") }
                     .buttonStyle(PillButtonStyle(prominent: false))
                     .disabled(verifying)
-                Button { showInspector = true } label: { Label("Inspect", systemImage: "viewfinder") }
-                    .buttonStyle(PillButtonStyle(prominent: false))
+                if item.kind != .log {
+                    Button { showInspector = true } label: { Label("Inspect", systemImage: "viewfinder") }
+                        .buttonStyle(PillButtonStyle(prominent: false))
+                }
                 if item.derivedFrom == nil, let location = item.location {
                     let coordinates = String(format: "%.6f, %.6f", location.latitude, location.longitude)
                     Menu {
@@ -215,7 +243,7 @@ struct EvidenceDetailView: View {
     private func facts(_ item: EvidenceItem) -> [(String, String)] {
         var rows: [(String, String)] = [
             ("Signed", item.signature.signedAt.formatted(.iso8601)),
-            ("Timestamp", item.signature.timestamped ? (item.signature.timestampAuthority.flatMap { URL(string: $0)?.host() } ?? "yes") : "none"),
+            ("Timestamp", model.trust.timestampFact(for: item)),
             ("Signer", report?.commonName ?? report?.issuer ?? "—"),
             ("Key", String(item.signature.signerFingerprint.prefix(16)).uppercased()),
             ("Size", ByteCountFormatter.string(fromByteCount: item.byteCount, countStyle: .file)),
@@ -300,10 +328,15 @@ struct EvidenceDetailView: View {
             ("resolution", "Resolution"), ("color", "Colour"), ("exposure_duration_s", "Shutter"), ("iso", "ISO"),
             ("exposure_bias_ev", "Exposure"), ("focus_exposure", "Focus"), ("stabilization", "Stabilization"),
             ("distortion_correction", "Distortion"), ("flash", "Flash"), ("encoding", "Encoding"),
-            ("sample_rate_hz", "Sample rate"), ("bit_depth", "Bit depth"), ("audio_session_mode", "Processing"),
+            ("sample_rate_hz", "Sample rate"), ("bit_depth", "Bit depth"), ("channels", "Channels"), ("channel_layout", "Channel layout"),
+            ("audio_session_mode", "Processing"),
             ("input", "Input"), ("audio", "Audio"), ("format_fallback", "Note"), ("origin", "Origin"),
             ("pre_roll", "Pre-roll"), ("interruptions", "Interruptions"), ("ended", "Ended"), ("recovery", "Recovery"),
-            ("sha256_at_capture_check", "Capture hash")
+            ("start_timecode", "Start timecode"), ("timecode_clock", "Timecode clock"),
+            ("self_timer", "Self-timer"), ("series_index", "Series photo"), ("series_planned", "Series planned"),
+            ("series_interval_s", "Series interval (s)"), ("series_id", "Series"),
+            ("sha256_at_capture_check", "Capture hash"),
+            ("retake_of_sha256", "Re-take of"), ("lens_smudge_score", "Lens smudge"), ("lens_smudge_measured_at", "Smudge checked")
         ]
         var rows: [(String, String)] = []
         for (key, label) in order {
@@ -362,7 +395,14 @@ struct EvidenceDetailView: View {
                     Timeline(model: playback, peaks: peaks, markers: item.markers ?? [])
                     Transport(model: playback, video: false)
                 }
+                Button {
+                    playback?.stop()
+                    showPlayer = true
+                } label: { Label("Open player", systemImage: "waveform") }
+                    .buttonStyle(PillButtonStyle(prominent: false))
             }
+        case .log:
+            NoiseLogPreview(url: url)
         }
     }
 
@@ -378,7 +418,7 @@ struct EvidenceDetailView: View {
         }
     }
 
-    private func markers(_ marks: [TimeInterval]) -> some View {
+    private func markers(_ marks: [TimeInterval], item: EvidenceItem) -> some View {
         Card {
             Eyebrow("Markers")
             VStack(spacing: 0) {
@@ -389,7 +429,7 @@ struct EvidenceDetailView: View {
                     } label: {
                         HStack {
                             Image(systemName: "flag.fill").foregroundStyle(Theme.attention)
-                            Text("Marker \(index + 1)").foregroundStyle(Theme.primary)
+                            Text(item.markerName(index).map { "Marker \(index + 1) · \($0)" } ?? "Marker \(index + 1)").foregroundStyle(Theme.primary)
                             Spacer()
                             Text(CaptureScreen.clock(offset)).font(Theme.mono(.subheadline)).foregroundStyle(Theme.secondary)
                             Image(systemName: "play.fill").font(.caption).foregroundStyle(Theme.tertiary)
@@ -486,33 +526,6 @@ struct EvidenceDetailView: View {
         }
     }
 
-    private func notesCard(_ item: EvidenceItem) -> some View {
-        Card {
-            HStack {
-                Eyebrow("Notes")
-                Spacer()
-                FolderMenu(ids: [item.id]) {
-                    HStack(spacing: 5) {
-                        Image(systemName: item.folder == nil ? "folder" : "folder.fill")
-                        Text(item.folder ?? "Add to folder").lineLimit(1)
-                    }
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(item.folder == nil ? Theme.secondary : Theme.primary)
-                }
-            }
-            TextField("Notes…", text: $notes, axis: .vertical)
-                .lineLimit(3...12)
-                .focused($editingNotes)
-                .foregroundStyle(Theme.primary)
-            if notes != item.notes {
-                Button("Save notes") { saveNotes(item); editingNotes = false }
-                    .buttonStyle(PillButtonStyle())
-            }
-            Text("Kept with the item and exported with it; not part of the signed file.")
-                .font(.caption).foregroundStyle(Theme.tertiary)
-        }
-    }
-
     /// A 64-digit hash in a history line, as upper-case groups of eight: it wraps between
     /// groups, never inside one with an inserted hyphen that reads as part of the hash.
     static func groupingHashes(_ text: String) -> String {
@@ -592,6 +605,7 @@ struct EvidenceDetailView: View {
         case MediaFormat.jpeg.mimeType: "JPEG"
         case MediaFormat.quickTime.mimeType: "MOV"
         case MediaFormat.wav.mimeType: "WAV 24/48"
+        case MediaFormat.svg.mimeType: "SVG"
         default: item.mimeType
         }
     }
@@ -656,16 +670,6 @@ struct EvidenceDetailView: View {
             }
         } catch {
             readTextError = error.localizedDescription
-        }
-    }
-
-    private func saveNotes(_ item: EvidenceItem) {
-        let text = notes
-        Task {
-            try? await model.update(item.id) {
-                $0.notes = text
-                $0.appendCustody(CustodyEvent(.annotated, detail: "Notes edited"))
-            }
         }
     }
 

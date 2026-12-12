@@ -25,6 +25,7 @@ public struct EvidenceIngestor: Sendable {
         )
         let fileName = "\(kind.rawValue)-\(stamp)Z.\(format.fileExtension)"
         let title = "\(kind.rawValue.capitalized) \(stamp)"
+        let libraryTitle = context.libraryTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
         let dir = store.directory(for: id)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: EvidenceStore.protection)
         let destination = dir.appendingPathComponent(fileName)
@@ -35,6 +36,12 @@ public struct EvidenceIngestor: Sendable {
                 if let hashes = try? AcousticIntegrity.chunkHashes(ofWAVAt: unsignedFile), !hashes.isEmpty {
                     signingContext.audioChunkHashes = hashes
                 }
+            }
+            // Per-segment sample hashes for video, partial recordings included: each intact
+            // fragment of a recording that stopped early still checks.
+            if kind == .video, signingContext.videoSegmentHashes == nil,
+               let hashes = try? MovieSegments.segmentHashes(ofMovieAt: unsignedFile), !hashes.isEmpty {
+                signingContext.videoSegmentHashes = hashes
             }
             let link = try await store.nextSequenceLink()
             let manifest = try ManifestFactory.manifestJSON(kind: kind, format: format, title: title, context: signingContext, sequence: link)
@@ -54,7 +61,13 @@ public struct EvidenceIngestor: Sendable {
             if let tsaError = outcome.timestampError {
                 custody.append(CustodyEvent(.timestampUnavailable, at: signedAt, detail: tsaError))
             }
-            let item = EvidenceItem(
+            // Dictaphone notes made while recording: library-only, never in the manifest.
+            var transcript = signingContext.transcript
+            transcript?.sourceSHA256 = sha
+            if let transcript {
+                custody.append(CustodyEvent(.transcribed, at: signedAt, detail: "On-device, live while recording, \(transcript.localeIdentifier)"))
+            }
+            var item = EvidenceItem(
                 id: id,
                 kind: kind,
                 createdAt: signingContext.capturedAt,
@@ -75,10 +88,13 @@ public struct EvidenceIngestor: Sendable {
                     signerFingerprint: signer.identity.fingerprint,
                     manifestLabel: report?.activeManifestLabel
                 ),
-                title: title,
+                title: libraryTitle.flatMap { $0.isEmpty ? nil : $0 } ?? title,
                 folder: signingContext.folder.flatMap { $0.isEmpty ? nil : $0 },
                 custody: custody
             )
+            item.transcript = transcript
+            item.markerNames = signingContext.markerNames.flatMap { $0.allSatisfy(\.isEmpty) ? nil : $0 }
+            item.walkthroughStep = signingContext.walkthroughStep
             try await store.save(item)
             try await store.advanceSequence(to: link.number, sha256: sha)
             try? FileManager.default.removeItem(at: unsignedFile)
@@ -96,10 +112,13 @@ public struct EvidenceIngestor: Sendable {
     /// source's metadata in it) and stores it as a new item. A copy takes no sequence number and
     /// no location; its manifest names the source by hash only.
     /// `duration` is the copy's own length (nil: the source's), for trimmed copies.
+    /// `kind` is the copy's own kind when it differs from the source's (a still drawn from a
+    /// video); such a copy takes no length from its source.
     public func ingestDerived(unsignedFile: URL, format: MediaFormat, source: EvidenceItem, edit: String,
                               regions: Int, appVersion: String, duration: TimeInterval? = nil,
                               method: String = ManifestFactory.DerivedMethod.cover, details: [String: String] = [:],
-                              now: Date = Date()) async throws -> EvidenceItem {
+                              kind: EvidenceItem.Kind? = nil, now: Date = Date()) async throws -> EvidenceItem {
+        let copyKind = kind ?? source.kind
         let id = UUID()
         let stamp = now.formatted(
             Date.VerbatimFormatStyle(
@@ -131,8 +150,8 @@ public struct EvidenceIngestor: Sendable {
                 custody.append(CustodyEvent(.timestampUnavailable, at: signedAt, detail: tsaError))
             }
             let item = EvidenceItem(
-                id: id, kind: source.kind, createdAt: now, fileName: fileName, mimeType: format.mimeType,
-                sha256: sha, byteCount: size, duration: duration ?? source.duration,
+                id: id, kind: copyKind, createdAt: now, fileName: fileName, mimeType: format.mimeType,
+                sha256: sha, byteCount: size, duration: copyKind == source.kind ? duration ?? source.duration : duration,
                 signature: SignatureRecord(
                     signedAt: signedAt, timestamped: outcome.timestamped,
                     timestampAuthority: outcome.timestamped ? signer.timestampAuthority?.absoluteString : nil,

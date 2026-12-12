@@ -14,12 +14,19 @@ struct LibraryView: View {
     @State private var verifyURL: URL?
     @State private var showConnections = false
     @State private var showTools = false
+    @State private var beWitness = false
     @State private var filter: Filter = .all
     @State private var query = ""
     @State private var folder: String?
     @State private var starredOnly = false
     @State private var gallery: GalleryStart?
+    /// The item the viewer shows, so the grid can keep its cell in view to close back into.
+    @State private var galleryItem: UUID?
+    @State private var cellFrames = GallerySourceFrames()
     @AppStorage("libraryGrid") private var showGrid = false
+    // Library tools: timeline, proof report, comparison (LibraryTools.swift).
+    @State private var tool: LibraryTool?
+    @AppStorage("exportProofReport") private var exportReport = false
 
     enum Filter: String, CaseIterable, Identifiable {
         case all = "All", photo = "Photo", video = "Video", audio = "Audio"
@@ -111,6 +118,28 @@ struct LibraryView: View {
                         Button { showTools = true } label: {
                             Label("Pocket tools", systemImage: "wrench.and.screwdriver")
                         }
+                        // Field tools: open straight on Pocket tools' stack.
+                        Section {
+                            Button { FieldTools.shared.open([.walkthroughs]); showTools = true } label: {
+                                Label("Walkthroughs", systemImage: "checklist")
+                            }
+                            Button { FieldTools.shared.open([.soundLevel]); showTools = true } label: {
+                                Label("Sound level", systemImage: "waveform.badge.magnifyingglass")
+                            }
+                        }
+                        Button { tool = .timeline } label: {
+                            Label("Timeline", systemImage: "calendar.day.timeline.leading")
+                        }
+                        Button {
+                            tool = .report(items: visible, scope: ProofReportScope.library(folder: folder, kind: filter.kind,
+                                                                                           starredOnly: starredOnly, query: query))
+                        } label: {
+                            Label("Proof report (PDF)", systemImage: "doc.text.magnifyingglass")
+                        }
+                        .disabled(visible.isEmpty)
+                        Button { beWitness = true } label: {
+                            Label("Be a witness", systemImage: "person.2.wave.2")
+                        }
                     } label: {
                         Image(systemName: "point.3.connected.trianglepath.dotted")
                     }
@@ -143,18 +172,16 @@ struct LibraryView: View {
                         }
                         .disabled(selection.isEmpty)
                         .accessibilityLabel(allStarred(selection) ? "Unstar selected" : "Star selected")
+                        SelectionToolsMenu(selected: visible.filter { selection.contains($0.id) }, tool: $tool)
                         Spacer()
                         Button(selection.count == visible.count ? "Select none" : "Select all") {
                             selection = selection.count == visible.count ? [] : Set(visible.map(\.id))
                         }
                         .font(.footnote)
                         Spacer()
-                        Button {
+                        ExportMenu(count: selection.count, includeReport: $exportReport, exporting: exporting) {
                             Task { await export(model.items.filter { selection.contains($0.id) }) }
-                        } label: {
-                            if exporting { ProgressView() } else { Text("Export") }
                         }
-                        .disabled(selection.isEmpty || exporting)
                     }
                 }
             }
@@ -172,12 +199,20 @@ struct LibraryView: View {
             .sheet(item: $verifyURL, onDismiss: model.cleanUpTemporaryFiles) { url in VerifyFileView(url: url) }
             .sheet(isPresented: $showConnections) { CaseView() }
             .sheet(isPresented: $showTools) { PocketToolsView() }
+            // The camera's walkthrough and noise log tags open the library on a field tool.
+            .onAppear { if !FieldTools.shared.pending.isEmpty { showTools = true } }
+            .libraryTools($tool)
+            .sheet(isPresented: $beWitness) { BeWitnessSheet() }
+            // Presented and removed without the system's slide: the viewer animates itself out
+            // of the grid cell and back, with the library showing behind it.
             .fullScreenCover(item: $gallery) { start in
                 let kind = filter.kind, folder = folder, query = query, starredOnly = starredOnly
                 GalleryView(include: { item in
                     (kind == nil || item.kind == kind) && (folder == nil || item.folder == folder)
                         && (!starredOnly || item.isStarred) && Self.matches(item, query)
-                }, current: start.id)
+                }, current: Binding(get: { galleryItem ?? start.id }, set: { galleryItem = $0 }),
+                   sources: cellFrames, close: { withoutAnimation { gallery = nil; galleryItem = nil } })
+                .presentationBackground(.clear)
             }
             .onChange(of: model.folders) { _, folders in if let f = folder, !folders.contains(f) { folder = nil } }
             // Actions apply to what is selected and showing: drop picks hidden by a filter.
@@ -235,6 +270,7 @@ struct LibraryView: View {
     }
 
     private var grid: some View {
+        ScrollViewReader { proxy in
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 18) {
                 if model.pendingCount > 0 {
@@ -256,12 +292,20 @@ struct LibraryView: View {
                                     if editMode.isEditing {
                                         if chosen { selection.remove(item.id) } else { selection.insert(item.id) }
                                     } else {
-                                        gallery = GalleryStart(id: item.id)
+                                        PerfLog.mark("open")
+                                        PerfLog.beginFrames("viewer")
+                                        galleryItem = item.id
+                                        withoutAnimation { gallery = GalleryStart(id: item.id) }
                                     }
                                 } label: {
                                     GridCell(item: item, selecting: editMode.isEditing, selected: chosen)
                                 }
                                 .buttonStyle(.plain)
+                                .id(item.id)
+                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { cellFrames.cells[item.id] = $0 }
+                                .onScrollVisibilityChange(threshold: 0.95) { shown in
+                                    if shown { cellFrames.visible.insert(item.id) } else { cellFrames.visible.remove(item.id) }
+                                }
                                 .accessibilityAddTraits(chosen ? .isSelected : [])
                                 .contextMenu {
                                     Button { path.append(item.id) } label: { Label("Details", systemImage: "info.circle") }
@@ -278,6 +322,21 @@ struct LibraryView: View {
             }
             .padding(.vertical, 8)
         }
+        // While the viewer is open, keep the cell of the item it shows in view, so closing
+        // flies back into it.
+        .onChange(of: galleryItem) { _, id in
+            guard let id, gallery != nil, !cellFrames.visible.contains(id) else { return }
+            proxy.scrollTo(id, anchor: .center)
+        }
+        }
+        .onAppear { PerfLog.beginFrames("grid") }
+        .onDisappear { PerfLog.endFrames() }
+    }
+
+    private func withoutAnimation(_ change: () -> Void) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction, change)
     }
 
     private func allStarred(_ ids: Set<UUID>) -> Bool {
@@ -294,7 +353,7 @@ struct LibraryView: View {
         guard !items.isEmpty else { return }
         exporting = true
         defer { exporting = false }
-        do { exportURL = try await model.exportBundle(items) } catch { exportError = error.localizedDescription }
+        do { exportURL = try await model.exportBundle(items, proofReport: exportReport) } catch { exportError = error.localizedDescription }
     }
 }
 
@@ -380,6 +439,7 @@ struct EvidenceRow: View {
         case MediaFormat.jpeg.mimeType: "JPEG"
         case MediaFormat.quickTime.mimeType: "MOV"
         case MediaFormat.wav.mimeType: "WAV"
+        case MediaFormat.svg.mimeType: "Noise log"
         default: item.mimeType
         }
     }

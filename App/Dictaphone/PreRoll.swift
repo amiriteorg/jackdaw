@@ -9,13 +9,18 @@
 @MainActor
 final class PreRoll {
     let seconds: Double
+    /// Channels wanted: 2 when the dictaphone records stereo. What is kept is never more than
+    /// the input delivers, and a stereo recording drops a pre-roll that came in mono.
+    let wantedChannels: Int
     private let engine = AVAudioEngine()
     private let ring: Ring
     private(set) var sampleRate: Double = 0
+    private(set) var channels = 1
 
-    init(seconds: Double) {
+    init(seconds: Double, channels: Int = 1) {
         self.seconds = seconds
-        ring = Ring(capacity: Int(seconds * AudioRecorder.sampleRate))
+        wantedChannels = max(1, channels)
+        ring = Ring(capacity: Int(seconds * AudioRecorder.sampleRate) * max(1, channels))
     }
 
     /// Starts listening. The audio session must already be set up for recording.
@@ -24,13 +29,14 @@ final class PreRoll {
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { throw AudioRecorder.RecorderError.couldNotStart }
         sampleRate = format.sampleRate
-        ring.reset(capacity: Int(seconds * format.sampleRate))
-        Self.installTap(on: input, format: format, ring: ring)
+        channels = min(wantedChannels, Int(format.channelCount))
+        ring.reset(capacity: Int(seconds * format.sampleRate) * channels)
+        Self.installTap(on: input, format: format, channels: channels, ring: ring)
         engine.prepare()
         try engine.start()
     }
 
-    /// Stops listening and returns what was kept (mono, oldest first).
+    /// Stops listening and returns what was kept (frames interleaved, oldest first).
     func take() -> [Float] {
         stop()
         return ring.snapshot()
@@ -41,25 +47,41 @@ final class PreRoll {
         engine.stop()
     }
 
-    /// Writes `samples` as a WAV in the dictaphone's own format, so it can be joined to the
-    /// recording that follows.
-    static func write(_ samples: [Float], sampleRate: Double, to url: URL, settings: [String: Any]) throws {
-        guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false),
-              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)) else {
+    /// Writes interleaved `samples` as a WAV in the dictaphone's own format, so it can be
+    /// joined to the recording that follows.
+    static func write(_ samples: [Float], channels: Int = 1, sampleRate: Double, to url: URL, settings: [String: Any]) throws {
+        let frames = samples.count / max(1, channels)
+        guard frames > 0,
+              let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: AVAudioChannelCount(channels), interleaved: false),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)) else {
             throw AudioRecorder.RecorderError.couldNotStart
         }
-        buffer.frameLength = AVAudioFrameCount(samples.count)
-        samples.withUnsafeBufferPointer { buffer.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
+        buffer.frameLength = AVAudioFrameCount(frames)
+        for channel in 0..<channels {
+            let out = buffer.floatChannelData![channel]
+            for frame in 0..<frames { out[frame] = samples[frame * channels + channel] }
+        }
         let file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
         try file.write(from: buffer)
+        // Buffered: close before the join reads it back.
+        file.close()
     }
 
     /// The tap runs on the audio thread: built outside the main actor so it carries no
     /// main-actor isolation.
-    nonisolated private static func installTap(on input: AVAudioInputNode, format: AVAudioFormat, ring: Ring) {
+    nonisolated private static func installTap(on input: AVAudioInputNode, format: AVAudioFormat, channels: Int, ring: Ring) {
         input.installTap(onBus: 0, bufferSize: 2048, format: format) { buffer, _ in
-            guard let channel = buffer.floatChannelData?[0] else { return }
-            ring.append(channel, count: Int(buffer.frameLength))
+            guard let data = buffer.floatChannelData else { return }
+            let frames = Int(buffer.frameLength)
+            if channels == 1 {
+                ring.append(data[0], count: frames)
+            } else {
+                var interleaved = [Float](repeating: 0, count: frames * channels)
+                for frame in 0..<frames {
+                    for channel in 0..<channels { interleaved[frame * channels + channel] = data[channel][frame] }
+                }
+                interleaved.withUnsafeBufferPointer { ring.append($0.baseAddress!, count: interleaved.count) }
+            }
         }
     }
 }

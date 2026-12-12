@@ -40,9 +40,17 @@ struct CaptureScreen: View {
     @State private var focusing = false
     /// The photo just taken, shown beside the shutter at once, before it is signed.
     @State private var lastShot: UIImage?
+    /// Recording tools: the recording under way is locked (only Stop ends it), and how far a
+    /// swipe from the shutter towards locking has come.
+    @State private var recordLocked = false
+    @State private var lockProgress = 0.0
+    /// The self-timer and intervalometer, for photos.
+    @State private var timer = CaptureTimer()
+    /// Frame guides, false colour, the re-take overlay and the lens check.
+    @State private var aids = ViewfinderAids()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    enum Gate: String, Identifiable { case library, settings; var id: String { rawValue } }
+    enum Gate: String, Identifiable { case library, settings, retake; var id: String { rawValue } }
 
     struct FocusMark: Equatable {
         var point: CGPoint
@@ -76,6 +84,11 @@ struct CaptureScreen: View {
             if flash { Color.white.opacity(0.55).ignoresSafeArea().allowsHitTesting(false) }
             VStack(spacing: 0) {
                 hud
+                // Recording tools: the timecode while video records.
+                if mode == .video, camera.recordingStarted != nil {
+                    HStack { TimecodeTag(rate: model.settings.videoFrameRate); Spacer() }
+                        .padding(.horizontal, 16)
+                }
                 if showManual, mode == .photo, !discreet {
                     HStack { HistogramView(camera: camera); Spacer() }
                         .padding(.horizontal, 16)
@@ -88,6 +101,7 @@ struct CaptureScreen: View {
                     SolarOverlay(sensors: sensors, location: location, showSun: model.settings.recordLocation)
                     .padding(.top, 2)
                 }
+                ViewfinderAidsBar(aids: aids, mode: mode, falseColour: falseColourShown, discreet: discreet)
                 Spacer()
                 if let toast {
                     Text(toast)
@@ -100,13 +114,24 @@ struct CaptureScreen: View {
                 }
                 controls
             }
+            if busy, !discreet { RecordingRing() }
+            if timer.isRunning, !discreet {
+                TimerOverlay(timer: timer, cancel: { timer.cancel() })
+                    .transition(.opacity)
+            }
+            // The hands-on first run, when it is running; never over discreet mode.
+            if !discreet { FirstRunCoach(cameraAvailable: camera.state == .ready, busy: busy) }
             if discreet { DiscreetCover(since: recordingStart, onReveal: { setDiscreet(false) }) }
         }
         .statusBarHidden(discreet)
         .persistentSystemOverlays(discreet ? .hidden : .automatic)
-        .onCameraCaptureEvent(isEnabled: model.settings.volumeShutter && mode != .audio && camera.state == .ready) { event in
-            if event.phase == .ended { shutter() }
-        }
+        .modifier(RecordLockReset(recording: busy, locked: $recordLocked, progress: $lockProgress))
+        .modifier(CaptureTimerGuard(timer: timer, mode: mode, scenePhase: scenePhase, say: { show(toast: $0) }))
+        .modifier(SealWatch(items: model.items, conditions: sealConditions))
+        .modifier(CaptureEventShutter(enabled: model.settings.volumeShutter && mode != .audio && camera.state == .ready,
+                                      silent: discreet, action: shutter))
+        .modifier(ViewfinderAidsHost(aids: aids, camera: camera, busy: busy,
+                                     front: !showLibrary && !showSettings && pinFor == nil, showLibrary: $showLibrary))
         .sheet(isPresented: $showLibrary) { LibraryView() }
         .sheet(isPresented: $showSettings) { SettingsView() }
         .sheet(item: $pinFor) { gate in
@@ -125,7 +150,7 @@ struct CaptureScreen: View {
                 case .unlocked:
                     Task { @MainActor in
                         try? await Task.sleep(for: .milliseconds(350))
-                        if gate == .library { showLibrary = true } else { showSettings = true }
+                        if gate == .library { showLibrary = true } else if gate == .retake { aids.showPicker = true } else { showSettings = true }
                     }
                     return true
                 }
@@ -161,6 +186,9 @@ struct CaptureScreen: View {
         // A format change rebuilds the pipeline; RAW photos use the physical lenses, JPEG
         // the multi-lens camera. (One watcher: the chain is long for the type checker.)
         .onChange(of: formatKey) { _, _ in Task { await configureForMode() } }
+        // Field tools: a walkthrough step closes the library onto the camera; the sound level
+        // meter taking or giving back the microphone rebuilds the pipeline without or with it.
+        .modifier(FieldToolsCameraHooks(showLibrary: $showLibrary) { Task { await configureForMode() } })
         // Photos and video are turned to how the phone is held; a recording keeps the angle
         // it started with.
         .onChange(of: orientation.captureAngle, initial: true) { _, angle in camera.captureAngle = angle }
@@ -221,6 +249,14 @@ struct CaptureScreen: View {
         return !showLibrary && !showSettings && pinFor == nil && scenePhase == .active
     }
 
+    /// What the seal moment may do now: nothing in discreet mode, no sound or haptic while a
+    /// microphone is live (recording, starting or pre-roll).
+    private var sealConditions: SealCue.Conditions {
+        SealCue.Conditions(mode: model.settings.sealFeedback, discreet: discreet,
+                           microphoneLive: busy || recorder.isStarting || recorder.isPreRolling,
+                           active: scenePhase == .active)
+    }
+
     /// A thumbnail of a photo file, from the preview the file carries (JPEG and DNG both do).
     nonisolated static func preview(of file: URL) -> UIImage? {
         guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
@@ -236,7 +272,7 @@ struct CaptureScreen: View {
 
     /// Zebras while a dial that changes exposure is open.
     private var zebrasWanted: Bool {
-        guard showManual, mode == .photo, let control = manualControl else { return false }
+        guard showManual, mode == .photo, let control = manualControl, !falseColourShown else { return false }
         return [.shutter, .iso, .bias].contains(control)
     }
 
@@ -255,6 +291,7 @@ struct CaptureScreen: View {
                 #endif
                 if manualControl == .focus, showManual, mode == .photo { PeakingOverlay(camera: camera) }
                 if zebrasWanted { ZebraOverlay(camera: camera) }
+                ViewfinderAidsOverlay(aids: aids, camera: camera, mode: mode, orientation: orientation, falseColour: falseColourShown)
             }
             // Magnified around the point last tapped, or the middle; with Reduce Motion, no
             // zoom (peaking still shows what is sharp).
@@ -291,7 +328,8 @@ struct CaptureScreen: View {
     private var manualWants: ManualWants {
         let open = showManual && mode != .audio && scenePhase == .active && !showLibrary && !showSettings
         return ManualWants(analysis: .init(histogram: open && mode == .photo, peaking: open && mode == .photo && manualControl == .focus,
-                                           zebras: open && zebrasWanted),
+                                           zebras: open && zebrasWanted,
+                                           falseColour: open && falseColourShown, frameTap: aids.wantsFrame && mode == .photo),
                            live: open)
     }
 
@@ -328,7 +366,7 @@ struct CaptureScreen: View {
                 Text(message).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(40)
             }
         case .audio:
-            AudioPanel(recorder: recorder, markers: markers)
+            DictaphoneFace(recorder: recorder, markers: markers, stereo: model.settings.stereoAudio)
         }
     }
 
@@ -336,7 +374,9 @@ struct CaptureScreen: View {
 
     private var hud: some View {
         HStack(spacing: 6) {
-            if let start = recordingStart {
+            // The dictaphone's face carries its own large clock, waveform and markers, so
+            // the HUD doesn't repeat them.
+            if let start = recordingStart, mode != .audio {
                 RecordingClock(since: start)
                 if mode == .video { LevelBar(camera: camera).frame(width: 46) }
                 if !markers.isEmpty {
@@ -344,10 +384,12 @@ struct CaptureScreen: View {
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(markers.count == 1 ? "1 marker" : "\(markers.count) markers")
                 }
-            } else {
+            } else if recordingStart == nil {
                 specTags
             }
-            if !model.settings.captureFolder.isEmpty { folderTag }
+            // A walkthrough step files captures in its own folder, in place of the folder tag.
+            FieldToolsTags(busy: busy) { open(.library) }
+            if !model.settings.captureFolder.isEmpty, FieldTools.shared.captureTarget == nil { folderTag }
             Spacer(minLength: 4)
             if let storage = StorageEstimate.label(mode: mode, raw: rawActive, video: model.settings.videoFormat) {
                 HUDTag(storage.replacingOccurrences(of: "≈ ", with: ""), symbol: mode == .photo ? "photo.stack" : "internaldrive",
@@ -412,10 +454,12 @@ struct CaptureScreen: View {
                 if !camera.rawSupported { Text("This camera has no RAW; photos are JPEG.") }
                 Divider()
                 Toggle("Grid and level", isOn: $settings.showGrid)
+                ViewfinderAidsMenu(aids: aids, mode: .photo) { open(.retake) }
             } label: {
                 QuickTag(HUDTag(rawActive ? "RAW" : "JPEG", trailing: "chevron.down"))
             }
             .accessibilityLabel("Photo format, \(rawActive ? "RAW" : "JPEG")")
+            TimerTag(timer: timer)
         case .video:
             Menu {
                 Picker("Video format", selection: $settings.videoFormat) {
@@ -427,6 +471,7 @@ struct CaptureScreen: View {
                 }
                 Divider()
                 Toggle("Grid and level", isOn: $settings.showGrid)
+                ViewfinderAidsMenu(aids: aids, mode: .video) { open(.retake) }
             } label: {
                 HStack(spacing: 6) {
                     QuickTag(HUDTag((camera.videoCodecLabel.isEmpty ? "VIDEO" : camera.videoCodecLabel.uppercased()) + " · \(settings.videoFrameRate)",
@@ -446,7 +491,19 @@ struct CaptureScreen: View {
                 }
                 .accessibilityLabel("No sound. Microphone access is off, so video records without sound.")
             }
-        case .audio: HUDTag("WAV 24/48")
+        case .audio:
+            // The dictaphone's options behind its format tag, as photo and video keep theirs:
+            // they apply from the next recording and stay in Settings too.
+            Menu {
+                Toggle("Stereo", isOn: $settings.stereoAudio)
+                Toggle("Live transcript", isOn: $settings.liveTranscript)
+                Toggle("Pre-roll", isOn: $settings.preRoll)
+                Text("24-bit WAV, no processing")
+            } label: {
+                QuickTag(HUDTag("WAV 24/48", trailing: "chevron.down"))
+            }
+            .accessibilityLabel("Recording format, WAV 24-bit")
+            .accessibilityHint("Stereo, live transcript and pre-roll")
         }
         if mode != .audio {
             ExposureTag(camera: camera) {
@@ -494,7 +551,8 @@ struct CaptureScreen: View {
             // Manual controls: not while recording, so the settings signed with a recording
             // are the ones it was made with.
             if showManual, mode != .audio, !busy {
-                ManualPanel(camera: camera, selected: $manualControl, focusing: $focusing)
+                ManualPanel(camera: camera, selected: $manualControl, focusing: $focusing,
+                            falseColour: mode == .photo ? $aids.falseColour : nil)
                     .padding(.horizontal, 12)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                     .opacity(underCameraControl ? 0 : 1)
@@ -514,18 +572,35 @@ struct CaptureScreen: View {
             }
             // While the manual controls are open, they take the mode picker's place; the
             // MANUAL tool closes them again.
-            if !busy, !showManual {
+            if !busy, !timer.isRunning, !showManual {
                 ModePicker(mode: Binding(get: { router.mode }, set: { router.mode = $0 }))
                     .opacity(underCameraControl ? 0 : 1)
+            }
+            // While recording, the lock hint and, once locked, the Stop control.
+            if busy {
+                RecordLockBar(locked: recordLocked, progress: lockProgress, orientation: orientation, stop: stopLockedRecording)
             }
             HStack {
                 leftSlot.frame(width: 64, height: 64)
                 Spacer()
-                ShutterButton(mode: mode, recording: busy, action: shutter)
+                ShutterButton(mode: mode, recording: busy || timer.isRunning, locked: busy && recordLocked, action: shutter)
+                    .highPriorityGesture(lockSwipe, including: busy && !recordLocked ? .all : .subviews)
+                    .accessibilityActions {
+                        if busy && !recordLocked { Button("Lock recording", action: lockRecording) }
+                    }
                 Spacer()
                 rightSlot.frame(width: 64, height: 64)
             }
             .padding(.horizontal, 26)
+            // One line in the gap above the shutter row: what the next capture signs, or what
+            // a control just touched does. Not while recording, and never in discreet mode.
+            .overlay(alignment: .top) {
+                if !busy, !discreet {
+                    ShutterReadout(camera: camera, location: location, mode: mode,
+                                   control: showManual ? (manualControl?.rawValue ?? "manual") : nil)
+                        .visualEffect { content, proxy in content.offset(y: -proxy.size.height - 1) }
+                }
+            }
         }
         .animation(.easeOut(duration: 0.2), value: underCameraControl)
         .padding(.bottom, 20)
@@ -547,7 +622,7 @@ struct CaptureScreen: View {
     }
 
     @ViewBuilder private var rightSlot: some View {
-        if busy && mode != .photo {
+        if (busy && mode != .photo) || timer.isRunning {
             RoundTool(symbol: "eye.slash.fill", label: "Discreet mode", caption: "DARK", orientation: orientation) { setDiscreet(true) }
         } else if mode != .audio, !busy, camera.state == .ready {
             RoundTool(symbol: "dial.medium", label: "Manual controls", caption: "MANUAL",
@@ -569,6 +644,8 @@ struct CaptureScreen: View {
             pinFor = gate
         } else if gate == .library {
             showLibrary = true
+        } else if gate == .retake {
+            aids.showPicker = true
         } else {
             showSettings = true
         }
@@ -580,6 +657,10 @@ struct CaptureScreen: View {
         guard !camera.isRecording else { return }
         switch mode {
         case .photo: await camera.configure(forVideo: false, video: model.settings.videoFormat, rawPhotos: model.settings.photoFormat == .raw)
+        // The sound level meter has the microphone, and a capture session with one would take
+        // over the audio session: show the picture without it; recording waits (startVideo).
+        case .video where MicrophoneBroker.shared.holder == .noiseMeter:
+            await camera.configure(forVideo: false, video: model.settings.videoFormat, rawPhotos: false)
         case .video: await camera.configure(forVideo: true, video: model.settings.videoFormat, appleLog: model.settings.appleLog,
                                             frameRate: model.settings.videoFrameRate)
         case .audio: camera.stop()
@@ -587,11 +668,45 @@ struct CaptureScreen: View {
     }
 
     private func shutter() {
+        // A locked recording ends only from its Stop control: the shutter, a volume button
+        // or the Camera Control can't end it by accident. In discreet mode, without a word.
+        if busy, recordLocked {
+            if !discreet { show(toast: "Recording locked · tap Stop to end it") }
+            return
+        }
+        // A running self-timer or series: the shutter stops it.
+        if timer.isRunning { timer.cancel(); return }
         switch mode {
-        case .photo: takePhoto()
+        case .photo: timer.plan == nil ? takePhoto() : startTimer()
         case .video: camera.isRecording ? camera.stopRecording() : startVideo()
         case .audio: recorder.isRecording ? recorder.stop() : startAudio()
         }
+    }
+
+    // MARK: Record lock
+
+    /// A swipe up from the shutter while recording locks it.
+    private var lockSwipe: some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onChanged { value in lockProgress = RecordLockGesture.progress(dy: Double(value.translation.height)) }
+            .onEnded { value in
+                if RecordLockGesture.locks(dx: Double(value.translation.width), dy: Double(value.translation.height)) { lockRecording() }
+                lockProgress = 0
+            }
+    }
+
+    private func lockRecording() {
+        guard busy, !recordLocked else { return }
+        recordLocked = true
+        // No haptic or announcement in discreet mode (it can't be locked from there now,
+        // but nothing there may give the phone away).
+        guard !discreet else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        AccessibilityNotification.Announcement("Recording locked. Use Stop recording to end it.").post()
+    }
+
+    private func stopLockedRecording() {
+        if camera.isRecording { camera.stopRecording() } else if recorder.isRecording { recorder.stop() }
     }
 
     private func dropMarker() {
@@ -626,6 +741,8 @@ struct CaptureScreen: View {
     }
 
     private func show(toast text: String) {
+        // Discreet mode shows and says nothing.
+        guard !discreet else { return }
         withAnimation(.easeOut(duration: 0.12)) { toast = text }
         AccessibilityNotification.Announcement(text.replacingOccurrences(of: " · ", with: ", ")).post()
         Task {
@@ -634,30 +751,49 @@ struct CaptureScreen: View {
         }
     }
 
-    private func takePhoto(retried: Bool = false) {
+    /// Starts the self-timer or the series chosen; each photo signs its place in the series.
+    private func startTimer() {
+        timer.start(quiet: { discreet }, shoot: { series in takePhoto(series: series) }, finished: {
+            if !busy { setDiscreet(false) }
+        })
+    }
+
+    private func takePhoto(retried: Bool = false, series: [String: String] = [:]) {
         let capturedAt = Date()
         let fix = model.settings.recordLocation ? location.current : nil
         let env = model.settings.recordSensors ? sensors.snapshot(at: capturedAt, location: fix, heading: location.latestHeading) : nil
         let raw = model.settings.photoFormat == .raw
+        // Taps faster than photos can be saved are dropped before any feedback, as the Camera
+        // app does; the shutter stays quiet rather than promising a photo it won't take.
+        guard camera.photoSlotFree(raw: raw) else { return }
+        let aidNotes = aids.captureNotes(for: .photo)
         let url = model.newScratchURL(extension: raw && camera.rawSupported ? "dng" : "jpg")
-        UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
-        if model.settings.screenFlash, !UIAccessibility.isReduceMotionEnabled, !UIAccessibility.prefersCrossFadeTransitions {
+        if !discreet { UIImpactFeedbackGenerator(style: .rigid).impactOccurred() }
+        if model.settings.screenFlash, !discreet, !UIAccessibility.isReduceMotionEnabled, !UIAccessibility.prefersCrossFadeTransitions {
             flash = true
             Task { try? await Task.sleep(for: .milliseconds(70)); flash = false }
         }
 
         camera.capturePhoto(raw: raw, to: url) { result in
+            if case .failure(let failure) = result, case CameraError.busy = failure { return }
             if case .failure(let failure) = result, case CameraError.notStreaming = failure, !retried {
-                // Rebuild the pipeline and try the same shot once more before giving up.
+                // Mid-rebuild (a lens or mode change): wait for it and try once more. Only a
+                // camera that stopped on its own is rebuilt; rebuilding for every tap during a
+                // change stacked rebuild after rebuild and stalled the app.
                 Task {
+                    if camera.isRebuilding {
+                        await camera.rebuildsSettled()
+                        takePhoto(retried: true, series: series)
+                        return
+                    }
                     await camera.recover()
-                    if case .unavailable(let why) = camera.state { error = why } else { takePhoto(retried: true) }
+                    if case .unavailable(let why) = camera.state { error = why } else { takePhoto(retried: true, series: series) }
                 }
                 return
             }
             switch result {
             case .success(let (file, format, settings)):
-                let context = model.captureContext(at: capturedAt, location: fix, settings: settings, environment: env)
+                let context = model.captureContext(at: capturedAt, location: fix, settings: settings.merging(series) { _, new in new }.merging(aidNotes) { own, _ in own }, environment: env)
                 Task {
                     // A small preview from the file's own embedded thumbnail: a few
                     // milliseconds, off the main thread, before the file moves to the queue.
@@ -675,15 +811,27 @@ struct CaptureScreen: View {
     }
 
     private func startVideo(retried: Bool = false) {
+        if MicrophoneBroker.shared.holder == .noiseMeter {
+            errorTitle = "Video not started"
+            error = "The sound level meter is using the microphone. Stop the noise log to record video."
+            return
+        }
         let capturedAt = Date()
         let fix = model.settings.recordLocation ? location.current : nil
         let env = model.settings.recordSensors ? sensors.snapshot(at: capturedAt, location: fix, heading: location.latestHeading) : nil
         let url = model.newScratchURL(extension: "mov")
+        let aidNotes = aids.captureNotes(for: .video)
         markers = []
         UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
         camera.startRecording(to: url) { result in
             if case .failure(let failure) = result, case CameraError.notStreaming = failure, !retried {
                 Task {
+                    // Mid-rebuild: wait for it rather than starting another.
+                    if camera.isRebuilding {
+                        await camera.rebuildsSettled()
+                        startVideo(retried: true)
+                        return
+                    }
                     await camera.recover()
                     if case .unavailable(let why) = camera.state { error = why } else { startVideo(retried: true) }
                 }
@@ -696,7 +844,8 @@ struct CaptureScreen: View {
                 let saved = settings["format_fallback"] != nil && CameraController.proStorageNeeded
                     ? "Saved as HEVC · set up Pro Video Storage for ProRes" : "Saved \(Self.clock(duration)) · signing"
                 submit(url, kind: .video, format: .quickTime,
-                       context: model.captureContext(at: capturedAt, location: fix, duration: duration, settings: settings, markers: marks, environment: env),
+                       context: model.captureContext(at: capturedAt, location: fix, duration: duration,
+                                                     settings: settings.merging(aidNotes) { own, _ in own }, markers: marks, environment: env),
                        saved: saved)
             case .failure(let failure):
                 #if DEBUG
@@ -710,7 +859,8 @@ struct CaptureScreen: View {
     /// A recording that ends with an error keeps what was written: it's signed with a note
     /// saying how it ended, instead of waiting in the recording folder for the next launch.
     private func keepPartial(_ url: URL, kind: EvidenceItem.Kind, format: MediaFormat, capturedAt: Date,
-                             location fix: CaptureLocation?, environment env: EnvironmentalContext? = nil, markers marks: [TimeInterval], failure: Error) {
+                             location fix: CaptureLocation?, environment env: EnvironmentalContext? = nil, markers marks: [TimeInterval], failure: Error,
+                             notes: DictaphoneNotes? = nil) {
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         guard size > 0 else {
             error = failure.localizedDescription
@@ -723,8 +873,9 @@ struct CaptureScreen: View {
             settings["recovery"] = "WAV header sizes rewritten to match the samples on disk; samples untouched"
         }
         let message = "The recording stopped early (\(failure.localizedDescription)). What was recorded is saved and being signed."
-        submit(url, kind: kind, format: format,
-               context: model.captureContext(at: capturedAt, location: fix, duration: duration, settings: settings, markers: marks, environment: env),
+        var context = model.captureContext(at: capturedAt, location: fix, duration: duration, settings: settings, markers: marks, environment: env)
+        notes?.apply(to: &context, markerCount: marks.count)
+        submit(url, kind: kind, format: format, context: context,
                saved: nil, onQueued: { errorTitle = "Recording stopped"; error = message })
     }
 
@@ -758,11 +909,14 @@ struct CaptureScreen: View {
                 let marks = markers
                 switch result {
                 case .success(let (file, duration, settings)):
-                    submit(file, kind: .audio, format: .wav,
-                           context: model.captureContext(at: capturedAt, location: fix, duration: duration, settings: settings, markers: marks, environment: env),
+                    // Marker names and the live transcript go with it, kept apart from what is signed.
+                    var context = model.captureContext(at: capturedAt, location: fix, duration: duration, settings: settings, markers: marks, environment: env)
+                    recorder.lastNotes.apply(to: &context, markerCount: marks.count)
+                    submit(file, kind: .audio, format: .wav, context: context,
                            saved: "Saved \(Self.clock(duration)) · signing")
                 case .failure(let failure):
-                    keepPartial(url, kind: .audio, format: .wav, capturedAt: capturedAt, location: fix, environment: env, markers: marks, failure: failure)
+                    keepPartial(url, kind: .audio, format: .wav, capturedAt: capturedAt, location: fix, environment: env, markers: marks, failure: failure,
+                                notes: recorder.lastNotes)
                 }
             }
         }
@@ -1326,6 +1480,8 @@ private struct ModePicker: View {
 private struct ShutterButton: View {
     let mode: CaptureMode
     let recording: Bool
+    /// The recording is locked: the shutter doesn't stop it, the Stop control above does.
+    var locked = false
     let action: () -> Void
 
     var body: some View {
@@ -1339,6 +1495,7 @@ private struct ShutterButton: View {
                     .overlay(Circle().strokeBorder(Theme.onPale.opacity(0.22), lineWidth: 1.5).padding(13))
                 if recording {
                     RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.live).frame(width: 28, height: 28)
+                        .overlay { if locked { Image(systemName: "lock.fill").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.onPale) } }
                 } else if mode == .photo {
                     Circle().fill(Theme.onPale).frame(width: 14, height: 14)
                 } else {
@@ -1349,7 +1506,8 @@ private struct ShutterButton: View {
             .contentShape(Circle())
         }
         .buttonStyle(ShutterPress())
-        .accessibilityLabel(recording ? "Stop" : mode == .photo ? "Take photo" : "Record")
+        .accessibilityLabel(recording ? (locked ? "Recording locked" : "Stop") : mode == .photo ? "Take photo" : "Record")
+        .accessibilityHint(locked ? "Use Stop recording to end it" : "")
     }
 
     private struct ShutterPress: ButtonStyle {
@@ -1422,6 +1580,7 @@ private struct LibraryButton: View {
                     .frame(width: 52, height: 52)
                     .clipShape(RoundedRectangle(cornerRadius: 6))
                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.rim, lineWidth: 1))
+                    .overlay(SealMark(item: latest))
                 if pending > 0 {
                     Text("\(pending)")
                         .font(.system(size: 11, weight: .bold, design: .monospaced))
@@ -1433,64 +1592,7 @@ private struct LibraryButton: View {
             }
         }
         .accessibilityLabel(pending > 0 ? "Library, \(pending) signing" : "Library")
-    }
-}
-
-/// Dictaphone face: big clock, live level, markers.
-private struct AudioPanel: View {
-    let recorder: AudioRecorder
-    let markers: [TimeInterval]
-
-    var body: some View {
-        VStack(spacing: 18) {
-            Spacer()
-            // The waves run the width of the screen; the glass sits in the middle.
-            VoiceOrb(level: recorder.level, active: recorder.isRecording)
-                .frame(maxWidth: .infinity)
-                .frame(height: 260)
-            if let start = recorder.startedAt {
-                TimelineView(.periodic(from: start, by: 1)) { context in
-                    Theme.clockText(CaptureScreen.clock(context.date.timeIntervalSince(start)), size: 56)
-                        .foregroundStyle(Theme.primary)
-                        .accessibilityLabel("Recorded")
-                        .accessibilityValue(CaptureScreen.spoken(context.date.timeIntervalSince(start)))
-                }
-            } else {
-                Theme.clockText("00:00", size: 56)
-                    .foregroundStyle(Theme.tertiary)
-            }
-            GeometryReader { proxy in
-                ZStack(alignment: .leading) {
-                    Rectangle().fill(.white.opacity(0.08))
-                    Rectangle().fill(recorder.level > 0.92 ? Theme.live : recorder.level > 0.75 ? Theme.attention : Theme.primary)
-                        .frame(width: proxy.size.width * CGFloat(recorder.level))
-                        .animation(.linear(duration: 0.05), value: recorder.level)
-                }
-            }
-            .frame(height: 3)
-            .padding(.horizontal, 70)
-            Text(recorder.isInterrupted
-                 ? "Paused by a call. Recording resumes when it ends."
-                 : recorder.isRecording
-                 ? (recorder.inputName.isEmpty ? "Recording" : recorder.inputName)
-                 : recorder.isPreRolling
-                 ? "Pre-roll on · the last 10 s are kept in memory and start the recording"
-                 : "WAV · 24-bit · no processing · runs when locked")
-                .font(.footnote)
-                .foregroundStyle(recorder.isInterrupted ? AnyShapeStyle(Theme.attention) : AnyShapeStyle(.secondary))
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 40)
-            if !markers.isEmpty {
-                Text(markers.enumerated().map { "M\($0.offset + 1) \(CaptureScreen.clock($0.element))" }.joined(separator: "   "))
-                    .accessibilityLabel(markers.enumerated().map { "Marker \($0.offset + 1) at \(CaptureScreen.spoken($0.element))" }.joined(separator: ", "))
-                    .font(.caption.monospaced())
-                    .foregroundStyle(Theme.attention)
-                    .lineLimit(2)
-                    .padding(.horizontal, 30)
-            }
-            Spacer()
-            Spacer()
-        }
+        .accessibilityValue(latest != nil && SealFeedback.shared.sealing?.id == latest?.id ? "Signed" : "")
     }
 }
 
@@ -1550,3 +1652,13 @@ private struct FakeScene: View {
     }
 }
 #endif
+
+// MARK: - Viewfinder aids
+
+extension CaptureScreen {
+    /// False colour is on and can be read: photo mode with the manual controls open, and
+    /// not while the focus dial is (peaking is amber too, and owns the picture then).
+    fileprivate var falseColourShown: Bool {
+        aids.falseColour && showManual && mode == .photo && manualControl != .focus && !discreet
+    }
+}

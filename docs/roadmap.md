@@ -2,6 +2,55 @@
 
 Planned releases translating the Jackdaw investigative blueprint into iOS-native, zero-telemetry releases.
 
+## Release 1.6
+**Recording:**
+- **Record lock:** while video or audio records, a swipe up from the shutter locks it; then only the separate Stop control ends it (not the shutter, a volume button or the Camera Control), in discreet mode too. VoiceOver action "Lock recording"; Reduce Motion respected.
+- **Red ring** around the screen's edge while recording, hidden in discreet mode.
+- **Self-timer** (3 s or 10 s, a visible countdown that can be cancelled) and an **intervalometer** (every 2 s to 1 h, 5 to 500 photos or until stopped). Each photo is an ordinary signed capture whose manifest names its series id, place, interval and planned count. The screen stays awake; the series stops if the app leaves the screen. Discreet mode works during a series, with no countdown tick and no screen flash.
+- **Timecode:** time of day as HH:MM:SS:FF at the recording frame rate on the HUD while video records; the first frame's timecode and the clock it came from are signed with the video. No QuickTime timecode track: the movie file output can't take one, so that needs an AVAssetWriter pipeline.
+- **Video segment integrity:** fragments every 2 s, so a recording that is cut off keeps its complete fragments; SHA-256 of each 2-second span of the samples, found through the sample tables so the hashes survive C2PA embedding, signed as `org.amirite.jackdaw.video-segments`. The media inspector checks the spans again and lists them, including for recordings that ended early and for files whose media no longer matches the signature.
+
+**Craft:**
+- **Seal moment:** when a capture finishes signing, a soft two-step haptic (Core Haptics, UIKit fallback), an optional short tone synthesised for Jackdaw (`scripts/brand/render-seal-sounds.swift`), and the library thumbnail drawing its hash bars and settling into the intact green. Settings › Capture › Seal feedback: Sound and haptic, Haptic only or Off. Nothing in discreet mode; no sound or haptic while a microphone is live. `SealFeedback.play(kind:)` for later events such as a timestamp landing.
+- **Hands-on first run:** after the intro, an optional walkthrough on the camera itself: new to this or knows cameras, take a photo, watch it seal, check it (INTACT), then a copy with one byte changed in tmp (ALTERED). Skippable at every step; Settings › About › Hands-on walkthrough starts it again.
+- **Readout above the shutter:** one line saying what the next capture signs ("RAW · 24 mm · location on · timestamp"), or what a manual control does when touched; fades after 2 s, announced to VoiceOver only when it changes.
+- **Glass that catches the light:** the panes' sheen and rim (and the pre-iOS 26 glass rim) turn up to 4° with the phone's tilt, smoothed, at most 30 Hz, only while on screen; off with Reduce Motion or Low Power Mode. Tilt comes from one shared motion manager, now also used for the phone's orientation.
+
+- **Dictaphone:**
+  - Live waveform while recording, with the markers on it; it steps once a second with Reduce Motion.
+  - Markers still drop with one tap and now show as a list; tap one to name it while recording, or name it later in the player. Times stay signed; names are notes, not signed.
+  - Live transcript (Settings › Dictaphone, off by default): on-device speech recognition only, beside the recorder on its own engine tap; says so where the language has no on-device model. Kept with the recording, bound to its hash, not signed.
+  - Stereo (off by default): the built-in microphones' stereo pattern where the iPhone has it, with the channel layout signed; otherwise mono, said on screen and in the signed settings. Chunk hashes cover both channels; stereo is mixed to mono only for speech recognition.
+  - Player: a waveform to scrub, ±15 s, 0.5–2× with the pitch kept, markers to jump to, the transcript following playback with the word lit, tap to seek, search, and Voice boost (EQ and compression on playback only).
+  - Summarise: Apple Intelligence on the device (iOS 26) or, without it, key sentences and sentences with dates, times or things to do picked from the transcript. Labelled generated and not signed, editable, never part of the recording.
+  - Disguised voice copy: pitch shifted up or down (up to 8 semitones) at the original speed and length, rendered offline and signed as a copy; the screen says a pitch shift isn't guaranteed to make a voice unrecognisable.
+
+**Field tools** (Library › Case tools, or Pocket tools):
+- **Sound level meter:** live A-weighted level (Fast), Leq, Lmax and a two-minute graph, labelled approximate, with a calibration offset. A-weighting is an IEC 61672 pole-zero filter (bilinear transform), tested against the class 1 tolerances; the microphone runs in `.measurement` mode (no AGC).
+- **Signed noise log:** one Leq/Lmax reading a second, also with the screen locked; ending it saves a signed capture (an SVG chart with the readings inside as CSV and JSON, start time, calibration and device). Marks from the meter or the Live Activity; a Dark mode that hides the Live Activity.
+- **Noise clips:** when the level stays above a threshold for a chosen time, a signed WAV clip from 5 s before the loud stretch.
+- **One microphone user at a time:** the dictaphone, its pre-roll, video and the meter refuse plainly while another has it.
+- **Walkthroughs:** move-in, move-out, rental car, insurance claim, marketplace sale or custom checklists; each step opens the camera filing into the walkthrough's folder under the step's name, with progress, notes per step, a summary, and a move-out listing what its move-in captured for the same room.
+
+
+**Library tools:**
+- **Compare two captures:** two photos or video frames side by side, as a wipe, an onion skin or their difference, zoomed and panned together, each with its state as checked now, its capture time and its lens. Saved as a new picture signed as a copy that names both originals by SHA-256 (no place, no device). From a selection of two in the library, or "Compare with…" on an item.
+- **Proof report (PDF):** for a folder or a selection, made on the device: a cover with the count, time span, signing key and how many items are intact, altered or can't be checked as checked now, then one entry per item (thumbnail, signed time, place and lens, timestamp, markers and notes, SHA-256 with a QR code) and plain steps to check the files independently. Shareable, and optionally added to export bundles (`proof-report.pdf`, in SHA256SUMS).
+- **Timeline:** the library on a time axis by day, from the whole case down to minutes, long stretches folded into gaps, filtered by folder and type; each capture says whether its time rests on a trusted timestamp or the phone's clock alone.
+
+**Viewfinder aids:**
+- **Frame guides:** 9:16, 4:5, 1:1 or 2.39:1 outlines on the picture, chosen per mode from the format menu and kept; they turn with the phone. Outlines only: the capture is never cropped.
+- **False colour:** a switch in the manual controls (photo mode, off by default) colours brightness bands (red clipped, amber about to clip, green mid grey), with a legend on a black-to-white ramp; it gives way to peaking while focusing.
+- **Lens smudge check (iOS 26+):** Vision checks a viewfinder frame when the photo camera opens and at most every 10 s after; above the threshold a brief amber hint says "Lens may be smudged — wipe it". The latest score, when and on which lens are signed with each photo or video. Nothing on iOS 18–25.
+- **Re-take a view:** an earlier photo (from the format menu, or "Re-take this view" in a photo's details) over the viewfinder, with opacity and edges only, to shoot the same framing again (move-in, move-out). The new capture signs the SHA-256 of the one it matched; the overlay never reaches the file, and it is removed when the app locks or the photo is deleted.
+- **AirPods:** a stem click (AirPods Camera Control, iOS 26) arrives as the same capture event as the volume buttons; in discreet mode the system's capture sound in the AirPods is turned off.
+
+
+**Trust (provenance):**
+- **Timestamp later:** a capture signed while the timestamp server can't be reached is queued (the queue persists) and gets an RFC 3161 timestamp over its SHA-256 once the phone is online and Jackdaw is open (NWPathMonitor, which sends nothing), or in a background refresh when iOS allows. Same server, Settings switch and HTTPS-only rule; nothing queues while timestamping is off. The token is kept beside the untouched file as `timestamp.tsr`, logged as "timestampedLater", exported, and checkable with `openssl ts -verify` (in the export's README). Item details say waiting for a connection, added later at a time, or couldn't be added and why. Own DER TimeStampReq encoder and TimeStampResp parser (status, imprint and nonce checked), tested against OpenSSL. Wipes clear the queue and tokens.
+- **Signed notes:** notes are an append-only history in `notes.json`; each entry is RFC 8785 canonical JSON of the capture hash, the text, the time and the previous entry's hash, signed with the phone's key, and timestamped later when timestamping is on. Editing adds an entry. Details show each entry's signature state; exports carry `notes.json` with the certificates; Verify checks it. Notes from before are kept as a first entry marked "added before notes were signed". C2PA update manifests (c2pa-swift 0.1.0 has the Update intent) aren't used: they would rewrite the signed file.
+- **Witness:** "Ask a witness" on an item and "Be a witness" in Library › Case tools connect two phones directly (MultipeerConnectivity, encryption required, only while the sheet is open). The witness sees exactly what it is asked to sign and accepts; it signs the capture's hash, the requester's key and its own time (and its place only if its person adds it) with its own key. Details show "Witnessed by …"; exports carry `witness-*.json`; Verify checks it.
+
 ## Release 1.2 — Environmental Provenance, Solar Geometry & Forensic Media Inspector
 - **Multi-sensor provenance sidecar (RFC 8785 JCS):** Optional barometric pressure (`CMAltimeter`), 6-axis optical attitude (pitch, roll, yaw), true/magnetic compass heading, and monotonic uptime signed into C2PA (`org.amirite.jackdaw.sensors`) and exported as `sensor-sidecar.json`.
 - **SunCalc solar geometry & shadow verifier:** Pure-Swift astronomical solar azimuth/altitude calculator, viewfinder solar compass HUD, and an interactive digital shadow protractor for verifying claimed time and coordinates (`±1.5°` tolerance).
@@ -59,7 +108,7 @@ Still to do:
 - Trimmed video uses passthrough export and may keep the cut part hidden behind an edit list; re-encode or check the sample tables.
 - Some c2pa results marked invalid are read as valid when the old status list is empty.
 - With location off, true-north attitude and heading can narrow down where a capture was made; record magnetic data only.
-- Smaller: a blocked timestamp isn't shown; the app's transitive packages aren't pinned.
+- Smaller: the app's transitive packages aren't pinned. (A blocked timestamp is shown, and added later, since 1.6.)
 
 ## Release 1.5 — Consumer Mode, PDF Proof Dossiers, Voice Redaction & Encrypted Backup
 - **Dual-mode workspace:** Everyday Protection mode alongside Pro Investigator mode, with Condition Walkthrough presets (Move-In, Rental Car, Insurance Claim, Marketplace Sale).

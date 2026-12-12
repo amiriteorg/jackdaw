@@ -38,9 +38,7 @@ enum Theme {
                                                Color(red: 0.102, green: 0.122, blue: 0.149)], // #1A1F26
                                       startPoint: .top, endPoint: .bottom)
     /// The broad soft sheen across the top of the glass.
-    static let sheen = LinearGradient(stops: [.init(color: .white.opacity(0.05), location: 0),
-                                              .init(color: .white.opacity(0), location: 0.4)],
-                                      startPoint: .top, endPoint: .bottom)
+    static let sheen = sheen(from: .top, to: .bottom)
     /// The halftone screen inside the icon's glass: 1.5 pt dots on a 4 pt pitch, drawn
     /// faintly and fading downward by `pane`.
     @MainActor static let halftone: ImagePaint = {
@@ -51,8 +49,17 @@ enum Theme {
         return ImagePaint(image: Image(uiImage: tile))
     }()
     /// The specular edge of glass: bright where the light catches the top, gone below.
-    static let rim = LinearGradient(colors: [.white.opacity(0.22), .white.opacity(0.06), .white.opacity(0.03)],
-                                    startPoint: .top, endPoint: .bottom)
+    static let rim = rim(from: .top, to: .bottom)
+    /// `sheen` and `rim` with the light turned a few degrees as the phone tilts (`GlassLight`).
+    static func sheen(from start: UnitPoint, to end: UnitPoint) -> LinearGradient {
+        LinearGradient(stops: [.init(color: .white.opacity(0.05), location: 0),
+                               .init(color: .white.opacity(0), location: 0.4)],
+                       startPoint: start, endPoint: end)
+    }
+    static func rim(from start: UnitPoint, to end: UnitPoint) -> LinearGradient {
+        LinearGradient(colors: [.white.opacity(0.22), .white.opacity(0.06), .white.opacity(0.03)],
+                       startPoint: start, endPoint: end)
+    }
     /// The main action: pale glass, lit from above.
     static let palePill = LinearGradient(colors: [Color(red: 0.902, green: 0.918, blue: 0.937),  // #E6EAEF
                                                   Color(red: 0.737, green: 0.769, blue: 0.812)], // #BCC4CF
@@ -88,12 +95,12 @@ extension View {
                     shape.fill(Theme.halftone)
                         .opacity(0.05)
                         .mask(LinearGradient(colors: [.white, .clear], startPoint: .top, endPoint: .center))
-                    shape.fill(Theme.sheen)
+                    CaughtLight { start, end in shape.fill(Theme.sheen(from: start, to: end)) }
                 }
             }
             .accessibilityHidden(true)
         }
-        .overlay(shape.strokeBorder(Theme.rim, lineWidth: 1))
+        .overlay(CaughtLight { start, end in shape.strokeBorder(Theme.rim(from: start, to: end), lineWidth: 1) })
     }
 
     /// Real glass for a control that floats over the viewfinder, a photo or a video: Liquid
@@ -106,7 +113,7 @@ extension View {
         } else {
             background((tint ?? .clear).opacity(0.35), in: shape)
                 .background(.ultraThinMaterial, in: shape)
-                .overlay(shape.strokeBorder(Theme.rim, lineWidth: 1))
+                .overlay(CaughtLight { start, end in shape.strokeBorder(Theme.rim(from: start, to: end), lineWidth: 1) })
         }
     }
 }

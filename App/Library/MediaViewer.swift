@@ -103,10 +103,14 @@ enum Waveform {
             var frameIndex = 0
             while file.framePosition < file.length {
                 do { try file.read(into: buffer, frameCount: 65_536) } catch { break }
-                guard let channel = buffer.floatChannelData?[0] else { break }
-                for i in 0..<Int(buffer.frameLength) {
-                    let bin = min(bins - 1, (frameIndex + i) / perBin)
-                    peaks[bin] = max(peaks[bin], abs(channel[i]))
+                guard let data = buffer.floatChannelData else { break }
+                // Every channel: a stereo recording's voice may be on one side.
+                for c in 0..<Int(format.channelCount) {
+                    let channel = data[c]
+                    for i in 0..<Int(buffer.frameLength) {
+                        let bin = min(bins - 1, (frameIndex + i) / perBin)
+                        peaks[bin] = max(peaks[bin], abs(channel[i]))
+                    }
                 }
                 frameIndex += Int(buffer.frameLength)
             }
@@ -227,6 +231,8 @@ struct Transport: View {
 /// Video frame, sized to its aspect, without the system controls (the transport replaces them).
 struct VideoSurface: UIViewRepresentable {
     let player: AVPlayer
+    /// Clear in the viewer, where a poster frame sits behind until the video draws.
+    var background: UIColor = .black
 
     final class PlayerView: UIView {
         override class var layerClass: AnyClass { AVPlayerLayer.self }
@@ -237,7 +243,7 @@ struct VideoSurface: UIViewRepresentable {
         let view = PlayerView()
         view.playerLayer.player = player
         view.playerLayer.videoGravity = .resizeAspect
-        view.backgroundColor = .black
+        view.backgroundColor = background
         return view
     }
 
@@ -317,6 +323,7 @@ enum MediaFacts {
         switch kind {
         case .photo: return photo(url)
         case .video, .audio: return await av(url)
+        case .log: return NoiseLogPreview.facts(url)
         }
     }
 

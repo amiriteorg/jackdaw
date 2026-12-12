@@ -38,6 +38,10 @@ final class AppSettings {
     /// Keep the last 10 seconds in memory while the dictaphone is open, and start recordings
     /// with them. The microphone runs meanwhile, so it is off until turned on.
     var preRoll: Bool { didSet { defaults.set(preRoll, forKey: "preRoll") } }
+    /// Dictaphone: a transcript while recording, made on the device. Off until turned on.
+    var liveTranscript: Bool { didSet { defaults.set(liveTranscript, forKey: DictaphoneOptions.liveTranscriptKey) } }
+    /// Dictaphone: two channels where the built-in microphones can. Mono until turned on.
+    var stereoAudio: Bool { didSet { defaults.set(stereoAudio, forKey: DictaphoneOptions.stereoKey) } }
     var recordLocation: Bool { didSet { defaults.set(recordLocation, forKey: "recordLocation") } }
     /// Record barometric pressure, compass heading and 6-axis device tilt in an RFC 8785
     /// canonical sensor sidecar signed into each capture. Off until turned on.
@@ -53,6 +57,9 @@ final class AppSettings {
     /// A brief white flash on the screen when a photo is taken. Off for discretion: it
     /// lights the face of whoever holds the phone.
     var screenFlash: Bool { didSet { defaults.set(screenFlash, forKey: "screenFlash") } }
+    /// What marks a capture being signed: a soft tone and a haptic, the haptic alone, or
+    /// neither. The library thumbnail shows the seal in every case, except in discreet mode.
+    var sealFeedback: SealCue.Mode { didSet { defaults.set(sealFeedback.rawValue, forKey: "sealFeedback") } }
 
     static let defaultTimestampURL = TimestampServer.defaultURL
 
@@ -92,6 +99,8 @@ final class AppSettings {
         recordLocation = defaults.object(forKey: "recordLocation") as? Bool ?? false
         recordSensors = defaults.object(forKey: "recordSensors") as? Bool ?? false
         preRoll = defaults.object(forKey: "preRoll") as? Bool ?? false
+        liveTranscript = defaults.object(forKey: DictaphoneOptions.liveTranscriptKey) as? Bool ?? false
+        stereoAudio = defaults.object(forKey: DictaphoneOptions.stereoKey) as? Bool ?? false
         useTimestamp = defaults.object(forKey: "useTimestamp") as? Bool ?? true
         // Earlier versions defaulted to a plain-HTTP server; move anyone still on it.
         let storedServer = identifying["timestampURL"]
@@ -102,6 +111,7 @@ final class AppSettings {
         signerCountry = identifying["signerCountry"] ?? anon.country
         captureFolder = identifying["captureFolder"] ?? ""
         screenFlash = defaults.object(forKey: "screenFlash") as? Bool ?? true
+        sealFeedback = SealCue.Mode(rawValue: defaults.string(forKey: "sealFeedback") ?? "") ?? .soundAndHaptic
         if let storedServer, storedServer != server { storeIdentifying(server, "timestampURL") }
     }
 

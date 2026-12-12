@@ -43,7 +43,9 @@ public struct EvidenceBundleExporter: Sendable {
 
     /// Writes the bundle folder inside `workDirectory` and returns its URL. Each item's
     /// file is re-hashed first; a file that no longer matches its record stops the export.
-    public func makeBundle(items: [EvidenceItem], in workDirectory: URL, now: Date = Date()) async throws -> URL {
+    /// `proofReport`, when given, is written as `proof-report.pdf` and listed in SHA256SUMS.
+    public func makeBundle(items: [EvidenceItem], in workDirectory: URL, now: Date = Date(),
+                           proofReport: Data? = nil) async throws -> URL {
         let fm = FileManager.default
         let stamp = now.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false).timeSeparator(.omitted).dateSeparator(.omitted))
         let bundle = workDirectory.appendingPathComponent("Jackdaw-Export-\(stamp)", isDirectory: true)
@@ -107,6 +109,9 @@ public struct EvidenceBundleExporter: Sendable {
                 """
                 try write(Data(text.utf8), to: folder, name: "recognized-text.txt", sums: &sums, prefix: folderName)
             }
+            for file in await trustFiles(for: item) {
+                try write(file.data, to: folder, name: file.name, sums: &sums, prefix: folderName)
+            }
             var entry = ["id": item.id.uuidString, "kind": item.kind.rawValue, "folder": folderName, "sha256": item.sha256]
             if let link = item.sequence {
                 entry["sequence"] = String(link.number)
@@ -138,6 +143,7 @@ public struct EvidenceBundleExporter: Sendable {
                   to: bundle, name: "bundle.json", sums: &sums, prefix: nil)
         let csv = rows.map { $0.map(Self.csvField).joined(separator: ",") }.joined(separator: "\n") + "\n"
         try write(Data(csv.utf8), to: bundle, name: "proof.csv", sums: &sums, prefix: nil)
+        if let proofReport { try write(proofReport, to: bundle, name: "proof-report.pdf", sums: &sums, prefix: nil) }
         var keys: [String] = []
         for chain in chains { if let key = chain.first.flatMap { Self.keyFingerprint(ofCertificate: $0) }, !keys.contains(key) { keys.append(key) } }
         try write(Data(Self.readme(keyFingerprints: keys).utf8), to: bundle, name: "README.txt", sums: &sums, prefix: nil)
@@ -209,10 +215,13 @@ public struct EvidenceBundleExporter: Sendable {
 
            To check: openssl x509 -in signer-chain.pem -pubkey -noout \\
                        | openssl pkey -pubin -outform DER | shasum -a 256
+        \(trustReadme)
 
         item.json holds the capture metadata and its history. transcript.txt, where present,
         is a machine transcript and is not part of the signed recording. recognized-text.txt,
         where present, is text machine-read from a photo and is not part of the signed photo.
+        In item.json, "summary" is generated on the phone from the transcript and "markerNames"
+        are the person's notes; neither is signed (the marker times are).
         """
     }
 

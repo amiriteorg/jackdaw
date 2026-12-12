@@ -56,7 +56,9 @@ targets:
         UIRequiresFullScreen: true
         UIStatusBarStyle: UIStatusBarStyleLightContent
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
-        UIBackgroundModes: [audio]
+        UIBackgroundModes: [audio, fetch]
+        # A timestamp owed by a capture signed offline is retried when iOS allows.
+        BGTaskSchedulerPermittedIdentifiers: [org.amirite.jackdaw.timestamp]
         NSSupportsLiveActivities: true
         LSSupportsOpeningDocumentsInPlace: false
         CFBundleDocumentTypes:
@@ -67,10 +69,13 @@ targets:
         NSPhotoLibraryUsageDescription: Jackdaw reads a photo or video you pick to check its Content Credentials. It does not copy your library.
         ITSAppUsesNonExemptEncryption: false
         NSCameraUsageDescription: Jackdaw records photos and video and signs them with Content Credentials the moment they are captured.
-        NSMicrophoneUsageDescription: Jackdaw records audio for the dictaphone and for video, and signs each recording when it stops.
+        NSMicrophoneUsageDescription: Jackdaw records audio for the dictaphone and for video, and measures sound levels for the sound level meter. Each recording and noise log is signed when it stops.
         NSSpeechRecognitionUsageDescription: Jackdaw transcribes recordings on this device. Audio is never sent to a server.
         NSLocationWhenInUseUsageDescription: Only when you turn it on, Jackdaw records where a capture was made inside its signed Content Credentials.
         NSMotionUsageDescription: Only when you turn on environmental sensors, Jackdaw records barometric pressure and device attitude inside each capture's signed Content Credentials.
+        # Witness: a direct link between two phones, only while its sheet is open.
+        NSLocalNetworkUsageDescription: Only while you ask for or act as a witness, Jackdaw connects directly to a phone nearby running Jackdaw. Nothing goes over the internet.
+        NSBonjourServices: [_jackdaw-wit._tcp, _jackdaw-wit._udp]
 
   JackdawLockedCapture:
     type: extensionkit-extension
@@ -79,6 +84,7 @@ targets:
       - path: Extensions/LockedCapture
       - path: Extensions/Shared
       - path: App/Capture/CameraController.swift
+      - path: App/Capture/FakeCapture.swift
       - path: App/Capture/CameraPreview.swift
       - path: App/Capture/VideoFormat.swift
       - path: App/Support/ObjCCatch.m
