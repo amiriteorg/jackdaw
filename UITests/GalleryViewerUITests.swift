@@ -161,7 +161,9 @@ final class GalleryViewerUITests: XCTestCase {
         recordings.switches.firstMatch.exists ? recordings.switches.firstMatch.tap() : recordings.tap()
         // The sheet opens at half height; the signature picker is further down.
         let signature = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Signature'")).firstMatch
-        if !signature.isHittable { app.navigationBars.firstMatch.swipeUp() }
+        for _ in 0..<3 where !(signature.exists && signature.isHittable) {
+            app.collectionViews.firstMatch.swipeUp()
+        }
         XCTAssertTrue(signature.waitForExistence(timeout: 5))
         signature.tap()
         app.buttons["Intact"].tap()
