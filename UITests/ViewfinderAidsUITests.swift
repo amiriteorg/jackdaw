@@ -14,7 +14,7 @@ final class ViewfinderAidsUITests: XCTestCase {
     func launch(_ extra: [String] = [], reset: Bool = true) {
         app.launchArguments = (reset ? ["-JackdawUITestReset"] : []) + ["-JackdawFakeCamera"] + extra
         app.launch()
-        XCTAssertTrue(app.buttons["Manual controls"].waitForExistence(timeout: 10), "the camera didn't come up")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == 'Manual controls' AND enabled == true")).firstMatch.waitForExistence(timeout: 10), "the camera didn't come up")
     }
 
     func snap(_ name: String) {

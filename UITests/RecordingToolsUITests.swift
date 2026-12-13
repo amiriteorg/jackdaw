@@ -113,7 +113,7 @@ final class RecordingToolsUITests: XCTestCase {
 
     func testVideoShowsTimecodeAndItsSegmentsCheckInTheInspector() {
         launch(["-JackdawFakeCamera"])
-        XCTAssertTrue(app.buttons["Manual controls"].waitForExistence(timeout: 10), "the camera didn't come up")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == 'Manual controls' AND enabled == true")).firstMatch.waitForExistence(timeout: 10), "the camera didn't come up")
         app.buttons["VIDEO"].tap()
         let record = app.buttons["Record"]
         XCTAssertTrue(record.waitForExistence(timeout: 5))

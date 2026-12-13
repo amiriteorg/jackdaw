@@ -680,7 +680,9 @@ struct CaptureScreen: View {
     @ViewBuilder private var rightSlot: some View {
         if (busy && mode != .photo) || timer.isRunning {
             RoundTool(symbol: "eye.slash.fill", label: "Discreet mode", caption: "DARK", orientation: orientation) { setDiscreet(true) }
-        } else if mode != .audio, !busy, camera.state == .ready {
+        } else if mode != .audio, !busy {
+            // Never vanishes: while the camera isn't ready (starting, changing lens or mode) it
+            // dims and waits, so the control a thumb reaches for is still there.
             RoundTool(symbol: "dial.medium", label: "Manual controls", caption: "MANUAL",
                       on: showManual || !camera.manual.isEmpty,
                       hint: CaptureReadout.spoken(CaptureReadout.hint(forControl: "manual") ?? ""), orientation: orientation) {
@@ -689,6 +691,9 @@ struct CaptureScreen: View {
                     if !showManual { manualControl = nil }
                 }
             }
+            .disabled(camera.state != .ready)
+            .opacity(camera.state == .ready ? 1 : 0.4)
+            .motion(.control, value: camera.state == .ready)
         } else {
             Color.clear
         }
