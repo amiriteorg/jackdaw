@@ -39,6 +39,8 @@ xcodebuild archive \
   -allowProvisioningUpdates ${AUTH[@]+"${AUTH[@]}"} \
   CURRENT_PROJECT_VERSION="$BUILD"
 
+scripts/check-archive.sh build/Jackdaw.xcarchive
+
 if [[ "${ARCHIVE_ONLY:-}" == 1 ]]; then
   echo "Archived build $BUILD at build/Jackdaw.xcarchive (ARCHIVE_ONLY=1: not uploaded)."
   exit 0
