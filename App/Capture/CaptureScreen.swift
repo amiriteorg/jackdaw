@@ -657,11 +657,8 @@ struct CaptureScreen: View {
                 leftSlot.frame(width: 64, height: 64)
                 Spacer()
                 Shutter(camera: camera, location: location, mode: mode, recording: busy || timer.isRunning,
-                        locked: busy && recordLocked, action: shutterTapped)
+                        locked: busy && recordLocked, lock: lockAction, action: shutterTapped)
                     .highPriorityGesture(lockSwipe, including: busy && !recordLocked ? .all : .subviews)
-                    .accessibilityActions {
-                        if busy && !recordLocked { Button("Lock recording", action: lockRecording) }
-                    }
                 Spacer()
                 rightSlot.frame(width: 64, height: 64)
             }
@@ -682,6 +679,12 @@ struct CaptureScreen: View {
                 .opacity(mode == .video ? 1 : 0)
                 .allowsHitTesting(false)
         }
+    }
+
+    /// VoiceOver's way to lock the recording under way; nil when there is none to lock.
+    private var lockAction: (() -> Void)? {
+        guard busy, !recordLocked else { return nil }
+        return { lockRecording() }
     }
 
     private var modePickerDimmed: Bool { (showManual && mode != .audio) || timer.isRunning }

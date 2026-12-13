@@ -15,6 +15,9 @@ struct Shutter: View {
     /// A recording or a timer is running: the shutter stops it, and holding it shows nothing.
     let recording: Bool
     var locked = false
+    /// Locks the recording under way, for VoiceOver (the eye swipes up from the shutter); nil
+    /// when there is nothing to lock.
+    var lock: (() -> Void)?
     let action: () -> Void
 
     @Environment(AppModel.self) private var model
@@ -47,30 +50,39 @@ struct Shutter: View {
 
     var body: some View {
         let line = CaptureReadout.line(spec)
-        ShutterButton(mode: mode, recording: recording, locked: locked, spoken: recording ? nil : CaptureReadout.spoken(line),
-                      pressed: pressed, action: tapped)
+        // The line is the shutter's sibling, not an overlay on it: as an overlay it became part
+        // of the button's accessibility element and stretched its frame up over the line.
+        ZStack(alignment: .bottom) {
+            ShutterButton(mode: mode, recording: recording, locked: locked, spoken: recording ? nil : CaptureReadout.spoken(line),
+                          pressed: pressed, action: tapped)
+                // On the button itself: on the whole view, the action folded the line into the
+                // button's element.
+                .accessibilityActions {
+                    if let lock { Button("Lock recording", action: lock) }
+                }
             // Above the shutter, clear of it, over the mode picker for the moment it shows: laid
             // out over a space the shutter's height, so where it is drawn is where it is.
-            .overlay(alignment: .bottom) {
-                VStack(spacing: Theme.Space.s) {
-                    if let shown {
-                        Text(shown)
-                            .font(Theme.TypeScale.support.monospacedDigit().weight(.medium))
-                            .foregroundStyle(Theme.primary)
-                            .multilineTextAlignment(.center)
-                            .lineLimit(3)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, Theme.Space.s)
-                            .glass(RoundedRectangle(cornerRadius: Theme.Radius.inset, style: .continuous), tint: Theme.ground)
-                            .frame(width: 320)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .accessibilityLabel(CaptureReadout.spoken(shown))
-                            .transition(.pop)
-                    }
-                    Color.clear.frame(width: 80, height: 80)
+            VStack(spacing: Theme.Space.s) {
+                if let shown {
+                    Text(shown)
+                        .font(Theme.TypeScale.support.monospacedDigit().weight(.medium))
+                        .foregroundStyle(Theme.primary)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(3)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, Theme.Space.s)
+                        .glass(RoundedRectangle(cornerRadius: Theme.Radius.inset, style: .continuous), tint: Theme.ground)
+                        .frame(width: 320)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityLabel(CaptureReadout.spoken(shown))
+                        .transition(.pop)
                 }
-                .allowsHitTesting(false)
+                Color.clear.frame(width: 80, height: 80).accessibilityHidden(true)
             }
+            .allowsHitTesting(false)
+        }
+        // The shutter's own size in the row; the line rises out of it.
+        .frame(width: 80, height: 80, alignment: .bottom)
             .onChange(of: line) { _, new in if shown != nil { shown = new } }
             .onChange(of: recording) { _, now in if now { hide() } }
     }
