@@ -1357,10 +1357,11 @@ private struct ZoomStops: View {
 /// slides with the finger. On iOS 26 bead and track are one piece of Liquid Glass: the bead
 /// swells out of the track and the two flow together as it moves.
 private struct ZoomDialView: View {
-    static let bead: CGFloat = 54
-    static let track: CGFloat = 38
+    // Plain constants, read from the scale's Canvas, which draws off the main actor.
+    nonisolated static let bead: CGFloat = 54
+    nonisolated static let track: CGFloat = 38
     /// Scale marks per doubling of zoom.
-    static let perDoubling = 4.0
+    nonisolated static let perDoubling = 4.0
 
     let dial: ZoomDial
     let zoom: Double

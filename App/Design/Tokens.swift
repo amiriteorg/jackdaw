@@ -52,7 +52,7 @@ extension Theme {
         func resolved(reduceMotion: Bool) -> Animation { reduceMotion ? Self.reduced : animation }
 
         /// The system setting, for code outside a view's environment (actions, transitions).
-        static var reduceMotion: Bool { UIAccessibility.isReduceMotionEnabled }
+        @MainActor static var reduceMotion: Bool { UIAccessibility.isReduceMotionEnabled }
     }
 
     /// A 4 pt grid. A 1 pt hairline is a stroke, not spacing.
@@ -149,12 +149,12 @@ private struct MotionModifier<V: Equatable>: ViewModifier {
 }
 
 /// `withAnimation` with a motion token, or the Reduce Motion crossfade.
-@discardableResult
+@MainActor @discardableResult
 func withMotion<Result>(_ motion: Theme.Motion, _ body: () throws -> Result) rethrows -> Result {
     try withAnimation(motion.resolved(reduceMotion: Theme.Motion.reduceMotion), body)
 }
 
-extension AnyTransition {
+@MainActor extension AnyTransition {
     /// A panel rising into its place: the manual band, the zoom stops. A fade with Reduce Motion.
     static var panel: AnyTransition {
         Theme.Motion.reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 8))
