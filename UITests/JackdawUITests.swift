@@ -361,11 +361,14 @@ final class JackdawUITests: XCTestCase {
         let audio = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'audio'")).firstMatch
         XCTAssertTrue(audio.waitForExistence(timeout: 10))
         audio.tap()
-        // The seeded recording has markers at 3.2 s and 9.5 s.
-        let marker = app.buttons["Marker 2, at 9 seconds"]
-        XCTAssertTrue(marker.waitForExistence(timeout: 10), "marker chips missing")
+        // The seeded recording has markers at 3.2 s and 9.5 s. The viewer shows the full
+        // player inline (no second mini player): its markers list jumps and plays from there.
+        let marker = app.buttons.matching(NSPredicate(format: "identifier == 'player.marker' AND label BEGINSWITH 'Marker 2, at 9 seconds'")).firstMatch
+        XCTAssertTrue(marker.waitForExistence(timeout: 10), "marker list missing")
         marker.tap()
-        XCTAssertTrue(app.staticTexts["00:00:09.5"].waitForExistence(timeout: 5), "did not jump to the marker")
+        let times = app.descendants(matching: .any).matching(identifier: "player.times").firstMatch
+        XCTAssertTrue(times.wait(for: NSPredicate(format: "label BEGINSWITH '00:09' OR label BEGINSWITH '00:1'"), timeout: 5),
+                      "did not jump to the marker")
         snap("gallery-marker")
         app.buttons["Close"].tap()
         app.buttons["Show as list"].tap()
@@ -395,7 +398,8 @@ final class JackdawUITests: XCTestCase {
         XCTAssertTrue(photo.waitForExistence(timeout: 20), "seeded photos did not appear")
         photo.tap()
         XCTAssertTrue(intactBadge.waitForExistence(timeout: 10))
-        app.buttons["Cover"].tap()
+        // "Cover" is now "Hide areas", an icon without a caption.
+        app.buttons["Hide areas"].tap()
         // Blur goes through the same signing as black; the preview is drawn by the renderer.
         let blur = app.buttons["Blur"]
         XCTAssertTrue(blur.waitForExistence(timeout: 10), "no cover styles")
@@ -464,8 +468,9 @@ final class JackdawUITests: XCTestCase {
         save.tap()
         XCTAssertTrue(app.staticTexts["COPY"].waitForExistence(timeout: 20), "gallery did not move to the copy")
         XCTAssertTrue(intactBadge.waitForExistence(timeout: 10), "trimmed copy did not verify")
-        // The seeded recording is 14 s; the copy is about 40 % of it.
-        let length = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'of 00:0'")).firstMatch
+        // The seeded recording is 14 s; the copy is about 40 % of it. The inline player gives
+        // position, then length.
+        let length = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'player.times' AND label MATCHES '.*00:0[0-9]\\.[0-9]$'")).firstMatch
         XCTAssertTrue(length.waitForExistence(timeout: 5), "copy is not shorter than the original")
         snap("trimmed-copy")
     }
@@ -837,7 +842,9 @@ final class JackdawUITests: XCTestCase {
         snap("gallery-en-GB")
         XCTAssertFalse(american.exists, "viewer date is in US style")
         XCTAssertTrue(british.exists, "viewer date does not follow the region")
+        // Details opens the info panel; the full details are one tap further.
         app.buttons["Details"].tap()
+        app.buttons["info.details"].tap()
         let long = app.staticTexts.matching(NSPredicate(format: "label MATCHES '^[A-Z][a-z]+day,? [0-9]{1,2} [A-Z][a-z]+ [0-9]{4}$'")).firstMatch
         XCTAssertTrue(long.waitForExistence(timeout: 10), "details date does not follow the region")
         snap("details-en-GB")
