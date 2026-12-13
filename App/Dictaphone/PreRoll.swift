@@ -6,8 +6,9 @@
 ///
 /// Nothing is written to disk until a recording starts; stopping drops the buffer. The
 /// microphone runs while this is armed, so iOS shows its microphone indicator.
-@MainActor
-final class PreRoll {
+/// Started on the dictaphone's audio-session queue (starting an engine blocks) and read on
+/// the main actor afterwards; never used from two threads at once.
+final class PreRoll: @unchecked Sendable {
     let seconds: Double
     /// Channels wanted: 2 when the dictaphone records stereo. What is kept is never more than
     /// the input delivers, and a stereo recording drops a pre-roll that came in mono.
