@@ -45,6 +45,9 @@ struct RecordingPlayerPanel: View {
     var active = true
     /// Jumps asked for from the viewer's info panel.
     var commands: ViewerCommands?
+    /// In the viewer, between pages: the tabs are chips, since a segmented control takes the
+    /// sideways swipe that moves to the next item.
+    var inline = false
     @Environment(AppModel.self) private var model
     @State private var player: RecordingPlayer?
     @State private var peaks: [Float] = []
@@ -104,11 +107,24 @@ struct RecordingPlayerPanel: View {
             }
             PlayerTransport(player: player, item: item, open: { sheet = $0 })
             notes(player)
-            Picker("Show", selection: $tab) {
-                ForEach(RecordingPlayerView.Tab.allCases) { Text($0.rawValue).tag($0) }
+            if inline {
+                HStack(spacing: Theme.Space.s) {
+                    ForEach(RecordingPlayerView.Tab.allCases) { choice in
+                        Button { withMotion(.control) { tab = choice } } label: {
+                            Chip(choice.rawValue, tone: tab == choice ? .selected : .quiet, surface: .content, mono: false)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(tab == choice ? [.isSelected] : [])
+                    }
+                    Spacer(minLength: 0)
+                }
+            } else {
+                Picker("Show", selection: $tab) {
+                    ForEach(RecordingPlayerView.Tab.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .padding(.top, 4)
             }
-            .pickerStyle(.segmented)
-            .padding(.top, 4)
             switch tab {
             case .transcript: TranscriptPane(item: item, player: player)
             case .markers: MarkersPane(item: item, player: player)
@@ -349,6 +365,7 @@ private struct TranscriptPane: View {
                         }
                     }
                     .scrollDismissesKeyboard(.interactively)
+                    .scrollBounceBehavior(.basedOnSize)
                     .onChange(of: current) { _, line in
                         guard let line, !searching, player.isPlaying else { return }
                         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { proxy.scrollTo(line, anchor: .center) }
@@ -357,6 +374,7 @@ private struct TranscriptPane: View {
             }
         } else if let transcript = item.transcript {
             ScrollView { Text(transcript.text).font(.body).foregroundStyle(Theme.primary).textSelection(.enabled) }
+                .scrollBounceBehavior(.basedOnSize)
         } else {
             Card {
                 Text("Speech recognition runs on this iPhone only; audio never leaves it. The transcript is a machine aid and is not part of the signed recording.")
@@ -481,6 +499,9 @@ private struct MarkersPane: View {
                 }
             }
         }
+        // Scrolls (and takes a drag) only when the list is longer than its room, so a sideways
+        // swipe over a short list still moves the viewer to the next item.
+        .scrollBounceBehavior(.basedOnSize)
         .alert(naming.map { "Name marker \($0 + 1)" } ?? "", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
             TextField("Name", text: $draft)
             Button("Save") {

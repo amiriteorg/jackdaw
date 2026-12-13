@@ -87,13 +87,15 @@ final class JackdawUITests: XCTestCase {
         XCTAssertTrue(intactBadge.waitForExistence(timeout: 10), "item did not verify as intact")
         XCTAssertTrue(app.staticTexts["Marker 1"].exists, "marker missing from the item")
         snap("detail")
-        // Player: play, pause, jump to the marker.
-        let play = app.buttons["Play"]
-        XCTAssertTrue(play.waitForExistence(timeout: 5), "no play control")
-        play.tap()
-        XCTAssertTrue(app.buttons["Pause"].waitForExistence(timeout: 3), "playback did not start")
-        app.buttons["Pause"].tap()
+        // One player per recording: the marker opens it there; play and pause in it.
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Marker 1'")).firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Player"].waitForExistence(timeout: 5), "the marker did not open the player")
+        let play = app.buttons["player.play"]
+        XCTAssertTrue(play.waitForExistence(timeout: 5), "no play control")
+        if play.label == "Play" { play.tap() }
+        XCTAssertTrue(play.wait(for: NSPredicate(format: "label == 'Pause'"), timeout: 3), "playback did not start")
+        play.tap()
+        app.navigationBars["Player"].buttons["Done"].tap()
         XCTAssertTrue(app.staticTexts["File"].waitForExistence(timeout: 5), "file facts missing")
         app.swipeUp()
         snap("detail-lower")

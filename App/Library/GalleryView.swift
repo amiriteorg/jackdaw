@@ -124,8 +124,11 @@ struct GalleryView: View {
             GeometryReader { geo in
                 ZStack {
                     ViewerBackdrop(drag: drag, height: geo.size.height, opacity: backdrop)
+                    // Under the flying picture the pages are all but transparent, not hidden: UIKit
+                    // skips views under 1 % for touches, and a swipe or double-tap made while the
+                    // controls fade in must reach the page.
                     pager(width: geo.size.width, height: geo.size.height)
-                        .opacity(pagerOpacity)
+                        .opacity(stage == .opening ? max(pagerOpacity, 0.012) : pagerOpacity)
                     if let hero {
                         Image(uiImage: hero.image).resizable().scaledToFill()
                             .frame(width: hero.rect.width, height: hero.rect.height)
@@ -152,7 +155,8 @@ struct GalleryView: View {
             if let item, chrome {
                 chromeLayer(item)
                     .opacity(drag.active ? 0 : chromeShown)
-                    .allowsHitTesting(!drag.active && stage == .shown)
+                    // Usable from the moment they show, while the flight is still landing.
+                    .allowsHitTesting(!drag.active && stage != .closing)
                     .transition(.opacity)
             }
             if let toast {
@@ -983,7 +987,7 @@ private struct GalleryPage: View {
             case .audio:
                 ZStack {
                     Color.black.contentShape(Rectangle()).onTapGesture(perform: onTap)
-                    RecordingPlayerPanel(id: item.id, active: active, commands: commands)
+                    RecordingPlayerPanel(id: item.id, active: active, commands: commands, inline: true)
                         .padding(.top, insets.top)
                         .padding(.bottom, insets.bottom)
                 }
@@ -1011,7 +1015,8 @@ private struct GalleryPage: View {
                     .accessibilityHidden(true)
             }
         }
-        .accessibilityValue(selected == true ? "Selected" : "")
+        // Selection is said on the filmstrip; a value here would replace the page's own (a
+        // photo's "Zoomed in").
         .onDisappear { playback?.stop() }
         .task(id: active) {
             guard active else { playback?.stop(); return }
@@ -1098,6 +1103,12 @@ struct ZoomableImage: View {
                     }
                     .accessibilityLabel("Photo")
                     .accessibilityValue(zoomed ? "Zoomed in" : "")
+                    .accessibilityActions {
+                        // The text Live Text found, for VoiceOver (its selection is visual).
+                        if let text = analysis?.transcript, !text.isEmpty {
+                            Button("Copy text in photo") { UIPasteboard.general.string = text }
+                        }
+                    }
                 } else {
                     ProgressView()
                 }
@@ -1214,6 +1225,7 @@ struct ZoomingImageView: UIViewRepresentable {
         view.addGestureRecognizer(double)
         view.addGestureRecognizer(single)
         context.coordinator.lastActualRequest = actualSizeRequest
+        context.coordinator.zoomTap = double
         return view
     }
 
@@ -1239,6 +1251,9 @@ struct ZoomingImageView: UIViewRepresentable {
     @MainActor final class Coordinator: NSObject, UIScrollViewDelegate {
         var parent: ZoomingImageView
         var lastActualRequest = 0
+        /// The double-tap that zooms; Live Text's own double-taps wait for it to fail, so a
+        /// double-tap on text zooms, as in Photos (long-press selects text).
+        weak var zoomTap: UITapGestureRecognizer?
         private var interaction: ImageAnalysisInteraction?
         init(_ parent: ZoomingImageView) { self.parent = parent }
 
@@ -1272,6 +1287,21 @@ struct ZoomingImageView: UIViewRepresentable {
                 interaction.preferredInteractionTypes = analysis == nil ? [] : [.textSelection, .dataDetectors]
             }
             interaction.setSupplementaryInterfaceHidden(hidden, animated: true)
+            yieldDoubleTaps(in: imageView)
+            // Live Text's own elements would turn the photo into a container and lose its zoom
+            // value; VoiceOver gets the text as an action on the photo instead (ZoomableImage).
+            imageView.accessibilityElementsHidden = true
+        }
+
+        /// Live Text adds its recognizers once it has an analysis, on the image view and views
+        /// it places inside it: each double-tap among them waits for the zoom's to fail.
+        private func yieldDoubleTaps(in view: UIView) {
+            guard let zoomTap else { return }
+            for case let tap as UITapGestureRecognizer in view.gestureRecognizers ?? []
+            where tap !== zoomTap && tap.numberOfTapsRequired >= 2 {
+                tap.require(toFail: zoomTap)
+            }
+            for subview in view.subviews { yieldDoubleTaps(in: subview) }
         }
 
         /// One photo pixel per screen pixel, about the middle of what is showing.
@@ -1319,6 +1349,7 @@ final class ZoomScrollView: UIScrollView {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -1372,7 +1403,12 @@ private struct Filmstrip: View {
             .contentMargins(.horizontal, max(0, geo.size.width / 2 - Self.size.width / 2), for: .scrollContent)
             .scrollPosition(id: $centred, anchor: .center)
             .scrollTargetBehavior(.viewAligned)
-            .onScrollPhaseChange { _, phase in scrolling = phase != .idle }
+            // A finger on the strip and the fling it leaves; never the strip moving to follow
+            // the viewer, which would feed back into the viewer.
+            .onScrollPhaseChange { _, phase in
+                if phase == .interacting { scrolling = true }
+                if phase == .idle { scrolling = false }
+            }
             .onChange(of: centred) { _, id in
                 // Only a finger moving the strip moves the viewer; the viewer moving the strip
                 // is the other way round.
