@@ -73,7 +73,9 @@ struct GalleryView: View {
     @State private var showHistogram = false
     @State private var photoCommand: PhotoCommand?
     @State private var commandCount = 0
+    /// A short note over the viewer, and whether it reports something done (a check mark).
     @State private var toast: String?
+    @State private var toastDone = true
     /// Where the bars end (global), so pages keep their controls clear of them.
     @State private var topBarBottom: CGFloat = 120
     @State private var bottomBarTop: CGFloat?
@@ -155,7 +157,7 @@ struct GalleryView: View {
             }
             if let toast {
                 VStack {
-                    Chip(toast, symbol: "checkmark", mono: false)
+                    Chip(toast, symbol: toastDone ? "checkmark" : nil, mono: false)
                         .accessibilityIdentifier("viewer.toast")
                         .padding(.top, insets.top + Theme.Space.s)
                     Spacer()
@@ -233,7 +235,7 @@ struct GalleryView: View {
                                 active: item.id == current && stage == .shown && covering == nil && rotating == nil,
                                 chrome: chrome, insets: insets, commands: commands, photoCommand: photoCommand,
                                 selected: selecting ? selection.contains(item.id) : nil,
-                                onTap: { pageTapped(item.id) }, onZoom: { zoomed = $0 }, onToast: showToast,
+                                onTap: { pageTapped(item.id) }, onZoom: { zoomed = $0 }, onToast: { showToast($0, done: $1) },
                                 onCopy: { copy, note in
                                     current = copy.id
                                     showToast(note)
@@ -708,7 +710,8 @@ struct GalleryView: View {
 
     // MARK: Actions
 
-    private func showToast(_ text: String) {
+    private func showToast(_ text: String, done: Bool = true) {
+        toastDone = done
         withMotion(.feedback) { toast = text }
         UIAccessibility.post(notification: .announcement, argument: text)
         Task {
@@ -942,7 +945,7 @@ private struct GalleryPage: View {
     let selected: Bool?
     let onTap: () -> Void
     let onZoom: (Bool) -> Void
-    let onToast: (String) -> Void
+    let onToast: (String, Bool) -> Void
     let onCopy: (EvidenceItem, String) -> Void
     @Environment(AppModel.self) private var model
     @State private var playback: PlayerModel?
@@ -1059,7 +1062,8 @@ struct ZoomableImage: View {
     var isRaw = false
     var chrome = true
     var insets = EdgeInsets()
-    var onToast: ((String) -> Void)?
+    /// A note for the viewer to show, and whether it reports something done.
+    var onToast: ((String, Bool) -> Void)?
     @Environment(\.displayScale) private var displayScale
     @State private var own: UIImage?
     @State private var detail: UIImage?
@@ -1163,14 +1167,14 @@ struct ZoomableImage: View {
 
     /// Lifts the subject from the photo on this iPhone and puts it on the clipboard.
     private func copySubject(from image: UIImage?) async {
-        guard let cg = image?.cgImage else { onToast?("No subject found"); return }
+        guard let cg = image?.cgImage else { onToast?("No subject found", false); return }
         let box = UncheckedBox(cg)
         let lifted = await Task.detached(priority: .userInitiated) { SubjectLift.subject(of: box.value).map(UncheckedBox.init) }.value
         if let lifted {
             UIPasteboard.general.image = UIImage(cgImage: lifted.value)
-            onToast?("Subject copied")
+            onToast?("Subject copied", true)
         } else {
-            onToast?("No subject found")
+            onToast?("No subject found", false)
         }
     }
 }

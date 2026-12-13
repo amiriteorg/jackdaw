@@ -111,7 +111,7 @@ struct NoiseLogChartView: View {
                 Text(String(format: "Leq %.1f", reading.leq)).foregroundStyle(Theme.primary)
                 Text(String(format: "Lmax %.1f dBA", reading.lmax)).foregroundStyle(Theme.secondary)
             } else {
-                Text("Touch the chart to read a second").foregroundStyle(Theme.tertiary)
+                Text("Touch the chart to read a second").font(Theme.TypeScale.support).foregroundStyle(Theme.tertiary)
             }
             Spacer(minLength: 0)
         }
@@ -159,7 +159,18 @@ struct NoiseLogChartView: View {
             }
         }
         .chartYScale(domain: range)
-        .chartXSelection(value: $selected)
+        // Touch and drag anywhere on the plot to read a second. A drag that starts at once
+        // keeps the viewer's pager from taking it.
+        .chartOverlay { proxy in
+            GeometryReader { geo in
+                Rectangle().fill(.clear).contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                        guard let plot = proxy.plotFrame else { return }
+                        let x = value.location.x - geo[plot].origin.x
+                        if let second: Double = proxy.value(atX: x) { selected = second }
+                    })
+            }
+        }
         .chartXAxis {
             AxisMarks(values: .automatic(desiredCount: 4)) { value in
                 AxisGridLine().foregroundStyle(Theme.hairline)
