@@ -12,6 +12,9 @@ struct LibraryView: View {
     @State private var confirmDelete: Set<UUID>?
     @State private var path: [UUID] = []
     @State private var verifyURL: URL?
+    /// The Verify a file pickers, opened from the tools menu.
+    @State private var verifyFromFiles = false
+    @State private var verifyFromPhotos = false
     @State private var showConnections = false
     @State private var showTools = false
     @State private var beWitness = false
@@ -108,10 +111,21 @@ struct LibraryView: View {
             .navigationDestination(for: UUID.self) { id in EvidenceDetailView(id: id) }
             .environment(\.editMode, $editMode)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() } }
-                ToolbarItem(placement: .topBarTrailing) { VerifyMenu(target: $verifyURL) }
+                // Selecting: the leading slot selects all (or none) in place of Done, so the
+                // bottom bar keeps to the actions and nothing is cut off.
+                ToolbarItem(placement: .topBarLeading) {
+                    if editMode.isEditing {
+                        Button(selection.count == visible.count ? "Select none" : "Select all") {
+                            selection = selection.count == visible.count ? [] : Set(visible.map(\.id))
+                        }
+                    } else {
+                        Button("Done") { dismiss() }
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
+                        // Verify sits with the tools, so the bar keeps room for its title.
+                        VerifyMenuItems(importing: $verifyFromFiles, showPhotos: $verifyFromPhotos)
                         Button { showConnections = true } label: {
                             Label("Connections", systemImage: "point.3.connected.trianglepath.dotted")
                         }
@@ -174,11 +188,6 @@ struct LibraryView: View {
                         .accessibilityLabel(allStarred(selection) ? "Unstar selected" : "Star selected")
                         SelectionToolsMenu(selected: visible.filter { selection.contains($0.id) }, tool: $tool)
                         Spacer()
-                        Button(selection.count == visible.count ? "Select none" : "Select all") {
-                            selection = selection.count == visible.count ? [] : Set(visible.map(\.id))
-                        }
-                        .font(.footnote)
-                        Spacer()
                         ExportMenu(count: selection.count, includeReport: $exportReport, exporting: exporting) {
                             Task { await export(model.items.filter { selection.contains($0.id) }) }
                         }
@@ -197,6 +206,7 @@ struct LibraryView: View {
             }
             .sheet(item: $exportURL, onDismiss: model.cleanUpTemporaryFiles) { url in ShareSheet(items: [url]) }
             .sheet(item: $verifyURL, onDismiss: model.cleanUpTemporaryFiles) { url in VerifyFileView(url: url) }
+            .verifySources(importing: $verifyFromFiles, showPhotos: $verifyFromPhotos, target: $verifyURL)
             .sheet(isPresented: $showConnections) { CaseView() }
             .sheet(isPresented: $showTools) { PocketToolsView() }
             // The camera's walkthrough and noise log tags open the library on a field tool.
