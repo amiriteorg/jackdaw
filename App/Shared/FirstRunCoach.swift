@@ -51,11 +51,19 @@ struct FirstRunCoach: View {
                 } else if step == .sealed {
                     Image(systemName: "checkmark.seal.fill").foregroundStyle(Theme.intact).accessibilityHidden(true)
                 }
-                Text(FirstRun.line(step, guide.experience, cameraAvailable: cameraAvailable))
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.primary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                    Text(FirstRun.line(step, guide.experience, cameraAvailable: cameraAvailable))
+                        .font(Theme.TypeScale.body)
+                        .foregroundStyle(Theme.primary)
+                    // How the controls work: taught here, once, not written over the viewfinder.
+                    if let tip = FirstRun.tip(step, guide.experience, cameraAvailable: cameraAvailable) {
+                        Text(tip)
+                            .font(Theme.TypeScale.support)
+                            .foregroundStyle(Theme.secondary)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             switch step {
             case .ask:

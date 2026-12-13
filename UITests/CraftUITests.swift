@@ -1,6 +1,6 @@
 import XCTest
 
-/// The craft details: the seal moment, the readout above the shutter and the hands-on first
+/// The craft details: the seal moment, what the shutter says it signs and the hands-on first
 /// run. Uses the stand-in camera (`-JackdawFakeCamera`, debug builds), whose photos are real
 /// files that go through signing like any other.
 final class CraftUITests: XCTestCase {
@@ -82,43 +82,60 @@ final class CraftUITests: XCTestCase {
         XCTAssertTrue(eventually(timeout: 20) { (self.libraryButton.value as? String) == "Signed" }, "no seal on the thumbnail with feedback off")
     }
 
-    // MARK: Readout
+    // MARK: What the next capture signs
 
-    /// The line above the shutter says what the next capture signs, fades, and comes back when
-    /// a setting changes or a control is touched.
-    func testReadoutSaysWhatTheNextCaptureSigns() {
+    /// What the next capture signs is the shutter's VoiceOver value, and shows above the shutter
+    /// while it is held; a hold takes no photo, the line fades, and it follows the mode. Nothing
+    /// is written over the viewfinder otherwise.
+    func testHoldingTheShutterSaysWhatTheNextCaptureSigns() {
         launch([])
-        // It shows as the screen opens too, but that can fade before the test gets to look:
-        // change mode and back to bring it up.
-        XCTAssertTrue(app.buttons["VIDEO"].waitForExistence(timeout: 10))
-        app.buttons["VIDEO"].tap()
-        app.buttons["PHOTO"].tap()
+        let shutter = app.buttons["Take photo"]
+        XCTAssertTrue(shutter.waitForExistence(timeout: 10))
+        let spoken = shutter.value as? String ?? ""
+        XCTAssertTrue(spoken.hasPrefix("RAW, 24 millimetres"), spoken)
+        XCTAssertTrue(spoken.hasSuffix("timestamp"), spoken)
+        XCTAssertFalse(readout(containing: "location off").exists, "a line is written over the viewfinder without a hold")
+
+        shutter.press(forDuration: 1.2)
         let line = readout(containing: "location off")
-        XCTAssertTrue(line.waitForExistence(timeout: 5), "no readout above the shutter")
+        XCTAssertTrue(line.waitForExistence(timeout: 3), "holding the shutter showed nothing")
         XCTAssertTrue(line.label.hasPrefix("RAW, 24 millimetres"), line.label)
         XCTAssertTrue(line.label.hasSuffix("timestamp"), line.label)
         snap("readout")
         // It sits above the shutter, clear of it.
-        XCTAssertLessThanOrEqual(line.frame.maxY, app.buttons["Take photo"].frame.minY, "the readout overlaps the shutter")
-        XCTAssertTrue(eventually(timeout: 4) { !line.exists }, "the readout didn't fade")
+        XCTAssertLessThanOrEqual(line.frame.maxY, shutter.frame.minY, "the line overlaps the shutter")
+        XCTAssertTrue(eventually(timeout: 5) { !line.exists }, "the line didn't fade")
+        // The hold took no photo: nothing went to be signed.
+        XCTAssertFalse(eventually(timeout: 2) { self.libraryButton.label.contains("signing") }, "holding the shutter took a photo")
 
         app.buttons["VIDEO"].tap()
-        XCTAssertTrue(readout(containing: "fps").waitForExistence(timeout: 5), "switching to video didn't say what it records")
+        let record = app.buttons["Record"]
+        XCTAssertTrue(record.waitForExistence(timeout: 5))
+        XCTAssertTrue(eventually { (record.value as? String ?? "").contains("fps") }, "video doesn't say what it records")
+        record.press(forDuration: 1.2)
+        XCTAssertTrue(readout(containing: "fps").waitForExistence(timeout: 3), "holding the video shutter showed nothing")
+        XCTAssertFalse(app.buttons["Stop"].exists, "holding the shutter started a recording")
         app.buttons["PHOTO"].tap()
-        XCTAssertTrue(readout(containing: "RAW").waitForExistence(timeout: 5))
+        XCTAssertTrue(eventually { (shutter.value as? String ?? "").contains("RAW") })
     }
 
-    /// Touching a manual control says what it does. (`-JackdawReadoutHold` keeps the line up
-    /// longer than the 2 s a person gets: opening the panel animates, and the test can't look
-    /// until it settles.)
-    func testReadoutSaysWhatAControlDoes() {
-        launch(["-JackdawReadoutHold"])
-        let manual = app.buttons["Manual controls"]
-        XCTAssertTrue(manual.waitForExistence(timeout: 10))
-        manual.tap()
-        XCTAssertTrue(readout(containing: "signed with each capture").waitForExistence(timeout: 5), "the manual tool didn't say what it does")
-        app.buttons["Shutter speed"].tap()
-        XCTAssertTrue(readout(containing: "how long the sensor gathers light").waitForExistence(timeout: 5))
+    /// The control tips live in the walkthrough now: its capture step teaches the shutter hold
+    /// and, to someone who knows cameras, the manual controls. The hold it teaches works there.
+    func testWalkthroughTeachesTheControls() {
+        launch(["-JackdawShowIntro"])
+        let start = app.buttons["Start"]
+        XCTAssertTrue(start.waitForExistence(timeout: 10))
+        start.tap()
+        let knows = app.buttons["I know cameras"]
+        XCTAssertTrue(knows.waitForExistence(timeout: 5))
+        knows.tap()
+        let tip = readout(containing: "Touch and hold the shutter")
+        XCTAssertTrue(tip.waitForExistence(timeout: 5), "the capture step doesn't teach the hold")
+        XCTAssertTrue(tip.label.contains("MANUAL"), tip.label)
+        snap("walkthrough-tip")
+        app.buttons["Take photo"].press(forDuration: 1.2)
+        XCTAssertTrue(readout(containing: "location off").waitForExistence(timeout: 3), "the hold the walkthrough teaches showed nothing")
+        XCTAssertTrue(app.buttons["Skip"].exists, "the hold moved the walkthrough on, as if a photo were taken")
     }
 
     // MARK: First run

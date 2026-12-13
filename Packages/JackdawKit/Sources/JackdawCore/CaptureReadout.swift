@@ -1,8 +1,8 @@
 import Foundation
 
-/// The line above the shutter: what the next capture will sign, in the order a photographer
-/// reads a camera's top display ("RAW · 24 mm · location on · timestamp"), or briefly what a
-/// control just touched does.
+/// What the next capture will sign, in the order a photographer reads a camera's top display
+/// ("RAW · 24 mm · location on · timestamp"): the shutter's VoiceOver value, and shown above
+/// the shutter while it is held. Also what each manual control does, for VoiceOver.
 public enum CaptureReadout {
     /// Whether the next capture will carry a place, said as plainly as the location tag does.
     public enum Location: Equatable, Sendable {
@@ -61,7 +61,7 @@ public enum CaptureReadout {
         return old != new
     }
 
-    /// What a control does, for the moment it is touched. Keys are the manual controls'
+    /// What a control does, for its VoiceOver hint. Keys are the manual controls'
     /// identifiers, and "manual" for the panel itself.
     public static func hint(forControl key: String) -> String? {
         switch key {

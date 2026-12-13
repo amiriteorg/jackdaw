@@ -100,7 +100,8 @@ struct ManualPanel: View {
         .opacity(available(control) ? 1 : 0.4)
         .accessibilityLabel(control.name)
         .accessibilityValue("\(spokenValue(control)), \(manual ? "set by hand" : "automatic")")
-        .accessibilityHint(available(control) ? "" : "Shutter and ISO are both set by hand: there is no automatic exposure to adjust")
+        .accessibilityHint(available(control) ? CaptureReadout.spoken(CaptureReadout.hint(forControl: control.rawValue) ?? "")
+                           : "Shutter and ISO are both set by hand: there is no automatic exposure to adjust")
         .accessibilityShowsLargeContentViewer { Text("\(control.caption) \(value(control))") }
     }
 

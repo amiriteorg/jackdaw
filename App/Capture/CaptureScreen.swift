@@ -586,7 +586,8 @@ struct CaptureScreen: View {
             HStack {
                 leftSlot.frame(width: 64, height: 64)
                 Spacer()
-                ShutterButton(mode: mode, recording: busy || timer.isRunning, locked: busy && recordLocked, action: shutter)
+                Shutter(camera: camera, location: location, mode: mode, recording: busy || timer.isRunning,
+                        locked: busy && recordLocked, action: shutter)
                     .highPriorityGesture(lockSwipe, including: busy && !recordLocked ? .all : .subviews)
                     .accessibilityActions {
                         if busy && !recordLocked { Button("Lock recording", action: lockRecording) }
@@ -595,15 +596,6 @@ struct CaptureScreen: View {
                 rightSlot.frame(width: 64, height: 64)
             }
             .padding(.horizontal, 26)
-            // One line in the gap above the shutter row: what the next capture signs, or what
-            // a control just touched does. Not while recording, and never in discreet mode.
-            .overlay(alignment: .top) {
-                if !busy, !discreet {
-                    ShutterReadout(camera: camera, location: location, mode: mode,
-                                   control: showManual ? (manualControl?.rawValue ?? "manual") : nil)
-                        .visualEffect { content, proxy in content.offset(y: -proxy.size.height - 1) }
-                }
-            }
         }
         .animation(.easeOut(duration: 0.2), value: underCameraControl)
         .padding(.bottom, 20)
@@ -629,7 +621,8 @@ struct CaptureScreen: View {
             RoundTool(symbol: "eye.slash.fill", label: "Discreet mode", caption: "DARK", orientation: orientation) { setDiscreet(true) }
         } else if mode != .audio, !busy, camera.state == .ready {
             RoundTool(symbol: "dial.medium", label: "Manual controls", caption: "MANUAL",
-                      on: showManual || !camera.manual.isEmpty, orientation: orientation) {
+                      on: showManual || !camera.manual.isEmpty,
+                      hint: CaptureReadout.spoken(CaptureReadout.hint(forControl: "manual") ?? ""), orientation: orientation) {
                 withAnimation(.snappy(duration: 0.28)) {
                     showManual.toggle()
                     if !showManual { manualControl = nil }
@@ -1483,52 +1476,14 @@ private struct ModePicker: View {
     }
 }
 
-private struct ShutterButton: View {
-    let mode: CaptureMode
-    let recording: Bool
-    /// The recording is locked: the shutter doesn't stop it, the Stop control above does.
-    var locked = false
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            ZStack {
-                // The icon's pale ringed eye: a glass ring, the pale eye, a dark iris ring and
-                // the pupil. Video and audio have a red pupil; recording, it becomes stop.
-                Circle().strokeBorder(Theme.eye, lineWidth: 4).frame(width: 80, height: 80)
-                    .glass(Circle())
-                Circle().fill(Theme.eye).frame(width: 64, height: 64)
-                    .overlay(Circle().strokeBorder(Theme.onPale.opacity(0.22), lineWidth: 1.5).padding(13))
-                if recording {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.live).frame(width: 28, height: 28)
-                        .overlay { if locked { Image(systemName: "lock.fill").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.onPale) } }
-                } else if mode == .photo {
-                    Circle().fill(Theme.onPale).frame(width: 14, height: 14)
-                } else {
-                    Circle().fill(Theme.live).frame(width: 30, height: 30)
-                }
-            }
-            .animation(.snappy(duration: 0.25), value: recording)
-            .contentShape(Circle())
-        }
-        .buttonStyle(ShutterPress())
-        .accessibilityLabel(recording ? (locked ? "Recording locked" : "Stop") : mode == .photo ? "Take photo" : "Record")
-        .accessibilityHint(locked ? "Use Stop recording to end it" : "")
-    }
-
-    private struct ShutterPress: ButtonStyle {
-        func makeBody(configuration: Configuration) -> some View {
-            configuration.label.scaleEffect(configuration.isPressed ? 0.94 : 1)
-        }
-    }
-}
-
 private struct RoundTool: View {
     let symbol: String
     let label: String
     let caption: String
     /// Pale when what it opens is on.
     var on = false
+    /// What it does, for VoiceOver.
+    var hint = ""
     /// The icon and caption turn with the phone; the glass behind them doesn't (animating a
     /// turn of Liquid Glass makes it balloon mid-turn).
     let orientation: DeviceOrientation
@@ -1546,6 +1501,7 @@ private struct RoundTool: View {
             .modifier(RoundBacking(on: on))
         }
         .accessibilityLabel(label)
+        .accessibilityHint(hint)
         .accessibilityAddTraits(on ? .isSelected : [])
         .accessibilityShowsLargeContentViewer {
             Image(systemName: symbol)
