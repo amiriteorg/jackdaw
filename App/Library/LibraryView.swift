@@ -122,42 +122,45 @@ struct LibraryView: View {
                         Button("Done") { dismiss() }
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        // Verify sits with the tools, so the bar keeps room for its title.
-                        VerifyMenuItems(importing: $verifyFromFiles, showPhotos: $verifyFromPhotos)
-                        Button { showConnections = true } label: {
-                            Label("Connections", systemImage: "point.3.connected.trianglepath.dotted")
-                        }
-                        Button { showTools = true } label: {
-                            Label("Pocket tools", systemImage: "wrench.and.screwdriver")
-                        }
-                        // Field tools: open straight on Pocket tools' stack.
-                        Section {
-                            Button { FieldTools.shared.open([.walkthroughs]); showTools = true } label: {
-                                Label("Walkthroughs", systemImage: "checklist")
+                // While selecting, the tools step aside, so the count has room.
+                if !editMode.isEditing {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Menu {
+                            // Verify sits with the tools, so the bar keeps room for its title.
+                            VerifyMenuItems(importing: $verifyFromFiles, showPhotos: $verifyFromPhotos)
+                            Button { showConnections = true } label: {
+                                Label("Connections", systemImage: "point.3.connected.trianglepath.dotted")
                             }
-                            Button { FieldTools.shared.open([.soundLevel]); showTools = true } label: {
-                                Label("Sound level", systemImage: "waveform.badge.magnifyingglass")
+                            Button { showTools = true } label: {
+                                Label("Pocket tools", systemImage: "wrench.and.screwdriver")
                             }
-                        }
-                        Button { tool = .timeline } label: {
-                            Label("Timeline", systemImage: "calendar.day.timeline.leading")
-                        }
-                        Button {
-                            tool = .report(items: visible, scope: ProofReportScope.library(folder: folder, kind: filter.kind,
-                                                                                           starredOnly: starredOnly, query: query))
+                            // Field tools: open straight on Pocket tools' stack.
+                            Section {
+                                Button { FieldTools.shared.open([.walkthroughs]); showTools = true } label: {
+                                    Label("Walkthroughs", systemImage: "checklist")
+                                }
+                                Button { FieldTools.shared.open([.soundLevel]); showTools = true } label: {
+                                    Label("Sound level", systemImage: "waveform.badge.magnifyingglass")
+                                }
+                            }
+                            Button { tool = .timeline } label: {
+                                Label("Timeline", systemImage: "calendar.day.timeline.leading")
+                            }
+                            Button {
+                                tool = .report(items: visible, scope: ProofReportScope.library(folder: folder, kind: filter.kind,
+                                                                                               starredOnly: starredOnly, query: query))
+                            } label: {
+                                Label("Proof report (PDF)", systemImage: "doc.text.magnifyingglass")
+                            }
+                            .disabled(visible.isEmpty)
+                            Button { beWitness = true } label: {
+                                Label("Be a witness", systemImage: "person.2.wave.2")
+                            }
                         } label: {
-                            Label("Proof report (PDF)", systemImage: "doc.text.magnifyingglass")
+                            Image(systemName: "point.3.connected.trianglepath.dotted")
                         }
-                        .disabled(visible.isEmpty)
-                        Button { beWitness = true } label: {
-                            Label("Be a witness", systemImage: "person.2.wave.2")
-                        }
-                    } label: {
-                        Image(systemName: "point.3.connected.trianglepath.dotted")
+                        .accessibilityLabel("Case tools")
                     }
-                    .accessibilityLabel("Case tools")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showGrid.toggle() } label: { Image(systemName: showGrid ? "list.bullet" : "square.grid.3x3") }
