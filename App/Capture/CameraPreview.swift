@@ -54,9 +54,24 @@ struct CameraPreview: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
+    /// One preview layer for the session's life. Attaching a session to a new preview layer
+    /// makes AVFoundation rebuild and restart the capture graph synchronously on the main
+    /// thread (seen in a trace: `_buildAndRunGraph` under `setSession:` in makeUIView), which
+    /// stalled every return from the dictaphone. The view is reused instead, with its
+    /// gestures bound to the new coordinator.
+    @MainActor private static var reusable: PreviewView?
+
     func makeUIView(context: Context) -> PreviewView {
-        let view = PreviewView()
-        view.previewLayer.session = session
+        let view: PreviewView
+        if let cached = Self.reusable, cached.previewLayer.session === session {
+            cached.removeFromSuperview()
+            cached.gestureRecognizers?.forEach(cached.removeGestureRecognizer)
+            view = cached
+        } else {
+            view = PreviewView()
+            view.previewLayer.session = session
+            Self.reusable = view
+        }
         view.previewLayer.videoGravity = .resizeAspect
         view.backgroundColor = .black
         let coordinator = context.coordinator
