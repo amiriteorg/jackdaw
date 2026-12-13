@@ -146,7 +146,8 @@ final class JackdawUITests: XCTestCase {
         app.terminate()
         app.launchArguments = ["-JackdawUITestReset", "-JackdawFakeCamera"]
         app.launch()
-        let manual = app.buttons["Manual controls"]
+        // Shown dimmed until the camera is ready; tapped once it is.
+        let manual = app.buttons.matching(NSPredicate(format: "label == 'Manual controls' AND enabled == true")).firstMatch
         XCTAssertTrue(manual.waitForExistence(timeout: 10), "no manual controls button")
         manual.tap()
         let chip = app.buttons["Shutter speed"]
@@ -180,7 +181,7 @@ final class JackdawUITests: XCTestCase {
         app.terminate()
         app.launchArguments = ["-JackdawUITestReset", "-JackdawFakeCamera"]
         app.launch()
-        XCTAssertTrue(app.buttons["Manual controls"].waitForExistence(timeout: 10), "the camera didn't come up")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == 'Manual controls' AND enabled == true")).firstMatch.waitForExistence(timeout: 10), "the camera didn't come up")
         let point = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.35))
         point.tap()
         let box = app.descendants(matching: .any)["Focus point"]

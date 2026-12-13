@@ -37,14 +37,13 @@ struct ReceivedFile: Transferable {
     }
 }
 
-/// "Verify a file" menu: from Files or from Photos. Photos hands over the original bytes
+/// Where a file to verify comes from: Files or Photos. Photos hands over the original bytes
 /// (`.current` encoding), not a transcoded copy that would have lost its credentials.
-struct VerifyMenu: View {
-    @Binding var target: URL?
-    @State private var importing = false
-    @State private var photo: PhotosPickerItem?
-    @State private var showPhotos = false
-    @State private var error: String?
+/// The two items sit inside another menu (the library's Review menu); the pickers they open
+/// hang off the screen itself, through `verifySources`, since a menu item can't present.
+struct VerifyMenuItems: View {
+    @Binding var importing: Bool
+    @Binding var showPhotos: Bool
 
     var body: some View {
         Menu {
@@ -53,26 +52,45 @@ struct VerifyMenu: View {
         } label: {
             Label("Verify a file", systemImage: "checkmark.shield")
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.item]) { result in
-            switch result {
-            case .success(let url):
-                do { target = try ReceivedFile(copying: url).url } catch { self.error = error.localizedDescription }
-            case .failure(let failure):
-                error = failure.localizedDescription
+    }
+}
+
+extension View {
+    /// The Files and Photos pickers for `VerifyMenuItems`; the chosen file lands in `target`.
+    func verifySources(importing: Binding<Bool>, showPhotos: Binding<Bool>, target: Binding<URL?>) -> some View {
+        modifier(VerifySources(importing: importing, showPhotos: showPhotos, target: target))
+    }
+}
+
+private struct VerifySources: ViewModifier {
+    @Binding var importing: Bool
+    @Binding var showPhotos: Bool
+    @Binding var target: URL?
+    @State private var photo: PhotosPickerItem?
+    @State private var error: String?
+
+    func body(content: Content) -> some View {
+        content
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.item]) { result in
+                switch result {
+                case .success(let url):
+                    do { target = try ReceivedFile(copying: url).url } catch { self.error = error.localizedDescription }
+                case .failure(let failure):
+                    error = failure.localizedDescription
+                }
             }
-        }
-        .photosPicker(isPresented: $showPhotos, selection: $photo, matching: .any(of: [.images, .videos]),
-                      preferredItemEncoding: .current)
-        .onChange(of: photo) { _, item in
-            guard let item else { return }
-            Task {
-                do { target = try await item.loadTransferable(type: ReceivedFile.self)?.url }
-                catch { self.error = error.localizedDescription }
-                photo = nil
+            .photosPicker(isPresented: $showPhotos, selection: $photo, matching: .any(of: [.images, .videos]),
+                          preferredItemEncoding: .current)
+            .onChange(of: photo) { _, item in
+                guard let item else { return }
+                Task {
+                    do { target = try await item.loadTransferable(type: ReceivedFile.self)?.url }
+                    catch { self.error = error.localizedDescription }
+                    photo = nil
+                }
             }
-        }
-        .alert("Could not open the file", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: { Text(error ?? "") }
+            .alert("Could not open the file", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: { Text(error ?? "") }
     }
 }

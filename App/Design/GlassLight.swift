@@ -57,7 +57,7 @@ final class GlassLight {
             reading = nil
             smoother = Level.Smoother(weight: 0.18)
             if tilt != .level {
-                withAnimation(.easeOut(duration: 0.4)) { tilt = .level }
+                withMotion(.exit) { tilt = .level }
             }
         }
     }

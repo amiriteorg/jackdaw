@@ -321,7 +321,7 @@ struct GalleryView: View {
     private func topBar(_ item: EvidenceItem) -> some View {
         VStack(spacing: 10) {
             HStack {
-                CircleButton(symbol: "xmark", label: "Close") { closeViewer() }
+                IconButton(symbol: "xmark", label: "Close") { closeViewer() }
                 Spacer()
                 VStack(spacing: 3) {
                     Theme.clockText(Theme.clockTime(item.createdAt), size: 20).foregroundStyle(Theme.primary)
@@ -329,7 +329,7 @@ struct GalleryView: View {
                         .font(Theme.mono(.caption2)).foregroundStyle(Theme.secondary)
                 }
                 Spacer()
-                CircleButton(symbol: "info", label: "Details") { showInfo = true }
+                IconButton(symbol: "info", label: "Details") { showInfo = true }
             }
             HStack(spacing: 6) {
                 Button { showInfo = true } label: {
@@ -924,21 +924,6 @@ struct MarkerChips: View {
                 .accessibilityHint("Jumps there")
             }
         }
-    }
-}
-
-struct CircleButton: View {
-    let symbol: String
-    let label: String
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.primary)
-                .frame(width: 44, height: 44)
-                .glass(Circle(), interactive: true)
-        }
-        .accessibilityLabel(label)
     }
 }
 

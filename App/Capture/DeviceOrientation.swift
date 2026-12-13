@@ -85,9 +85,20 @@ final class DeviceOrientation {
 }
 
 extension View {
-    /// Keeps an icon upright as the phone turns.
+    /// Keeps an icon upright as the phone turns: a turn with Motion.media, or with Reduce
+    /// Motion simply the new way up.
     func upright(_ orientation: DeviceOrientation) -> some View {
-        rotationEffect(orientation.iconAngle)
-            .animation(.spring(duration: 0.35), value: orientation.orientation)
+        modifier(Upright(angle: orientation.iconAngle))
+    }
+}
+
+private struct Upright: ViewModifier {
+    let angle: Angle
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .rotationEffect(angle)
+            .animation(reduceMotion ? nil : Theme.Motion.media.animation, value: angle)
     }
 }

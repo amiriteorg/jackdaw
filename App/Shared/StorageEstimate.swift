@@ -18,6 +18,17 @@ enum StorageEstimate {
 
     static func bytesPerPhoto(raw: Bool) -> Double { raw ? 75_000_000 : 6_000_000 }
 
+    /// `label`, only while space is running low: fewer than 100 photos, ten minutes of video or
+    /// an hour of audio. The capture screen shows storage only then.
+    @MainActor static func lowLabel(mode: CaptureMode, raw: Bool, video: VideoFormat) -> String? {
+        guard let free = freeBytes() else { return nil }
+        let usable = Double(max(0, free - 500_000_000))
+        let low = mode == .photo
+            ? usable / bytesPerPhoto(raw: raw) < 100
+            : usable / bytesPerSecond(mode: mode, video: video) < (mode == .video ? 600 : 3600)
+        return low ? label(mode: mode, raw: raw, video: video) : nil
+    }
+
     /// "≈ 2h 10m", "≈ 840 photos", or "low" when under a minute or ten photos.
     @MainActor static func label(mode: CaptureMode, raw: Bool, video: VideoFormat) -> String? {
         guard let free = freeBytes() else { return nil }

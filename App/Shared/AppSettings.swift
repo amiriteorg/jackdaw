@@ -33,6 +33,9 @@ final class AppSettings {
     static let frameRates = [24, 25, 30]
     /// Show an active recording in the Dynamic Island and on the Lock Screen.
     var liveActivity: Bool { didSet { defaults.set(liveActivity, forKey: "liveActivity") } }
+    /// A thin red edge round the screen while recording. Off: the red clock and the red stop
+    /// square already say it is recording.
+    var recordingEdge: Bool { didSet { defaults.set(recordingEdge, forKey: "recordingEdge") } }
     /// The volume buttons work as the shutter (also with gloves, and when the screen is dark).
     var volumeShutter: Bool { didSet { defaults.set(volumeShutter, forKey: "volumeShutter") } }
     /// Keep the last 10 seconds in memory while the dictaphone is open, and start recordings
@@ -95,6 +98,7 @@ final class AppSettings {
         appleLog = defaults.object(forKey: "appleLog") as? Bool ?? false
         videoFrameRate = (defaults.object(forKey: "videoFrameRate") as? Int).flatMap { Self.frameRates.contains($0) ? $0 : nil } ?? 30
         liveActivity = defaults.object(forKey: "liveActivity") as? Bool ?? true
+        recordingEdge = defaults.bool(forKey: "recordingEdge")
         volumeShutter = defaults.object(forKey: "volumeShutter") as? Bool ?? true
         recordLocation = defaults.object(forKey: "recordLocation") as? Bool ?? false
         recordSensors = defaults.object(forKey: "recordSensors") as? Bool ?? false

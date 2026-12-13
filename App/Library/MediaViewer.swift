@@ -190,7 +190,7 @@ struct Transport: View {
                     // Balances the speed menu on the right, so play sits in the middle.
                     Color.clear.frame(width: 44, height: 44).accessibilityHidden(true)
                 }
-                button("gobackward.10", "Back 10 seconds") { model.skip(-10) }
+                button("gobackward.15", "Back 15 seconds") { model.skip(-15) }
                 Button { model.toggle() } label: {
                     Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: 22, weight: .semibold))
@@ -200,7 +200,7 @@ struct Transport: View {
                         .overlay(Circle().strokeBorder(.white.opacity(0.5), lineWidth: 1))
                 }
                 .accessibilityLabel(model.isPlaying ? "Pause" : "Play")
-                button("goforward.10", "Forward 10 seconds") { model.skip(10) }
+                button("goforward.15", "Forward 15 seconds") { model.skip(15) }
                 if video {
                     button("forward.frame.fill", "Next frame") { model.step(1) }
                 } else {
@@ -261,7 +261,7 @@ struct ZoomablePhoto: View {
         ZoomableImage(url: url)
             .ignoresSafeArea()
             .overlay(alignment: .topTrailing) {
-                CircleButton(symbol: "xmark", label: "Close") { dismiss() }.padding(16)
+                IconButton(symbol: "xmark", label: "Close") { dismiss() }.padding(16)
             }
             .statusBarHidden()
             .preferredColorScheme(.dark)

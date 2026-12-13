@@ -1,60 +1,42 @@
 import JackdawKit
 import SwiftUI
 
-/// Above the shutter while recording: a hint that a swipe up from the shutter locks the
-/// recording, and once locked, the separate Stop control that alone ends it. The shutter, a
-/// volume button or the Camera Control can't end a locked recording, so a touch in a
-/// pocket or a stray thumb doesn't.
-struct RecordLockBar: View {
+/// In the mode picker's place while recording: how to lock the recording (a swipe up from the
+/// shutter), and once locked, that it is. Locked, the shutter is the one stop control; the
+/// volume buttons and the Camera Control can't end it, so a press in a pocket doesn't. For
+/// the eye only: the shutter's own VoiceOver label, value and action carry the same.
+struct RecordLockHint: View {
     let locked: Bool
     /// How far the swipe from the shutter has come, 0…1.
     let progress: Double
     let orientation: DeviceOrientation
-    let stop: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
             if locked {
-                Button(action: stop) {
-                    HStack(spacing: 8) {
-                        RoundedRectangle(cornerRadius: 3, style: .continuous).fill(Theme.live).frame(width: 12, height: 12)
-                        Text("Stop").font(.subheadline.weight(.semibold))
-                    }
-                    .foregroundStyle(Theme.primary)
+                Chip("Locked", symbol: "lock.fill", mono: false).face
                     .upright(orientation)
-                    .padding(.horizontal, 22)
-                    .frame(minHeight: 44)
-                    .glass(Capsule(), interactive: true)
-                    .contentShape(Capsule())
-                }
-                .accessibilityLabel("Stop recording")
-                .accessibilityHint("The recording is locked. This ends it.")
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.85)))
+                    .transition(.pop)
             } else {
-                // The shutter's own VoiceOver action locks; this is for the eye only.
-                VStack(spacing: 1) {
-                    Image(systemName: "chevron.up").font(.system(size: 10, weight: .bold))
-                    Image(systemName: progress >= 1 ? "lock.fill" : "lock.open.fill").font(.system(size: 13, weight: .semibold))
-                }
-                .foregroundStyle(progress > 0 ? Theme.primary : Theme.secondary)
-                .upright(orientation)
-                .frame(width: 36, height: 36)
-                .glass(Circle())
-                // The hint rides up with the thumb; with Reduce Motion it brightens in place.
-                .offset(y: reduceMotion ? 0 : -10 * progress)
-                .accessibilityHidden(true)
+                Chip("Swipe up to lock", symbol: progress >= 1 ? "lock.fill" : "chevron.up",
+                     tone: progress > 0 ? .neutral : .quiet, mono: false).face
+                    .upright(orientation)
+                    // The hint rides up with the thumb; with Reduce Motion it brightens in place.
+                    .offset(y: reduceMotion ? 0 : -8 * progress)
+                    .transition(.opacity)
             }
         }
         .frame(height: 44)
-        .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: locked)
+        .motion(.control, value: locked)
+        .accessibilityHidden(true)
     }
 }
 
-/// A thin red ring around the screen's edge while recording: red means recording. Not in
-/// discreet mode, where nothing may show. Fades in, or with Reduce Motion simply appears.
+/// A thin red edge around the screen while recording, when chosen in Settings (off by
+/// default: the red clock and the red stop square already say it). Never in discreet mode.
+/// Fades in, or with Reduce Motion simply appears.
 struct RecordingRing: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var shown = false
 
     var body: some View {
@@ -64,7 +46,7 @@ struct RecordingRing: View {
             .allowsHitTesting(false)
             .accessibilityHidden(true)
             .onAppear {
-                if reduceMotion { shown = true } else { withAnimation(.easeOut(duration: 0.25)) { shown = true } }
+                withMotion(.exit) { shown = true }
             }
     }
 

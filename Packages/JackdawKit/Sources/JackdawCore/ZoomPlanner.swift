@@ -171,4 +171,13 @@ public struct ZoomDial: Equatable, Sendable {
     public func dragged(from start: Double, by distance: Double) -> Double {
         zoom(at: position(of: start) + distance)
     }
+
+    /// A drag that comes within `reach` doublings of a lens's stop rests on the stop, as a
+    /// detent: the zoom a lens gives optically is easy to land on, and to feel.
+    public static func detent(_ zoom: Double, stops: [Double], reach: Double = 0.06) -> Double {
+        guard zoom > 0 else { return zoom }
+        let nearest = stops.filter { $0 > 0 }.min { abs(log2(zoom / $0)) < abs(log2(zoom / $1)) }
+        guard let nearest, abs(log2(zoom / nearest)) <= reach else { return zoom }
+        return nearest
+    }
 }

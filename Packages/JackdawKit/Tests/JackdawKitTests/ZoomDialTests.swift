@@ -34,4 +34,15 @@ struct ZoomDialTests {
         #expect(dial.dragged(from: 1, by: -10_000) == 0.5)
         #expect(dial.position(of: 99) == 320)
     }
+
+    @Test("A drag near a lens rests on it; between lenses it is left where it is")
+    func detents() {
+        let stops = [0.5, 1, 2, 4]
+        #expect(ZoomDial.detent(1.03, stops: stops) == 1)
+        #expect(ZoomDial.detent(0.97, stops: stops) == 1)
+        #expect(ZoomDial.detent(3.9, stops: stops) == 4)
+        #expect(ZoomDial.detent(1.4, stops: stops) == 1.4)
+        #expect(ZoomDial.detent(6, stops: stops) == 6)
+        #expect(ZoomDial.detent(1.2, stops: []) == 1.2)
+    }
 }

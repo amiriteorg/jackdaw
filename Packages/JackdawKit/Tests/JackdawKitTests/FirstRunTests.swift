@@ -36,6 +36,20 @@ struct FirstRunTests {
         #expect(FirstRun.line(.take, .new, cameraAvailable: false).contains("AUDIO"))
         #expect(FirstRun.line(.take, .new) != FirstRun.line(.take, .knowsCameras))
     }
+
+    @Test("The capture step teaches the shutter hold, and the manual controls to someone who knows cameras")
+    func tips() {
+        for experience in FirstRun.Experience.allCases {
+            let tip = FirstRun.tip(.take, experience) ?? ""
+            #expect(tip.contains("Touch and hold"), "\(experience)")
+            #expect(tip.filter { $0 == "." }.count <= 2, "\(tip)")
+            for step in [FirstRun.Step.ask, .sealing, .sealed, .check, .altered, .done] {
+                #expect(FirstRun.tip(step, experience) == nil)
+            }
+        }
+        #expect(FirstRun.tip(.take, .knowsCameras)?.contains("MANUAL") == true)
+        #expect(FirstRun.tip(.take, .new, cameraAvailable: false) == nil)
+    }
 }
 
 @Suite("Altered copy for the first run")

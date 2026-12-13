@@ -46,6 +46,7 @@ struct SettingsView: View {
                     Section {
                         Toggle("Show on Lock Screen", isOn: $settings.liveActivity)
                         Toggle("Dictaphone pre-roll", isOn: $settings.preRoll)
+                        Toggle("Red edge while recording", isOn: $settings.recordingEdge)
                     } header: {
                         Text("Recording")
                     } footer: {
