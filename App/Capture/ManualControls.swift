@@ -68,8 +68,10 @@ struct ManualPanel: View {
     private func falseColourChip(_ on: Binding<Bool>) -> some View {
         Button { on.wrappedValue.toggle() } label: {
             VStack(spacing: 1) {
-                Text("Colour")
+                Text("False colour")
                     .font(.system(size: 10, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                     .foregroundStyle(Theme.secondary)
                 Text(on.wrappedValue ? "On" : "Off")
                     .font(.system(size: 13, weight: .semibold, design: .monospaced))

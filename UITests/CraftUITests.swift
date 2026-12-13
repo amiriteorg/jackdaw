@@ -116,7 +116,7 @@ final class CraftUITests: XCTestCase {
         let manual = app.buttons["Manual controls"]
         XCTAssertTrue(manual.waitForExistence(timeout: 10))
         manual.tap()
-        XCTAssertTrue(readout(containing: "signed with the photo").waitForExistence(timeout: 5), "the manual tool didn't say what it does")
+        XCTAssertTrue(readout(containing: "signed with each capture").waitForExistence(timeout: 5), "the manual tool didn't say what it does")
         app.buttons["Shutter speed"].tap()
         XCTAssertTrue(readout(containing: "how long the sensor gathers light").waitForExistence(timeout: 5))
     }

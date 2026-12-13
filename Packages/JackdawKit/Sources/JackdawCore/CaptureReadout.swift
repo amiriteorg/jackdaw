@@ -65,7 +65,7 @@ public enum CaptureReadout {
     /// identifiers, and "manual" for the panel itself.
     public static func hint(forControl key: String) -> String? {
         switch key {
-        case "manual": "Manual · what you set by hand is signed with the photo"
+        case "manual": "Manual · what you set by hand is signed with each capture"
         case "focus": "Focus · where the lens is set"
         case "shutter": "Shutter · how long the sensor gathers light"
         case "iso": "ISO · how much the sensor's signal is amplified"

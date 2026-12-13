@@ -190,7 +190,7 @@ final class RecordingToolsUITests: XCTestCase {
 
     func testIntervalSeriesTakesItsPhotosEachSignedWithItsPlace() {
         launch(["-JackdawFakeCamera"])
-        chooseTimer("Intervalometer")
+        chooseTimer("Series")
         app.buttons["Timer"].tap()
         app.buttons["Every"].tap()
         app.buttons["2 s"].tap()
@@ -220,7 +220,7 @@ final class RecordingToolsUITests: XCTestCase {
 
     func testIntervalSeriesStopsWhenTheAppLeavesTheScreen() {
         launch(["-JackdawFakeCamera"])
-        chooseTimer("Intervalometer")
+        chooseTimer("Series")
         app.buttons["Take photo"].tap()
         XCTAssertTrue(app.buttons["Stop series"].waitForExistence(timeout: 3))
         XCUIDevice.shared.press(.home)

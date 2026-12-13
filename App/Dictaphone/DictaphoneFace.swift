@@ -138,7 +138,7 @@ struct DictaphoneFace: View {
             return recorder.channels == 2 ? "\(input) · stereo" : input
         }
         if recorder.isPreRolling { return "Pre-roll on · the last 10 s are kept in memory and start the recording" }
-        return stereo ? "Runs when locked · stereo where the microphones allow" : "Runs when locked"
+        return stereo ? "Keeps recording when the phone locks · stereo where the microphones allow" : "Keeps recording when the phone locks"
     }
 
     // MARK: - Markers
