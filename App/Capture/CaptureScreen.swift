@@ -69,59 +69,15 @@ struct CaptureScreen: View {
     }
     private var recordingStart: Date? { camera.recordingStarted ?? recorder.startedAt }
 
+    /// The HUD row at the top and the three tiers of controls at the bottom: fixed heights, so
+    /// nothing moves when what they hold changes. The tiers are the zoom stops or the manual
+    /// band (52), the mode picker (44) and the shutter row (80), 6 apart, 4 above the edge.
+    static let hudHeight: CGFloat = 44
+    static let controlsHeight: CGFloat = 52 + 6 + 44 + 6 + 80 + 4
+
     var body: some View {
-        ZStack {
-            Theme.ground.ignoresSafeArea()
-            loupe
-            if mode != .audio { LensSwitchCover(camera: camera) }
-            if model.settings.showGrid, mode != .audio, camera.state == .ready, !discreet {
-                HorizonLevel().ignoresSafeArea()
-            }
-            if let focus, mode != .audio { FocusIndicator(mark: focus, camera: camera) }
-            if stalled, mode != .audio, camera.state == .ready, !busy {
-                CameraStalled(reason: camera.interruption) { Task { await camera.recover() } }
-            }
-            if flash { Color.white.opacity(0.55).ignoresSafeArea().allowsHitTesting(false) }
-            VStack(spacing: 0) {
-                hud
-                // Recording tools: the timecode while video records.
-                if mode == .video, camera.recordingStarted != nil {
-                    HStack { TimecodeTag(rate: model.settings.videoFrameRate); Spacer() }
-                        .padding(.horizontal, 16)
-                }
-                if showManual, mode == .photo, !discreet {
-                    HStack { HistogramView(camera: camera); Spacer() }
-                        .padding(.horizontal, 16)
-                        .padding(.top, 4)
-                        .transition(.opacity)
-                }
-                if model.settings.showGrid, model.settings.recordSensors, mode != .audio, !discreet {
-                    // The overlay reads the providers itself, so a new fix or heading redraws
-                    // the overlay alone, not the whole capture screen.
-                    SolarOverlay(sensors: sensors, location: location, showSun: model.settings.recordLocation)
-                    .padding(.top, 2)
-                }
-                ViewfinderAidsBar(aids: aids, mode: mode, falseColour: falseColourShown, discreet: discreet)
-                Spacer()
-                if let toast {
-                    Text(toast)
-                        .font(.footnote.monospacedDigit().weight(.medium))
-                        .foregroundStyle(Theme.primary)
-                        .padding(.horizontal, 14).padding(.vertical, 8)
-                        .glass(Capsule())
-                        .transition(.opacity)
-                        .padding(.bottom, 10)
-                }
-                controls
-            }
-            if busy, !discreet { RecordingRing() }
-            if timer.isRunning, !discreet {
-                TimerOverlay(timer: timer, cancel: { timer.cancel() })
-                    .transition(.opacity)
-            }
-            // The hands-on first run, when it is running; never over discreet mode.
-            if !discreet { FirstRunCoach(cameraAvailable: camera.state == .ready, busy: busy) }
-            if discreet { DiscreetCover(since: recordingStart, onReveal: { setDiscreet(false) }) }
+        GeometryReader { proxy in
+            screen(in: proxy.size)
         }
         .statusBarHidden(discreet)
         .persistentSystemOverlays(discreet ? .hidden : .automatic)
@@ -242,6 +198,93 @@ struct CaptureScreen: View {
         }
     }
 
+    private func screen(in size: CGSize) -> some View {
+        ZStack {
+            Theme.ground.ignoresSafeArea()
+            stage(in: size)
+            if flash { Color.white.opacity(0.55).ignoresSafeArea().allowsHitTesting(false) }
+            VStack(spacing: 0) {
+                hud
+                // Recording tools: the timecode while video records.
+                if mode == .video, camera.recordingStarted != nil {
+                    HStack { TimecodeTag(rate: model.settings.videoFrameRate); Spacer() }
+                        .padding(.horizontal, 16)
+                }
+                if showManual, mode == .photo, !discreet {
+                    HStack { HistogramView(camera: camera); Spacer() }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 4)
+                        .transition(.opacity)
+                }
+                if model.settings.showGrid, model.settings.recordSensors, mode != .audio, !discreet {
+                    // The overlay reads the providers itself, so a new fix or heading redraws
+                    // the overlay alone, not the whole capture screen.
+                    SolarOverlay(sensors: sensors, location: location, showSun: model.settings.recordLocation)
+                    .padding(.top, 2)
+                }
+                ViewfinderAidsBar(aids: aids, mode: mode, falseColour: falseColourShown, discreet: discreet)
+                Spacer()
+                if let toast {
+                    Text(toast)
+                        .font(.footnote.monospacedDigit().weight(.medium))
+                        .foregroundStyle(Theme.primary)
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .glass(Capsule())
+                        .transition(.opacity)
+                        .padding(.bottom, 10)
+                }
+                controls
+            }
+            if busy, !discreet { RecordingRing() }
+            if timer.isRunning, !discreet {
+                TimerOverlay(timer: timer, cancel: { timer.cancel() })
+                    .transition(.opacity)
+            }
+            // The hands-on first run, when it is running; never over discreet mode.
+            if !discreet { FirstRunCoach(cameraAvailable: camera.state == .ready, busy: busy) }
+            if discreet { DiscreetCover(since: recordingStart, onReveal: { setDiscreet(false) }) }
+        }
+    }
+
+    /// The picture: the camera's frame where `CaptureLayout` puts it for the mode, or the
+    /// dictaphone's face in the room between the HUD and the controls. A mode change animates
+    /// the frame to its new shape and crossfades the faces (Motion.media; a crossfade with
+    /// Reduce Motion).
+    private func stage(in size: CGSize) -> some View {
+        let picture = mode == .video
+            ? CaptureLayout.centred(in: size, aspect: 16.0 / 9)
+            : CaptureLayout.photo(in: size, aspect: 4.0 / 3, top: Self.hudHeight, bottom: Self.controlsHeight)
+        let room = CGRect(x: 0, y: Self.hudHeight, width: size.width,
+                          height: max(size.height - Self.hudHeight - Self.controlsHeight, 0))
+        return ZStack {
+            if mode == .audio {
+                DictaphoneFace(recorder: recorder, markers: markers, stereo: model.settings.stereoAudio)
+                    .frame(width: room.width, height: room.height)
+                    .position(x: room.midX, y: room.midY)
+                    .transition(.fadeUp)
+            } else {
+                cameraStage
+                    .frame(width: picture.width, height: picture.height)
+                    .position(x: picture.midX, y: picture.midY)
+                    .transition(.opacity)
+            }
+        }
+        .motion(.media, value: mode)
+    }
+
+    /// The camera's picture and what sits on it, in the picture's own coordinates.
+    private var cameraStage: some View {
+        ZStack {
+            loupe
+            LensSwitchCover(camera: camera)
+            if model.settings.showGrid, camera.state == .ready, !discreet { HorizonLevel() }
+            if let focus { FocusIndicator(mark: focus, camera: camera) }
+            if stalled, camera.state == .ready, !busy {
+                CameraStalled(reason: camera.interruption) { Task { await camera.recover() } }
+            }
+        }
+    }
+
     /// Pre-roll listens only while the dictaphone is on screen, idle and in front. (A named
     /// property: inline, the condition was too much for the type checker in the body.)
     private var preRollWanted: Bool {
@@ -288,8 +331,8 @@ struct CaptureScreen: View {
                 viewfinder
                 #if DEBUG
                 // Letterboxed, as the real viewfinder shows the frame whole.
-                if CameraController.isFake, mode != .audio {
-                    FakeScene().aspectRatio(mode == .video ? 9.0 / 16 : 3.0 / 4, contentMode: .fit).allowsHitTesting(false)
+                if CameraController.isFake {
+                    FakeScene().allowsHitTesting(false)
                 }
                 #endif
                 if manualControl == .focus, showManual, mode == .photo { PeakingOverlay(camera: camera) }
@@ -337,39 +380,34 @@ struct CaptureScreen: View {
     }
 
     @ViewBuilder private var viewfinder: some View {
-        switch mode {
-        case .photo, .video:
-            switch camera.state {
-            case .ready, .idle:
-                CameraPreview(
-                    session: camera.session,
-                    showGrid: model.settings.showGrid,
-                    onFocus: { devicePoint, viewPoint, lock in
-                        camera.focus(at: devicePoint, lock: lock)
-                        focus = FocusMark(point: viewPoint, locked: lock)
-                        UIImpactFeedbackGenerator(style: lock ? .medium : .light).impactOccurred()
-                    },
-                    onExposureDrag: { delta in
-                        guard focus != nil else { return }
-                        // ±3 EV, as the EV dial and the Camera Control reach.
-                        camera.setExposureBias(min(max(camera.exposureBias + Float(delta / 120), -3), 3))
-                    },
-                    onPinch: { scale, ended in
-                        let start = pinchStart ?? camera.zoom
-                        pinchStart = ended ? nil : start
-                        if ended {
-                            Task { await camera.setZoom(start * scale, final: true, forVideo: mode == .video, video: model.settings.videoFormat) }
-                        } else {
-                            camera.pinch(to: start * scale)
-                        }
+        switch camera.state {
+        case .ready, .idle:
+            CameraPreview(
+                session: camera.session,
+                showGrid: model.settings.showGrid,
+                onFocus: { devicePoint, viewPoint, lock in
+                    camera.focus(at: devicePoint, lock: lock)
+                    focus = FocusMark(point: viewPoint, locked: lock)
+                    UIImpactFeedbackGenerator(style: lock ? .medium : .light).impactOccurred()
+                },
+                onExposureDrag: { delta in
+                    guard focus != nil else { return }
+                    // ±3 EV, as the EV dial and the Camera Control reach.
+                    camera.setExposureBias(min(max(camera.exposureBias + Float(delta / 120), -3), 3))
+                },
+                onPinch: { scale, ended in
+                    let start = pinchStart ?? camera.zoom
+                    pinchStart = ended ? nil : start
+                    if ended {
+                        Task { await camera.setZoom(start * scale, final: true, forVideo: mode == .video, video: model.settings.videoFormat) }
+                    } else {
+                        camera.pinch(to: start * scale)
                     }
-                )
-                .ignoresSafeArea(edges: .horizontal)
-            case .unavailable(let message):
-                Text(message).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(40)
-            }
-        case .audio:
-            DictaphoneFace(recorder: recorder, markers: markers, stereo: model.settings.stereoAudio)
+                }
+            )
+            .ignoresSafeArea(edges: .horizontal)
+        case .unavailable(let message):
+            Text(message).font(.callout).foregroundStyle(Theme.secondary).multilineTextAlignment(.center).padding(40)
         }
     }
 
@@ -418,7 +456,7 @@ struct CaptureScreen: View {
         // The settings button's 44 pt hit area insets its circle by 8 pt; without it
         // (while recording), the last tag needs the full 16 pt to mirror the leading edge.
         .padding(.trailing, busy ? 16 : 8)
-        .frame(height: 48)
+        .frame(height: Self.hudHeight)
     }
 
     private var rawActive: Bool { model.settings.photoFormat == .raw && camera.rawSupported }
@@ -517,7 +555,7 @@ struct CaptureScreen: View {
             // Something is set by hand: say so on the viewfinder, a tap opens the controls.
             if !camera.manual.isEmpty, !showManual {
                 Button {
-                    withAnimation(.snappy(duration: 0.28)) { showManual = true }
+                    withMotion(.panel) { showManual = true }
                 } label: {
                     QuickTag(HUDTag(ManualPanel.summary(camera), symbol: "dial.medium", tone: .accent))
                 }
@@ -549,40 +587,54 @@ struct CaptureScreen: View {
     /// aside so the two don't overlap; the shutter row stays.
     private var underCameraControl: Bool { camera.cameraControlFullscreen }
 
+    /// Three fixed tiers in the band below the photo (over the picture in video): the zoom
+    /// stops or the manual band, then the mode picker, then the shutter row. Each keeps its
+    /// height whatever it holds, so the mode picker never moves; no tier is text.
     private var controls: some View {
-        VStack(spacing: 14) {
-            // Manual controls: not while recording, so the settings signed with a recording
-            // are the ones it was made with.
-            if showManual, mode != .audio, !busy {
-                ManualPanel(camera: camera, selected: $manualControl, focusing: $focusing,
-                            falseColour: mode == .photo ? $aids.falseColour : nil)
-                    .padding(.horizontal, 12)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .opacity(underCameraControl ? 0 : 1)
+        VStack(spacing: 6) {
+            // (a) The zoom stops, or the manual band in their place. Manual controls not while
+            // recording, so the settings signed with a recording are the ones it was made with;
+            // zoom stays while video records: a pinch still zooms (on the same lens).
+            ZStack {
+                if showManual, mode != .audio, !busy {
+                    ManualPanel(camera: camera, selected: $manualControl, focusing: $focusing,
+                                falseColour: mode == .photo ? $aids.falseColour : nil)
+                        .padding(.horizontal, 12)
+                        .transition(.panel)
+                } else if mode != .audio, !camera.lenses.isEmpty, !recorder.isRecording {
+                    ZoomStops(camera: camera, orientation: orientation, select: { stop in
+                        Task { await camera.setZoom(stop, final: true, forVideo: mode == .video, video: model.settings.videoFormat) }
+                    }, scrub: { zoom, ended in
+                        if ended {
+                            Task { await camera.setZoom(zoom, final: true, forVideo: mode == .video, video: model.settings.videoFormat) }
+                        } else {
+                            camera.pinch(to: zoom)
+                        }
+                    })
+                    .transition(.panel)
+                }
             }
-            // Zoom stays visible while recording: a pinch still zooms (on the same lens).
-            if mode != .audio, !camera.lenses.isEmpty, !recorder.isRecording {
-                ZoomStops(camera: camera, orientation: orientation, select: { stop in
-                    Task { await camera.setZoom(stop, final: true, forVideo: mode == .video, video: model.settings.videoFormat) }
-                }, scrub: { zoom, ended in
-                    if ended {
-                        Task { await camera.setZoom(zoom, final: true, forVideo: mode == .video, video: model.settings.videoFormat) }
-                    } else {
-                        camera.pinch(to: zoom)
-                    }
-                })
-                .opacity(underCameraControl ? 0 : 1)
+            .frame(height: 52)
+            .opacity(underCameraControl ? 0 : 1)
+            // (b) The mode picker stays put: it dims while the manual band is open (a mode
+            // tapped then closes the band) or a timer runs. While recording, the lock hint.
+            ZStack {
+                if busy {
+                    RecordLockBar(locked: recordLocked, progress: lockProgress, orientation: orientation, stop: stopLockedRecording)
+                        .transition(.pop)
+                } else {
+                    ModePicker(mode: Binding(get: { router.mode }, set: { new in
+                        if showManual { showManual = false; manualControl = nil }
+                        router.mode = new
+                    }))
+                    .opacity(modePickerDimmed ? 0.35 : 1)
+                    .disabled(timer.isRunning)
+                    .transition(.opacity)
+                }
             }
-            // While the manual controls are open, they take the mode picker's place; the
-            // MANUAL tool closes them again.
-            if !busy, !timer.isRunning, !showManual {
-                ModePicker(mode: Binding(get: { router.mode }, set: { router.mode = $0 }))
-                    .opacity(underCameraControl ? 0 : 1)
-            }
-            // While recording, the lock hint and, once locked, the Stop control.
-            if busy {
-                RecordLockBar(locked: recordLocked, progress: lockProgress, orientation: orientation, stop: stopLockedRecording)
-            }
+            .frame(height: 44)
+            .opacity(underCameraControl ? 0 : 1)
+            // (c) The shutter row.
             HStack {
                 leftSlot.frame(width: 64, height: 64)
                 Spacer()
@@ -595,13 +647,26 @@ struct CaptureScreen: View {
                 Spacer()
                 rightSlot.frame(width: 64, height: 64)
             }
+            .frame(height: 80)
             .padding(.horizontal, 26)
         }
-        .animation(.easeOut(duration: 0.2), value: underCameraControl)
-        .padding(.bottom, 20)
-        .padding(.top, 14)
-        .background(LinearGradient(colors: [.black.opacity(0), .black.opacity(0.75), .black], startPoint: .top, endPoint: .bottom))
+        .motion(.panel, value: showManual)
+        .motion(.panel, value: busy)
+        .motion(.control, value: underCameraControl)
+        .padding(.bottom, 4)
+        .frame(height: Self.controlsHeight, alignment: .bottom)
+        // Video runs under the controls: a scrim keeps them legible. Below a photo the band
+        // is the ground already.
+        .background {
+            LinearGradient(colors: [.black.opacity(0), .black.opacity(0.7)], startPoint: .top, endPoint: .bottom)
+                .padding(.top, -24)
+                .ignoresSafeArea(edges: .bottom)
+                .opacity(mode == .video ? 1 : 0)
+                .allowsHitTesting(false)
+        }
     }
+
+    private var modePickerDimmed: Bool { (showManual && mode != .audio) || timer.isRunning }
 
     @ViewBuilder private var leftSlot: some View {
         if busy && mode != .photo {
@@ -623,7 +688,7 @@ struct CaptureScreen: View {
             RoundTool(symbol: "dial.medium", label: "Manual controls", caption: "MANUAL",
                       on: showManual || !camera.manual.isEmpty,
                       hint: CaptureReadout.spoken(CaptureReadout.hint(forControl: "manual") ?? ""), orientation: orientation) {
-                withAnimation(.snappy(duration: 0.28)) {
+                withMotion(.panel) {
                     showManual.toggle()
                     if !showManual { manualControl = nil }
                 }
@@ -1262,34 +1327,24 @@ private struct ZoomStops: View {
         let stops = ZoomPlanner.stops(lenses.map(\.zoomLens))
         // The stop in use: the largest at or below the zoom.
         let active = stops.last { $0 <= zoom * 1.002 } ?? stops.first
-        VStack(spacing: 2) {
-            HStack(spacing: 10) {
-                ForEach(stops, id: \.self) { stop in
-                    let on = stop == active
-                    Button { select(stop) } label: {
-                        Text(on ? ZoomPlanner.label(zoom) + "×" : ZoomPlanner.label(stop))
-                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(on ? Theme.onPale : Theme.primary)
-                            .fixedSize()
-                            // Only the label turns: animating a turn of Liquid Glass makes it
-                            // balloon mid-turn.
-                            .upright(orientation)
-                            .frame(width: 40, height: 40)
-                            .modifier(StopBacking(on: on))
-                            .frame(width: 44, height: 44)
-                    }
-                    .accessibilityLabel(Self.describe(stop, lenses: lenses))
-                    .accessibilityValue(on ? "Zoom \(ZoomPlanner.label(zoom))×, \(FocalLength.label(millimetres))" : "")
-                    .accessibilityAddTraits(on ? .isSelected : [])
+        HStack(spacing: 10) {
+            ForEach(stops, id: \.self) { stop in
+                let on = stop == active
+                Button { select(stop) } label: {
+                    Text(on ? ZoomPlanner.label(zoom) + "×" : ZoomPlanner.label(stop))
+                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(on ? Theme.onPale : Theme.primary)
+                        .fixedSize()
+                        // Only the label turns: animating a turn of Liquid Glass makes it
+                        // balloon mid-turn.
+                        .upright(orientation)
+                        .frame(width: 40, height: 40)
+                        .modifier(StopBacking(on: on))
+                        .frame(width: 44, height: 44)
                 }
-            }
-            // The focal length photographers compare lenses by, for the framing now.
-            if millimetres > 0 {
-                Text(FocalLength.label(millimetres))
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundStyle(Theme.secondary)
-                    .contentTransition(.numericText())
-                    .accessibilityHidden(true)
+                .accessibilityLabel(Self.describe(stop, lenses: lenses))
+                .accessibilityValue(on ? "Zoom \(ZoomPlanner.label(zoom))×, \(FocalLength.label(millimetres))" : "")
+                .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
         // While dragging, the stops give way to the dial. The buttons stay, unseen, so the
