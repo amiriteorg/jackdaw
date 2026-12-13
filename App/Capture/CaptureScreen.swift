@@ -389,7 +389,8 @@ struct CaptureScreen: View {
         let open = showManual && mode != .audio && scenePhase == .active && !showLibrary && !showSettings
         return ManualWants(analysis: .init(histogram: open && mode == .photo, peaking: open && mode == .photo && manualControl == .focus,
                                            zebras: open && zebrasWanted,
-                                           falseColour: open && falseColourShown, frameTap: aids.wantsFrame && mode == .photo),
+                                           falseColour: falseColourShown && scenePhase == .active && !showLibrary && !showSettings,
+                                           frameTap: aids.wantsFrame && mode == .photo),
                            live: open)
     }
 
@@ -614,8 +615,7 @@ struct CaptureScreen: View {
             // zoom stays while video records: a pinch still zooms (on the same lens).
             ZStack {
                 if showManual, mode != .audio, !busy {
-                    ManualPanel(camera: camera, selected: $manualControl, focusing: $focusing,
-                                falseColour: mode == .photo ? $aids.falseColour : nil)
+                    ManualPanel(camera: camera, selected: $manualControl, focusing: $focusing)
                         .padding(.horizontal, 12)
                         .transition(.panel)
                 } else if mode != .audio, !camera.lenses.isEmpty, !recorder.isRecording {
@@ -1621,9 +1621,9 @@ private struct FakeScene: View {
 // MARK: - Viewfinder aids
 
 extension CaptureScreen {
-    /// False colour is on and can be read: photo mode with the manual controls open, and
-    /// not while the focus dial is (peaking is amber too, and owns the picture then).
+    /// False colour is on (the photo format menu) and can be read: photo mode, and not while
+    /// the focus dial is open (peaking is amber too, and owns the picture then).
     fileprivate var falseColourShown: Bool {
-        aids.falseColour && showManual && mode == .photo && manualControl != .focus && !discreet
+        aids.falseColour && mode == .photo && !(showManual && manualControl == .focus) && !discreet
     }
 }

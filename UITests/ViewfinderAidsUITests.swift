@@ -1,7 +1,8 @@
 import XCTest
 
 /// The capture screen's framing and exposure aids, on the stand-in camera
-/// (`-JackdawFakeCamera`): frame guides, false colour, and re-taking an earlier view.
+/// (`-JackdawFakeCamera`): frame guides, false colour (from the format menu), and re-taking
+/// an earlier view.
 /// The lens-smudge check needs real camera frames and is not covered here.
 final class ViewfinderAidsUITests: XCTestCase {
     var app: XCUIApplication!
@@ -80,35 +81,42 @@ final class ViewfinderAidsUITests: XCTestCase {
         XCTAssertTrue(eventually { !self.guide.exists }, "None still draws a guide")
     }
 
-    /// False colour is off until switched on in the manual controls, shows its legend, gives
-    /// way to peaking while the focus dial is open, and switches off again.
-    func testFalseColourFromTheManualControls() {
+    /// False colour is off until switched on in the photo format menu, beside the frame guide;
+    /// it shows its legend, gives way to focus peaking while the focus dial is open, and video
+    /// (which has no frame analysis) doesn't offer it.
+    func testFalseColourFromTheFormatMenu() {
         launch()
         let legend = app.otherElements["False colour"]
-        XCTAssertFalse(legend.exists)
-        app.buttons["Manual controls"].tap()
-        let toggle = app.switches["False colour"]
-        XCTAssertTrue(toggle.waitForExistence(timeout: 5), "no false colour switch in the manual controls")
-        XCTAssertEqual(toggle.value as? String, "Off")
         XCTAssertFalse(legend.exists, "false colour is on by default")
+        XCTAssertFalse(app.buttons["False colour"].exists, "false colour is still in the viewfinder's controls")
+        formatMenu.tap()
+        let toggle = app.buttons["False colour"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5), "no false colour in the format menu")
         toggle.tap()
-        XCTAssertTrue(eventually { (toggle.value as? String) == "On" })
         XCTAssertTrue(legend.waitForExistence(timeout: 5), "no legend")
         snap("false-colour")
 
+        // The manual controls don't offer it any more; the focus dial still owns the picture.
+        app.buttons["Manual controls"].tap()
+        XCTAssertTrue(app.buttons["Shutter speed"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["False colour"].exists, "false colour is still a chip in the manual controls")
         app.buttons["Focus"].tap()
         XCTAssertTrue(eventually { !legend.exists }, "false colour stayed over focus peaking")
         app.buttons["All controls"].tap()
         XCTAssertTrue(legend.waitForExistence(timeout: 5), "false colour didn't come back after focusing")
+        app.buttons["Manual controls"].tap()
+
+        formatMenu.tap()
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
         toggle.tap()
         XCTAssertTrue(eventually { !legend.exists }, "false colour didn't switch off")
 
-        // Video has no frame analysis: no switch there.
-        app.buttons["Manual controls"].tap()
+        // Video has no frame analysis: no false colour in its menu.
         app.buttons["VIDEO"].tap()
-        app.buttons["Manual controls"].tap()
-        XCTAssertTrue(app.buttons["Shutter speed"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.switches["False colour"].exists, "false colour offered in video")
+        XCTAssertTrue(eventually { (self.formatMenu.label).hasPrefix("Video format") })
+        formatMenu.tap()
+        XCTAssertTrue(app.buttons["Frame guide"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["False colour"].exists, "false colour offered in video")
     }
 
     func openSeededLibrary() {

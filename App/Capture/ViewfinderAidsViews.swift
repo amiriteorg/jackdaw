@@ -275,6 +275,11 @@ struct ViewfinderAidsMenu: View {
             ForEach(FrameGuide.allCases) { Text($0.label).tag($0) }
         }
         .pickerStyle(.menu)
+        // Photo only: video has no frame analysis.
+        if mode == .photo {
+            Toggle("False colour", systemImage: "circle.lefthalf.filled",
+                   isOn: Binding(get: { aids.falseColour }, set: { aids.falseColour = $0 }))
+        }
         Button(aids.retake == nil ? "Re-take a view…" : "Re-take another view…", systemImage: "square.on.square", action: pickRetake)
     }
 }

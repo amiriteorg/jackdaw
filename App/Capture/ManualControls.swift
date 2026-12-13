@@ -2,8 +2,10 @@ import JackdawCore
 import SwiftUI
 
 /// The camera's manual controls: focus, shutter, ISO, white balance and exposure
-/// compensation, each a chip that opens a dial. What is set by hand reads bright; what the
-/// camera chooses reads dim, live, so the photographer always sees the exposure.
+/// compensation, each a chip that opens a dial. Every chip shows the value in use, live: set by
+/// hand it reads Frost; chosen by the camera it reads Steel after a dim "A", the same on every
+/// control. A dial takes the strip's place in the same band: the chip it came from at the left
+/// with the value large, the scale with its index in the middle, AUTO at the right.
 struct ManualPanel: View {
     enum Control: String, CaseIterable, Identifiable {
         case focus, shutter, iso, whiteBalance, bias
@@ -32,8 +34,9 @@ struct ManualPanel: View {
     @Binding var selected: Control?
     /// The focus dial is moving: the viewfinder magnifies while it does.
     @Binding var focusing: Bool
-    /// False colour on the viewfinder (ViewfinderAids.swift); nil where it isn't offered.
-    var falseColour: Binding<Bool>?
+
+    /// The width of the dial's two ends, the same so its index sits in the middle.
+    static let dialEnd: CGFloat = 76
 
     /// One band at a time: the strip of chips, or the open dial in its place.
     var body: some View {
@@ -41,21 +44,19 @@ struct ManualPanel: View {
             if let selected, let readout = camera.readout {
                 HStack(spacing: 4) {
                     Button { self.selected = nil } label: {
-                        chipFace(selected, on: true).frame(width: 78)
+                        chipFace(selected, on: true).frame(width: Self.dialEnd)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("All controls")
                     .accessibilityHint("Closes the \(selected.name.lowercased()) dial")
                     dial(for: selected, readout: readout)
                 }
-                // A plain crossfade: fading and scaling both faces at once smeared them.
-                .transition(.opacity)
+                .transition(Self.faceChange)
             } else {
                 HStack(spacing: 2) {
                     ForEach(Control.allCases) { chip($0) }
-                    if let falseColour { falseColourChip(falseColour) }
                 }
-                .transition(.opacity)
+                .transition(Self.faceChange)
             }
         }
         .padding(4)
@@ -63,33 +64,14 @@ struct ManualPanel: View {
         .motion(.control, value: selected)
     }
 
-    // MARK: Chips
-
-    /// A switch, not a dial: false colour on or off. On reads like a value set by hand.
-    private func falseColourChip(_ on: Binding<Bool>) -> some View {
-        Button { on.wrappedValue.toggle() } label: {
-            VStack(spacing: 1) {
-                Text("False colour")
-                    .font(.system(size: 10, weight: .semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .foregroundStyle(Theme.secondary)
-                Text(on.wrappedValue ? "On" : "Off")
-                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(on.wrappedValue ? Theme.primary : Theme.secondary)
-            }
-            .frame(minHeight: 44)
-            .padding(.horizontal, 4)
-            .frame(maxWidth: .infinity)
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("False colour")
-        .accessibilityValue(on.wrappedValue ? "On" : "Off")
-        .accessibilityAddTraits(.isToggle)
-        .accessibilityHint("Colours the picture by brightness: red clipped, amber near clipping, green mid grey")
-        .accessibilityShowsLargeContentViewer { Text("False colour \(on.wrappedValue ? "on" : "off")") }
+    /// Strip and dial never show together: the face going fades out quickly, then the one
+    /// coming fades in (both faces fading at once smeared them into a double image).
+    private static var faceChange: AnyTransition {
+        .asymmetric(insertion: .opacity.animation(Theme.Motion.control.resolved(reduceMotion: Theme.Motion.reduceMotion).delay(0.07)),
+                    removal: .opacity.animation(.easeOut(duration: 0.07)))
     }
+
+    // MARK: Chips
 
     private func chip(_ control: Control) -> some View {
         let manual = isManual(control)
@@ -106,28 +88,33 @@ struct ManualPanel: View {
         .accessibilityShowsLargeContentViewer { Text("\(control.caption) \(value(control))") }
     }
 
+    /// A caption over the value. In the strip the value is the HUD's value size; leading an
+    /// open dial it is larger, as the one reading that matters while the dial turns.
     private func chipFace(_ control: Control, on: Bool) -> some View {
-        VStack(spacing: 1) {
+        VStack(spacing: 0) {
             Text(control.caption)
-                .font(.system(size: 10, weight: .semibold))
+                .font(Theme.TypeScale.hudCaption)
                 .foregroundStyle(on ? Theme.onPale.opacity(0.7) : Theme.secondary)
             valueText(control, on: on)
-                .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                .font(.system(size: on ? 17 : 15, weight: .semibold, design: .monospaced))
+                .monospacedDigit()
+                .contentTransition(.numericText())
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
         }
         .frame(minHeight: 44)
-        .padding(.horizontal, 4)
+        .padding(.horizontal, Theme.Space.xs)
         .background { if on { Capsule().fill(Theme.eye) } }
         .contentShape(Capsule())
     }
 
-    /// Hand-set values plain; what the camera chooses marked "A", dimmer.
+    /// Hand-set values plain; what the camera chooses marked "A", dimmer, on every control but
+    /// compensation (which has no automatic value: zero is the camera's own).
     private func valueText(_ control: Control, on: Bool) -> Text {
         let manual = isManual(control)
         let color = on ? Theme.onPale : manual ? Theme.primary : Theme.secondary
         let value = Text(value(control)).foregroundStyle(color)
-        guard !manual, control == .shutter || control == .iso else { return value }
+        guard !manual, control != .bias else { return value }
         return Text("A ").foregroundStyle(on ? Theme.onPale.opacity(0.55) : Theme.tertiary) + value
     }
 
@@ -159,14 +146,14 @@ struct ManualPanel: View {
         switch control {
         case .focus:
             if let p = camera.manual.lensPosition { return Self.focusLabel(p) }
-            return "AF"
+            return r.map { Self.focusLabel($0.lensPosition) } ?? "–"
         case .shutter:
             return r.map { ManualExposure.shutterLabel($0.duration) } ?? "–"
         case .iso:
             return r.map { ManualExposure.isoLabel($0.iso) } ?? "–"
         case .whiteBalance:
             if let k = camera.manual.kelvin { return ManualExposure.kelvinLabel(k) }
-            return "AWB"
+            return r.map { ManualExposure.kelvinLabel($0.kelvin) } ?? "–"
         case .bias:
             return camera.exposureBias == 0 ? "±0" : String(format: "%+.1f", camera.exposureBias)
         }
@@ -174,8 +161,8 @@ struct ManualPanel: View {
 
     private func spokenValue(_ control: Control) -> String {
         switch control {
-        case .focus: camera.manual.lensPosition == nil ? "autofocus" : value(control)
-        case .whiteBalance: camera.manual.kelvin == nil ? "automatic white balance" : value(control)
+        case .focus: camera.manual.lensPosition == nil ? "autofocus, \(value(control))" : value(control)
+        case .whiteBalance: camera.manual.kelvin == nil ? "automatic white balance, \(value(control))" : value(control)
         default: value(control)
         }
     }
@@ -208,7 +195,6 @@ struct ManualPanel: View {
             ScaleDial(name: control.name, values: steps,
                       current: Double(camera.manual.lensPosition ?? readout.lensPosition),
                       isAuto: camera.manual.lensPosition == nil,
-                      autoTitle: "AF",
                       label: { Self.focusLabel(Float($0)) },
                       major: { Int(($0 * 100).rounded()) % 10 == 0 },
                       ends: ("camera.macro", "mountain.2"),
@@ -234,7 +220,6 @@ struct ManualPanel: View {
             ScaleDial(name: control.name, values: ManualExposure.kelvinValues,
                       current: camera.manual.kelvin ?? readout.kelvin,
                       isAuto: camera.manual.kelvin == nil,
-                      autoTitle: "AWB",
                       label: ManualExposure.kelvinLabel,
                       major: { Int($0) % 1000 == 0 },
                       ends: ("lightbulb", "cloud.sun"),
@@ -255,7 +240,9 @@ struct ManualPanel: View {
 
 /// A scale of stops that scrolls under a fixed index, with the system's own momentum and a
 /// click at every stop a finger moves it past. The value under the index is applied as it
-/// passes; while automatic, the dial follows the camera. AUTO hands the setting back.
+/// passes (the chip leading the dial shows it large); while automatic, the dial follows the
+/// camera. AUTO hands the setting back. Crisp 1 pt ticks, the major ones labelled, under a
+/// 2 pt index in the dial's middle.
 struct ScaleDial: View {
     let name: String
     let values: [Double]
@@ -282,12 +269,7 @@ struct ScaleDial: View {
             if let ends {
                 Image(systemName: ends.0).font(.system(size: 12)).foregroundStyle(Theme.secondary).accessibilityHidden(true)
             }
-            VStack(spacing: 2) {
-                Text(readoutText)
-                    .font(.system(size: 15, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(isAuto ? Theme.secondary : Theme.primary)
-                    .contentTransition(.numericText())
-                    .frame(height: 18)
+            VStack(spacing: 0) {
                 GeometryReader { proxy in
                     ZStack {
                         ScrollView(.horizontal, showsIndicators: false) {
@@ -308,13 +290,14 @@ struct ScaleDial: View {
                         .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.15),
                                                      .init(color: .black, location: 0.85), .init(color: .clear, location: 1)],
                                              startPoint: .leading, endPoint: .trailing))
-                        // The index.
-                        Capsule().fill(Theme.eye).frame(width: 2, height: 20)
+                        // The index, in the middle of the dial (its two ends are the same width).
+                        Capsule().fill(Theme.eye).frame(width: 2, height: 24)
                             .frame(maxHeight: .infinity, alignment: .top)
+                            .padding(.top, 2)
                             .allowsHitTesting(false)
                     }
                 }
-                .frame(height: 34)
+                .frame(height: 44)
             }
             // The ticks run far past the visible dial; their union would make the dial's
             // accessibility frame wider than the screen. One element laid exactly over what
@@ -341,10 +324,9 @@ struct ScaleDial: View {
                 Theme.Haptic.selection.play()
             } label: {
                 Text(autoTitle)
-                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .font(Theme.TypeScale.hudTag)
                     .foregroundStyle(isAuto ? Theme.onPale : Theme.primary)
-                    .padding(.horizontal, 8)
-                    .frame(minWidth: 44, minHeight: 44)
+                    .frame(width: ManualPanel.dialEnd, height: 44)
                     .background { if isAuto { Capsule().fill(Theme.eye) } }
                     .contentShape(Capsule())
             }
@@ -370,20 +352,17 @@ struct ScaleDial: View {
         isAuto ? current : position.map { values[$0] } ?? current
     }
 
-    private var readoutText: String {
-        isAuto && autoTitle == "AUTO" ? "A \(label(current))" : label(shownValue)
-    }
-
     /// A tick, labelled at a major stop. Labels give way under the index, where the readout
     /// above already shows the value, and fade before the dial's ends cut them.
     private func tick(_ index: Int, width: CGFloat) -> some View {
         let big = major(values[index])
-        return VStack(spacing: 2) {
+        return VStack(spacing: Theme.Space.xs) {
             Rectangle()
                 .fill(big ? Theme.primary : Theme.tertiary)
-                .frame(width: 1, height: big ? 14 : 8)
+                .frame(width: 1, height: big ? 16 : 9)
+                .frame(height: 16, alignment: .top)
             Text(big ? label(values[index]) : " ")
-                .font(.system(size: 9, weight: .medium, design: .monospaced))
+                .font(.system(size: 10, weight: .medium, design: .monospaced))
                 .foregroundStyle(Theme.secondary)
                 .fixedSize()
                 .frame(width: Self.pitch)
@@ -393,7 +372,8 @@ struct ScaleDial: View {
                     return content.opacity(min(max((fromIndex - 14) / 14, 0), 1) * min(max((fromEnd - 16) / 16, 0), 1))
                 }
         }
-        .frame(height: 34, alignment: .top)
+        .padding(.top, 6)
+        .frame(height: 44, alignment: .top)
     }
 }
 
