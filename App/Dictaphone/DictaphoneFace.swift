@@ -1,16 +1,17 @@
 import JackdawKit
 import SwiftUI
 
-/// The dictaphone's face. Idle: the glass orb, the clock at zero and one quiet line. While
-/// recording the orb steps back and the clock and the scrolling waveform (with the markers on
-/// it) are the whole face. Everything else waits one tap away: one line names the input and
-/// opens the markers to name them, and the live transcript, when on, is one line that opens.
+/// The dictaphone's face: the clock, the input under it and one quiet line. The clock holds
+/// one place and one size, idle or recording, so the number never jumps; idle it reads 00:00
+/// in Dim Steel over a flat line (a quiet level while pre-roll listens), and recording it is
+/// Frost over the scrolling waveform with the markers on it. Everything else waits one tap
+/// away: one line names the input and opens the markers to name them, and the live
+/// transcript, when on, is one line that opens.
 struct DictaphoneFace: View {
     let recorder: AudioRecorder
     let markers: [TimeInterval]
     /// Stereo is chosen for the next recording (Settings, or the format tag's menu).
     let stereo: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The marker being named, and the name being typed.
     @State private var naming: Int?
     @State private var draft = ""
@@ -19,24 +20,29 @@ struct DictaphoneFace: View {
     @State private var transcriptOpen = false
 
     var body: some View {
+        GeometryReader { proxy in
+            face
+                // The clock's place: the same whatever opens under it.
+                .padding(.top, proxy.size.height * 0.14)
+                .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
+        }
+    }
+
+    private var face: some View {
         VStack(spacing: 20) {
-            Spacer(minLength: 8)
-            if !recorder.isRecording {
-                // The waves run the width of the screen; the glass sits in the middle. They move
-                // with the input only while pre-roll listens: otherwise the microphone is off.
-                VoiceOrb(level: recorder.level, active: recorder.isPreRolling)
-                    .frame(maxWidth: .infinity)
-                    .frame(minHeight: 90, maxHeight: 260)
-                    .layoutPriority(-1)
-                    .transition(.opacity)
-            }
             clock
-            if recorder.isRecording {
-                LiveWaveform(recorder: recorder, markers: markers)
-                    .frame(height: 88)
-                    .padding(.horizontal, 24)
-                    .transition(.opacity)
+            ZStack {
+                if recorder.isRecording {
+                    LiveWaveform(recorder: recorder, markers: markers)
+                        .transition(.opacity)
+                } else {
+                    // The microphone is off unless pre-roll listens: then a quiet level.
+                    QuietLevel(level: recorder.isPreRolling ? recorder.level : 0)
+                        .transition(.opacity)
+                }
             }
+            .frame(height: 88)
+            .padding(.horizontal, 24)
             VStack(spacing: 6) {
                 details
                 if recorder.isRecording, let live = recorder.liveTranscriber {
@@ -45,11 +51,10 @@ struct DictaphoneFace: View {
                 }
             }
             if showMarkers, recorder.isRecording, !markers.isEmpty { markerList }
-            Spacer(minLength: 8)
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: recorder.isRecording)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: showMarkers)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: transcriptOpen)
+        .motion(.media, value: recorder.isRecording)
+        .motion(.panel, value: showMarkers)
+        .motion(.panel, value: transcriptOpen)
         // One thing open at a time; nothing stays open into the next recording.
         .onChange(of: showMarkers) { _, open in if open { transcriptOpen = false } }
         .onChange(of: transcriptOpen) { _, open in if open { showMarkers = false } }
@@ -78,7 +83,7 @@ struct DictaphoneFace: View {
                     .accessibilityValue(CaptureScreen.spoken(context.date.timeIntervalSince(start)))
             }
         } else {
-            Theme.clockText("00:00", size: 56)
+            Theme.clockText("00:00", size: 64)
                 .foregroundStyle(Theme.tertiary)
         }
     }
@@ -159,7 +164,7 @@ struct DictaphoneFace: View {
             .scrollBounceBehavior(.basedOnSize)
             .onAppear { proxy.scrollTo(markers.count - 1, anchor: .bottom) }
             .onChange(of: markers.count) { _, count in
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { proxy.scrollTo(count - 1, anchor: .bottom) }
+                withMotion(.panel) { proxy.scrollTo(count - 1, anchor: .bottom) }
             }
         }
         .padding(.horizontal, 24)
@@ -188,6 +193,27 @@ struct DictaphoneFace: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Marker \(index + 1) at \(CaptureScreen.spoken(time))" + (name.map { ", \($0)" } ?? ""))
         .accessibilityHint("Names this marker")
+    }
+}
+
+/// The idle input: the waveform's flat line, and while pre-roll listens, the level as a short
+/// line spreading from the middle. Nothing moves when the microphone is off.
+private struct QuietLevel: View {
+    let level: Float
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack {
+                Rectangle().fill(Theme.hairline).frame(height: 1)
+                Capsule()
+                    .fill(Theme.secondary)
+                    .frame(width: proxy.size.width * CGFloat(min(max(level, 0), 1)), height: 2)
+                    .opacity(level > 0.02 ? 1 : 0)
+                    .motion(.feedback, value: level)
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+        }
+        .accessibilityHidden(true)
     }
 }
 
