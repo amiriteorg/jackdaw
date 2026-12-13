@@ -52,33 +52,34 @@ final class RecordingToolsUITests: XCTestCase {
 
     // MARK: Record lock
 
-    func testSwipeUpLocksARecordingAndOnlyStopEndsIt() {
+    /// A swipe up from the shutter locks the recording. Locked, the shutter is its one stop
+    /// control (the volume buttons and the Camera Control can't end it, which the Simulator
+    /// can't press): no second Stop appears, the lock survives discreet mode, and the shutter
+    /// ends it.
+    func testSwipeUpLocksARecordingAndTheShutterIsItsOneStop() {
         launch()
         app.buttons["AUDIO"].tap()
         app.buttons["Record"].tap()
         app.tap()  // lets the interruption monitor answer the microphone prompt
         let shutter = app.buttons["Stop"]
         XCTAssertTrue(shutter.waitForExistence(timeout: 10), "recording did not start")
-        XCTAssertFalse(app.buttons["Stop recording"].exists, "unlocked, there is no separate Stop")
+        let stop = app.buttons["Stop recording"]
+        XCTAssertFalse(stop.exists, "unlocked, the shutter is a plain Stop")
 
         // A sideways drag (towards Mark) doesn't lock.
         shutter.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             .press(forDuration: 0.05, thenDragTo: shutter.coordinate(withNormalizedOffset: CGVector(dx: -1.5, dy: 0.3)))
-        XCTAssertFalse(app.buttons["Recording locked"].waitForExistence(timeout: 1), "a sideways drag locked")
+        XCTAssertFalse(stop.waitForExistence(timeout: 1), "a sideways drag locked")
         XCTAssertTrue(shutter.exists, "a sideways drag ended the recording")
 
         swipeUp(from: shutter)
-        let locked = app.buttons["Recording locked"]
-        XCTAssertTrue(locked.waitForExistence(timeout: 3), "the swipe didn't lock the recording")
-        let stop = app.buttons["Stop recording"]
-        XCTAssertTrue(stop.exists, "no Stop control once locked")
+        XCTAssertTrue(stop.waitForExistence(timeout: 3), "the swipe didn't lock the recording")
+        XCTAssertEqual(stop.value as? String, "Locked")
         XCTAssertGreaterThanOrEqual(stop.frame.height, 44)
+        // One stop control: the shutter, nothing beside it.
+        let stops = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Stop'"))
+        XCTAssertEqual(stops.count, 1, "more than one stop control once locked")
         snap("recording-locked")
-
-        // The shutter no longer ends it.
-        locked.tap()
-        XCTAssertFalse(app.buttons["Record"].waitForExistence(timeout: 1.5), "a tap on the shutter ended a locked recording")
-        XCTAssertTrue(locked.exists)
 
         // Still locked after discreet mode and back.
         app.buttons["Discreet mode"].tap()
@@ -86,10 +87,11 @@ final class RecordingToolsUITests: XCTestCase {
         XCTAssertTrue(cover.waitForExistence(timeout: 3))
         snap("discreet-locked")
         cover.doubleTap()
-        XCTAssertTrue(locked.waitForExistence(timeout: 3), "the lock didn't survive discreet mode")
+        XCTAssertTrue(stop.waitForExistence(timeout: 3), "the lock didn't survive discreet mode")
+        XCTAssertEqual(stop.value as? String, "Locked")
 
         stop.tap()
-        XCTAssertTrue(app.buttons["Record"].waitForExistence(timeout: 10), "Stop didn't end the recording")
+        XCTAssertTrue(app.buttons["Record"].waitForExistence(timeout: 10), "the shutter didn't end the locked recording")
         XCTAssertFalse(stop.exists)
         libraryButton.tap()
         XCTAssertTrue(signedRows.firstMatch.waitForExistence(timeout: 20), "the locked recording wasn't signed")
@@ -102,7 +104,7 @@ final class RecordingToolsUITests: XCTestCase {
         app.tap()
         let shutter = app.buttons["Stop"]
         XCTAssertTrue(shutter.waitForExistence(timeout: 10))
-        snap("recording-ring")
+        snap("recording")
         shutter.tap()
         XCTAssertTrue(app.buttons["Record"].waitForExistence(timeout: 10), "the shutter didn't stop an unlocked recording")
     }

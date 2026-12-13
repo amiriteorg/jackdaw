@@ -114,7 +114,8 @@ struct Shutter: View {
 struct ShutterButton: View {
     let mode: CaptureMode
     let recording: Bool
-    /// The recording is locked: the shutter doesn't stop it, the Stop control above does.
+    /// The recording is locked: the shutter is its one stop control (the volume buttons and
+    /// the Camera Control can't end it).
     var locked = false
     /// What the next capture signs, for VoiceOver; nil while recording.
     var spoken: String?
@@ -130,7 +131,6 @@ struct ShutterButton: View {
                     .overlay(Circle().strokeBorder(Theme.onPale.opacity(0.22), lineWidth: 1.5).padding(13))
                 if recording {
                     RoundedRectangle(cornerRadius: Theme.Radius.stop, style: .continuous).fill(Theme.live).frame(width: 28, height: 28)
-                        .overlay { if locked { Image(systemName: "lock.fill").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.onPale) } }
                 } else if mode == .photo {
                     Circle().fill(Theme.onPale).frame(width: 14, height: 14)
                 } else {
@@ -141,9 +141,9 @@ struct ShutterButton: View {
             .contentShape(Circle())
         }
         .buttonStyle(ShutterPress(pressed: pressed))
-        .accessibilityLabel(recording ? (locked ? "Recording locked" : "Stop") : mode == .photo ? "Take photo" : "Record")
-        .accessibilityValue(spoken ?? "")
-        .accessibilityHint(locked ? "Use Stop recording to end it" : recording ? "" : "Touch and hold to see what it signs")
+        .accessibilityLabel(recording ? (locked ? "Stop recording" : "Stop") : mode == .photo ? "Take photo" : "Record")
+        .accessibilityValue(locked ? "Locked" : spoken ?? "")
+        .accessibilityHint(recording ? "" : "Touch and hold to see what it signs")
     }
 
     private struct ShutterPress: ButtonStyle {

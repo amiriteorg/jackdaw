@@ -230,7 +230,7 @@ struct CaptureScreen: View {
                 }
                 controls
             }
-            if busy, !discreet { RecordingRing() }
+            if busy, !discreet, model.settings.recordingEdge { RecordingRing() }
             if timer.isRunning, !discreet {
                 TimerOverlay(timer: timer, cancel: { timer.cancel() })
                     .transition(.opacity)
@@ -616,7 +616,7 @@ struct CaptureScreen: View {
             // tapped then closes the band) or a timer runs. While recording, the lock hint.
             ZStack {
                 if busy {
-                    RecordLockBar(locked: recordLocked, progress: lockProgress, orientation: orientation, stop: stopLockedRecording)
+                    RecordLockHint(locked: recordLocked, progress: lockProgress, orientation: orientation)
                         .transition(.pop)
                 } else {
                     ModePicker(mode: Binding(get: { router.mode }, set: { new in
@@ -635,7 +635,7 @@ struct CaptureScreen: View {
                 leftSlot.frame(width: 64, height: 64)
                 Spacer()
                 Shutter(camera: camera, location: location, mode: mode, recording: busy || timer.isRunning,
-                        locked: busy && recordLocked, action: shutter)
+                        locked: busy && recordLocked, action: shutterTapped)
                     .highPriorityGesture(lockSwipe, including: busy && !recordLocked ? .all : .subviews)
                     .accessibilityActions {
                         if busy && !recordLocked { Button("Lock recording", action: lockRecording) }
@@ -724,11 +724,18 @@ struct CaptureScreen: View {
         }
     }
 
+    /// The on-screen shutter: the one stop control of a locked recording.
+    private func shutterTapped() {
+        if busy, recordLocked { stopLockedRecording(); return }
+        shutter()
+    }
+
+    /// The shutter, a volume button or the Camera Control.
     private func shutter() {
-        // A locked recording ends only from its Stop control: the shutter, a volume button
-        // or the Camera Control can't end it by accident. In discreet mode, without a word.
+        // A locked recording ends only from the on-screen shutter: a volume button or the
+        // Camera Control can't end it by accident. In discreet mode, without a word.
         if busy, recordLocked {
-            if !discreet { show(toast: "Recording locked · tap Stop to end it") }
+            if !discreet { show(toast: "Recording locked · tap the shutter to stop") }
             return
         }
         // A running self-timer or series: the shutter stops it.
@@ -758,8 +765,8 @@ struct CaptureScreen: View {
         // No haptic or announcement in discreet mode (it can't be locked from there now,
         // but nothing there may give the phone away).
         guard !discreet else { return }
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        AccessibilityNotification.Announcement("Recording locked. Use Stop recording to end it.").post()
+        Theme.Haptic.success.play()
+        AccessibilityNotification.Announcement("Recording locked. Only the shutter stops it.").post()
     }
 
     private func stopLockedRecording() {
