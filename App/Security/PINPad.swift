@@ -18,8 +18,9 @@ struct PINPad: View {
         NavigationStack {
             VStack(spacing: 28) {
                 Spacer()
-                Image(systemName: "lock.fill").font(.system(size: 34)).foregroundStyle(.secondary)
-                Text(title).font(.headline)
+                Image(systemName: "lock.fill").font(.largeTitle).foregroundStyle(Theme.secondary)
+                    .accessibilityHidden(true)
+                Text(title).font(.headline).foregroundStyle(Theme.primary)
                 HStack(spacing: 14) {
                     ForEach(0..<max(4, pin.count), id: \.self) { index in
                         Circle()
@@ -43,12 +44,13 @@ struct PINPad: View {
                     let until = retryAt()
                     VStack(spacing: 12) {
                         Button(checking ? "Checking…" : "Unlock") { submit() }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(PillButtonStyle())
+                            .frame(maxWidth: 240)
                             .disabled(pin.count < 4 || checking || until != nil)
                         if let until {
                             Text("Too many wrong PINs. Try again in \(Self.remaining(until.timeIntervalSince(context.date))).")
                                 .font(.footnote)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Theme.secondary)
                                 .multilineTextAlignment(.center)
                                 .padding(.horizontal, 32)
                         }
@@ -58,11 +60,13 @@ struct PINPad: View {
                 Spacer()
             }
             .frame(maxWidth: .infinity)
+            .background(Theme.ground.ignoresSafeArea())
             .contentShape(Rectangle())
             .onTapGesture { focused = true }
             .onAppear { focused = true }
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }
+        .presentationBackground(Theme.ground)
     }
 
     static func remaining(_ seconds: TimeInterval) -> String {
