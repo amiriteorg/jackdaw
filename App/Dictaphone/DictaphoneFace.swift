@@ -15,6 +15,7 @@ struct DictaphoneFace: View {
     /// The marker being named, and the name being typed.
     @State private var naming: Int?
     @State private var draft = ""
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// What is open under the waveform: the markers, or the live transcript in full.
     @State private var showMarkers = false
     @State private var transcriptOpen = false
@@ -113,7 +114,9 @@ struct DictaphoneFace: View {
     private var statusLine: some View {
         Text(statusText)
             .foregroundStyle(warning ? AnyShapeStyle(Theme.attention) : AnyShapeStyle(Theme.secondary))
-            .lineLimit(2)
+            // Two lines at most at ordinary sizes; at the accessibility sizes it wraps rather than
+            // being cut (there is room under the waveform).
+            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 5 : 2)
     }
 
     private var warning: Bool { recorder.isInterrupted || (recorder.isRecording && recorder.stereoUnavailable) }
