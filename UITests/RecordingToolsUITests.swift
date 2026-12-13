@@ -203,7 +203,9 @@ final class RecordingToolsUITests: XCTestCase {
         app.buttons["Take photo"].tap()
         let stop = app.buttons["Stop series"]
         XCTAssertTrue(stop.waitForExistence(timeout: 3), "the series didn't start")
-        XCTAssertFalse(app.buttons["VIDEO"].exists, "modes can be switched mid-series")
+        // The mode picker stays in its place, dimmed and disabled, so the mode can't change.
+        let video = app.buttons["VIDEO"]
+        XCTAssertFalse(video.exists && video.isEnabled, "modes can be switched mid-series")
         XCTAssertTrue(app.buttons["Discreet mode"].exists, "no discreet mode during a series")
         snap("interval-running")
         // Five photos, 2 s apart: done after about 8 s.
