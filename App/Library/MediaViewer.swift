@@ -261,7 +261,7 @@ struct ZoomablePhoto: View {
         ZoomableImage(url: url)
             .ignoresSafeArea()
             .overlay(alignment: .topTrailing) {
-                CircleButton(symbol: "xmark", label: "Close") { dismiss() }.padding(16)
+                IconButton(symbol: "xmark", label: "Close") { dismiss() }.padding(16)
             }
             .statusBarHidden()
             .preferredColorScheme(.dark)

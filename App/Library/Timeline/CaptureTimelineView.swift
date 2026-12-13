@@ -109,7 +109,7 @@ struct CaptureTimelineView: View {
     /// Zoom out, the tick step in words, zoom in, and fit.
     private var zoomBar: some View {
         HStack(spacing: 10) {
-            CircleButton(symbol: "minus.magnifyingglass", label: "Zoom out") { setScale(effectiveScale / 3) }
+            IconButton(symbol: "minus.magnifyingglass", label: "Zoom out") { setScale(effectiveScale / 3) }
                 .disabled(effectiveScale <= CaptureTimeline.farthestScale * 1.0001)
             VStack(spacing: 2) {
                 Text(stepLabel).font(Theme.mono(.caption)).foregroundStyle(Theme.primary)
@@ -121,7 +121,7 @@ struct CaptureTimelineView: View {
                 .font(.footnote.weight(.semibold))
                 .frame(minWidth: 44, minHeight: 44)
                 .accessibilityLabel("Fit the whole timeline")
-            CircleButton(symbol: "plus.magnifyingglass", label: "Zoom in") { setScale(effectiveScale * 3) }
+            IconButton(symbol: "plus.magnifyingglass", label: "Zoom in") { setScale(effectiveScale * 3) }
                 .disabled(effectiveScale >= CaptureTimeline.closestScale * 0.9999)
         }
         .padding(.horizontal, 16)
