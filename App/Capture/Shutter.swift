@@ -62,7 +62,7 @@ struct Shutter: View {
                         .frame(width: 320)
                         .fixedSize(horizontal: false, vertical: true)
                         // Above the shutter, clear of it, over the mode picker for the moment it shows.
-                        .alignmentGuide(.top) { $0[.bottom] + Theme.Space.s }
+                        .visualEffect { content, proxy in content.offset(y: -proxy.size.height - Theme.Space.s) }
                         .allowsHitTesting(false)
                         .accessibilityLabel(CaptureReadout.spoken(shown))
                         .transition(.pop)
