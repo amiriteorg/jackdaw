@@ -21,11 +21,11 @@ struct FirstRunCoach: View {
                 card(step)
                     .padding(.horizontal, 16)
                     .padding(.top, 56)
-                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                    .transition(reduceMotion ? .opacity : .offset(y: -12).combined(with: .opacity))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .animation(reduceMotion ? .linear(duration: 0.15) : .snappy(duration: 0.3), value: guide.step)
+        .motion(.panel, value: guide.step)
         .onChange(of: model.items.map(\.id)) { _, _ in guide.observe(library: model.items, pending: model.pendingCount) }
         .onChange(of: model.pendingCount) { _, pending in guide.observe(library: model.items, pending: pending) }
         .onChange(of: guide.step) { _, step in

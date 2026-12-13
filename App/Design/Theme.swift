@@ -187,7 +187,7 @@ struct PillButtonStyle: ButtonStyle {
             .overlay(Capsule().strokeBorder(prominent ? AnyShapeStyle(Color.white.opacity(0.5)) : AnyShapeStyle(Theme.rim), lineWidth: 1))
             .opacity(enabled ? (configuration.isPressed ? 0.75 : 1) : 0.45)
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
-            .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
+            .motion(.feedback, value: configuration.isPressed)
     }
 }
 

@@ -134,8 +134,7 @@ struct IconButton: View {
             Image(systemName: symbol)
                 .font(.system(size: diameter < 40 ? 13 : 15, weight: .semibold))
                 .foregroundStyle(Theme.primary)
-                .rotationEffect(orientation?.iconAngle ?? .zero)
-                .motion(.media, value: orientation?.iconAngle)
+                .modifier(UprightIfTurning(orientation: orientation))
                 .frame(width: diameter, height: diameter)
                 .glass(Circle(), interactive: true)
                 .frame(minWidth: 44, minHeight: 44)
@@ -146,5 +145,13 @@ struct IconButton: View {
             Image(systemName: symbol)
             Text(label)
         }
+    }
+}
+
+/// `upright` when there is an orientation to follow.
+private struct UprightIfTurning: ViewModifier {
+    let orientation: DeviceOrientation?
+    func body(content: Content) -> some View {
+        if let orientation { content.upright(orientation) } else { content }
     }
 }

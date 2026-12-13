@@ -48,18 +48,19 @@ struct ManualPanel: View {
                     .accessibilityHint("Closes the \(selected.name.lowercased()) dial")
                     dial(for: selected, readout: readout)
                 }
-                .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                // A plain crossfade: fading and scaling both faces at once smeared them.
+                .transition(.opacity)
             } else {
                 HStack(spacing: 2) {
                     ForEach(Control.allCases) { chip($0) }
                     if let falseColour { falseColourChip(falseColour) }
                 }
-                .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                .transition(.opacity)
             }
         }
         .padding(4)
         .glass(Capsule(), tint: Theme.ground)
-        .animation(.snappy(duration: 0.26), value: selected)
+        .motion(.control, value: selected)
     }
 
     // MARK: Chips
@@ -337,7 +338,7 @@ struct ScaleDial: View {
             }
             Button {
                 set(nil)
-                UISelectionFeedbackGenerator().selectionChanged()
+                Theme.Haptic.selection.play()
             } label: {
                 Text(autoTitle)
                     .font(.system(size: 11, weight: .bold, design: .monospaced))
@@ -351,7 +352,7 @@ struct ScaleDial: View {
             .accessibilityLabel("Automatic \(name.lowercased())")
             .accessibilityAddTraits(isAuto ? .isSelected : [])
         }
-        .sensoryFeedback(.selection, trigger: position) { _, _ in scrolling }
+        .sensoryFeedback(Theme.Haptic.selection.feedback, trigger: position) { _, _ in scrolling }
         .onAppear { position = ManualExposure.nearest(current, in: values) }
         // Automatic: the dial follows the camera, without setting anything.
         .onChange(of: current) { _, now in

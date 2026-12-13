@@ -55,13 +55,13 @@ struct SealMark: View {
         AccessibilityNotification.Announcement("Signed").post()
         sweep = reduceMotion ? 1 : 0
         phase = .drawing
-        if !reduceMotion { withAnimation(.easeOut(duration: 0.45)) { sweep = 1 } }
+        if !reduceMotion { withMotion(.media) { sweep = 1 } }
         try? await Task.sleep(for: .milliseconds(reduceMotion ? 500 : 650))
         guard !Task.isCancelled else { return }
-        withAnimation(reduceMotion ? .linear(duration: 0.2) : .snappy(duration: 0.35)) { phase = .settled }
+        withMotion(.seal) { phase = .settled }
         try? await Task.sleep(for: .seconds(2.2))
         guard !Task.isCancelled else { return }
-        withAnimation(.easeIn(duration: 0.5)) { phase = .idle }
+        withMotion(.exit) { phase = .idle }
         feedback.settled(seal.id)
     }
 }

@@ -356,7 +356,7 @@ struct CaptureScreen: View {
             // Magnified around the point last tapped, or the middle; with Reduce Motion, no
             // zoom (peaking still shows what is sharp).
             .scaleEffect(focusing && !reduceMotion ? Self.loupeScale : 1, anchor: loupeAnchor(in: proxy.size))
-            .animation(.snappy(duration: 0.22), value: focusing)
+            .motion(.control, value: focusing)
         }
         .clipped()
         .onChange(of: manualWants, initial: true) { _, wants in
@@ -402,7 +402,7 @@ struct CaptureScreen: View {
                 onFocus: { devicePoint, viewPoint, lock in
                     camera.focus(at: devicePoint, lock: lock)
                     focus = FocusMark(point: viewPoint, locked: lock)
-                    UIImpactFeedbackGenerator(style: lock ? .medium : .light).impactOccurred()
+                    (lock ? Theme.Haptic.success : Theme.Haptic.selection).play()
                 },
                 onExposureDrag: { delta in
                     guard focus != nil else { return }
@@ -567,7 +567,7 @@ struct CaptureScreen: View {
             ExposureTag(camera: camera) {
                 camera.releaseFocus()
                 focus = nil
-                UISelectionFeedbackGenerator().selectionChanged()
+                Theme.Haptic.selection.play()
             }
             // Something is set by hand: say so on the viewfinder, a tap opens the controls.
             if !camera.manual.isEmpty, !showManual {
@@ -806,7 +806,7 @@ struct CaptureScreen: View {
         else { return }
         markers.append(offset)
         liveActivity.update(markers: markers.count)
-        UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+        Theme.Haptic.shutter.play()
         show(toast: "Marker \(markers.count) at \(Self.clock(offset))")
     }
 
@@ -833,11 +833,11 @@ struct CaptureScreen: View {
     private func show(toast text: String) {
         // Discreet mode shows and says nothing.
         guard !discreet else { return }
-        withAnimation(.easeOut(duration: 0.12)) { toast = text }
+        withMotion(.feedback) { toast = text }
         AccessibilityNotification.Announcement(text.replacingOccurrences(of: " · ", with: ", ")).post()
         Task {
             try? await Task.sleep(for: .seconds(1.6))
-            withAnimation(.easeIn(duration: 0.2)) { if toast == text { toast = nil } }
+            withMotion(.exit) { if toast == text { toast = nil } }
         }
     }
 
@@ -858,7 +858,7 @@ struct CaptureScreen: View {
         guard camera.photoSlotFree(raw: raw) else { return }
         let aidNotes = aids.captureNotes(for: .photo)
         let url = model.newScratchURL(extension: raw && camera.rawSupported ? "dng" : "jpg")
-        if !discreet { UIImpactFeedbackGenerator(style: .rigid).impactOccurred() }
+        if !discreet { Theme.Haptic.shutter.play() }
         if model.settings.screenFlash, !discreet, !UIAccessibility.isReduceMotionEnabled, !UIAccessibility.prefersCrossFadeTransitions {
             flash = true
             Task { try? await Task.sleep(for: .milliseconds(70)); flash = false }
@@ -888,7 +888,7 @@ struct CaptureScreen: View {
                     // A small preview from the file's own embedded thumbnail: a few
                     // milliseconds, off the main thread, before the file moves to the queue.
                     let preview = await Task.detached(priority: .userInitiated) { Self.preview(of: file) }.value
-                    withAnimation(.snappy(duration: 0.25)) { lastShot = preview }
+                    withMotion(.control) { lastShot = preview }
                     submit(file, kind: .photo, format: format, context: context, saved: "Photo saved · signing")
                 }
             case .failure(let failure):
@@ -912,7 +912,7 @@ struct CaptureScreen: View {
         let url = model.newScratchURL(extension: "mov")
         let aidNotes = aids.captureNotes(for: .video)
         markers = []
-        UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+        Theme.Haptic.recordStart.play()
         camera.startRecording(to: url) { result in
             if case .failure(let failure) = result, case CameraError.notStreaming = failure, !retried {
                 Task {
@@ -927,7 +927,7 @@ struct CaptureScreen: View {
                 }
                 return
             }
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            Theme.Haptic.recordStop.play()
             let marks = markers
             switch result {
             case .success(let (duration, settings)):
@@ -995,10 +995,10 @@ struct CaptureScreen: View {
         let env = model.settings.recordSensors ? sensors.snapshot(at: capturedAt, location: fix, heading: location.latestHeading) : nil
         let url = model.newScratchURL(extension: "wav")
         markers = []
-        UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+        Theme.Haptic.recordStart.play()
         Task {
             await recorder.start(to: url) { result in
-                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                Theme.Haptic.recordStop.play()
                 let marks = markers
                 switch result {
                 case .success(let (file, duration, settings)):
@@ -1206,7 +1206,7 @@ private struct FocusIndicator: View {
         .task(id: mark.id) {
             visible = true
             try? await Task.sleep(for: .seconds(1.4))
-            withAnimation(.easeOut(duration: 0.3)) { visible = false }
+            withMotion(.exit) { visible = false }
         }
     }
 
@@ -1309,11 +1309,11 @@ private struct ZoomStops: View {
             if scrubbing {
                 ZoomDialView(dial: dial, zoom: zoom, stops: stops, millimetres: millimetres, orientation: orientation)
                     .frame(width: trackWidth)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.85)))
+                    .transition(.pop)
                     .allowsHitTesting(false)
             }
         }
-        .animation(.snappy(duration: 0.22), value: scrubbing)
+        .motion(.control, value: scrubbing)
         .contentShape(Rectangle())
         .simultaneousGesture(DragGesture(minimumDistance: 14).onChanged { value in
             let start = scrubStart ?? zoom
@@ -1326,7 +1326,7 @@ private struct ZoomStops: View {
         })
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Zoom")
-        .sensoryFeedback(.selection, trigger: stops.last { $0 <= zoom * 1.002 })
+        .sensoryFeedback(Theme.Haptic.selection.feedback, trigger: stops.last { $0 <= zoom * 1.002 })
         // A light tick for each step of the scale the bead passes, as on a detented ring.
         .sensoryFeedback(trigger: dialStep) { old, new in
             old != nil && new != nil ? .impact(weight: .light, intensity: 0.5) : nil
@@ -1457,7 +1457,7 @@ private struct ModePicker: View {
             ForEach(CaptureMode.allCases) { candidate in
                 Button {
                     mode = candidate
-                    UISelectionFeedbackGenerator().selectionChanged()
+                    Theme.Haptic.selection.play()
                 } label: {
                     VStack(spacing: 5) {
                         Text(candidate.label)
@@ -1474,6 +1474,7 @@ private struct ModePicker: View {
         }
         .padding(.horizontal, 6)
         .glass(Capsule())
+        .motion(.control, value: mode)
         .gesture(DragGesture(minimumDistance: 30).onEnded { value in
             let all = CaptureMode.allCases
             guard let index = all.firstIndex(of: mode) else { return }
@@ -1541,7 +1542,7 @@ private struct LibraryButton: View {
                 Group {
                     if let shot {
                         Image(uiImage: shot).resizable().scaledToFill()
-                            .transition(.scale(scale: 0.6).combined(with: .opacity))
+                            .transition(.pop)
                     } else {
                         Thumbnail(item: latest)
                     }

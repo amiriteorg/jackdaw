@@ -91,7 +91,7 @@ struct PINPad: View {
             } else {
                 pin = ""
                 withAnimation(.default) { wrong += 1 }
-                UINotificationFeedbackGenerator().notificationOccurred(.error)
+                Theme.Haptic.error.play()
             }
         }
     }

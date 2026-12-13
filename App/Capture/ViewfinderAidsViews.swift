@@ -48,7 +48,7 @@ struct FrameGuideOverlay: View {
                 .accessibilityValue(guide.label)
                 .accessibilityIdentifier("frame-guide")
                 .position(x: rect.midX, y: rect.midY)
-                .animation(.snappy(duration: 0.25), value: orientation.isLandscape)
+                .motion(.control, value: orientation.isLandscape)
             }
         }
         .allowsHitTesting(false)
@@ -132,7 +132,7 @@ struct RetakeOverlay: View {
                 .rotationEffect(.degrees(Double(turns) * 90))
                 .position(x: frame.midX, y: frame.midY)
                 .opacity(showEdges ? min(1, aids.retakeOpacity * 1.6) : aids.retakeOpacity)
-                .animation(.snappy(duration: 0.3), value: turns)
+                .motion(.control, value: turns)
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -160,8 +160,8 @@ struct ViewfinderAidsBar: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 4)
-            .animation(.easeOut(duration: 0.2), value: aids.smudgeHint)
-            .animation(.easeOut(duration: 0.2), value: aids.retake != nil)
+            .motion(.control, value: aids.smudgeHint)
+            .motion(.control, value: aids.retake != nil)
         }
     }
 }
@@ -241,7 +241,7 @@ private struct RetakeControls: View {
                 .accessibilityLabel("Earlier photo opacity")
                 .accessibilityValue("\(Int((aids.retakeOpacity * 100).rounded())) percent")
 
-            Button { withAnimation(.easeOut(duration: 0.2)) { aids.stopRetake() } } label: {
+            Button { withMotion(.exit) { aids.stopRetake() } } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(Theme.primary)

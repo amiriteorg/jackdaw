@@ -51,8 +51,8 @@ struct HorizonLevel: View {
             }
         }
         .allowsHitTesting(false)
-        .animation(.easeOut(duration: 0.12), value: level)
-        .onChange(of: level) { _, now in if now { UISelectionFeedbackGenerator().selectionChanged() } }
+        .motion(.feedback, value: level)
+        .onChange(of: level) { _, now in if now { Theme.Haptic.selection.play() } }
         .accessibilityElement()
         .accessibilityLabel("Level")
         .accessibilityValue(description)
