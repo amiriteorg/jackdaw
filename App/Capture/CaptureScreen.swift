@@ -48,6 +48,9 @@ struct CaptureScreen: View {
     @State private var timer = CaptureTimer()
     /// Frame guides, false colour, the re-take overlay and the lens check.
     @State private var aids = ViewfinderAids()
+    /// The last frame is held, blurred, over the picture while a mode change rebuilds the
+    /// camera (CameraPreview.Cover).
+    @State private var modeCover = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     enum Gate: String, Identifiable { case library, settings, retake; var id: String { rawValue } }
@@ -118,7 +121,17 @@ struct CaptureScreen: View {
         .alert(errorTitle ?? "Capture failed", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil; errorTitle = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(error ?? "") }
-        .task(id: mode) { focus = nil; await configureForMode() }
+        // Between photo and video the last frame is held, blurred, until the camera is rebuilt
+        // and the picture has had its time to change shape.
+        .onChange(of: mode) { old, new in if old != .audio, new != .audio { modeCover = true } }
+        .task(id: mode) {
+            focus = nil
+            let started = ContinuousClock.now
+            await configureForMode()
+            guard modeCover else { return }
+            try? await Task.sleep(until: started + .seconds(Theme.Motion.media.duration) + .milliseconds(80))
+            if !Task.isCancelled { modeCover = false }
+        }
         // A black viewfinder with no word is the worst outcome: after a moment without
         // frames, say so and offer a restart.
         .task(id: camera.isStreaming) {
@@ -261,6 +274,9 @@ struct CaptureScreen: View {
                 cameraStage
                     .frame(width: picture.width, height: picture.height)
                     .position(x: picture.midX, y: picture.midY)
+                    // The frame takes its new shape under the held frame; with Reduce Motion it
+                    // changes at once there and only the crossfade shows.
+                    .animation(reduceMotion ? nil : Theme.Motion.media.animation, value: mode)
                     .transition(.opacity)
             }
         }
@@ -271,7 +287,6 @@ struct CaptureScreen: View {
     private var cameraStage: some View {
         ZStack {
             loupe
-            LensSwitchCover(camera: camera)
             if model.settings.showGrid, camera.state == .ready, !discreet { HorizonLevel() }
             if let focus { FocusIndicator(mark: focus, camera: camera) }
             if stalled, camera.state == .ready, !busy {
@@ -327,7 +342,11 @@ struct CaptureScreen: View {
                 #if DEBUG
                 // Letterboxed, as the real viewfinder shows the frame whole.
                 if CameraController.isFake {
-                    FakeScene().allowsHitTesting(false)
+                    // The stand-in has no frames to hold: its scene is blurred as the cover would be.
+                    FakeScene()
+                        .blur(radius: modeCover ? 24 : camera.switchingLens ? 6 : 0)
+                        .motion(.feedback, value: modeCover || camera.switchingLens)
+                        .allowsHitTesting(false)
                 }
                 #endif
                 if manualControl == .focus, showManual, mode == .photo { PeakingOverlay(camera: camera) }
@@ -398,7 +417,9 @@ struct CaptureScreen: View {
                     } else {
                         camera.pinch(to: start * scale)
                     }
-                }
+                },
+                cover: modeCover ? .mode : camera.switchingLens ? .lens : nil,
+                reduceMotion: reduceMotion
             )
             .ignoresSafeArea(edges: .horizontal)
         case .unavailable(let message):
@@ -1135,24 +1156,6 @@ private struct LevelLine: View {
                 .opacity(level > 0.02 ? 1 : 0)
         }
         .frame(height: 2)
-        .accessibilityHidden(true)
-    }
-}
-
-/// A brief blur over the viewfinder while a physical lens change (RAW) swaps the camera and
-/// the new lens settles. Reads the controller itself.
-private struct LensSwitchCover: View {
-    let camera: CameraController
-
-    var body: some View {
-        ZStack {
-            Rectangle().fill(.ultraThinMaterial)
-            Color.black.opacity(0.15)
-        }
-        .opacity(camera.switchingLens ? 1 : 0)
-        .animation(.easeOut(duration: camera.switchingLens ? 0.06 : 0.22), value: camera.switchingLens)
-        .allowsHitTesting(false)
-        .ignoresSafeArea()
         .accessibilityHidden(true)
     }
 }
