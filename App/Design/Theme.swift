@@ -65,7 +65,7 @@ enum Theme {
                                                   Color(red: 0.737, green: 0.769, blue: 0.812)], // #BCC4CF
                                          startPoint: .top, endPoint: .bottom)
 
-    static let cardRadius: CGFloat = 18
+    static let cardRadius: CGFloat = Radius.card
 
     /// A time or counter: SF with fixed-width digits, so a running clock doesn't jitter.
     static func clockText(_ value: String, size: CGFloat) -> ClockText {
