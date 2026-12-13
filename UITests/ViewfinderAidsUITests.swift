@@ -158,6 +158,10 @@ final class ViewfinderAidsUITests: XCTestCase {
         let details = app.buttons["Details"]
         XCTAssertTrue(details.waitForExistence(timeout: 10))
         details.tap()
+        // Details opens the info panel; the full details, with the share menu, are one tap on.
+        let full = app.buttons["info.details"]
+        XCTAssertTrue(full.waitForExistence(timeout: 10))
+        full.tap()
         let share = app.navigationBars.buttons["Share"].firstMatch
         XCTAssertTrue(share.waitForExistence(timeout: 10))
         share.tap()

@@ -39,7 +39,7 @@ struct NoiseLogPreview: View {
 
     static func rows(_ log: NoiseLog) -> [(String, String)] {
         var rows: [(String, String)] = [
-            ("Start", log.startedAt.formatted(date: .abbreviated, time: .standard)),
+            ("Start", ViewerTime.full(log.startedAt)),
             ("Duration", CaptureScreen.clock(log.duration)),
             ("Leq", log.leq.map { String(format: "%.1f dBA", $0) } ?? "no readings"),
             ("Lmax", log.lmax.map { String(format: "%.1f dBA", $0) } ?? "no readings"),

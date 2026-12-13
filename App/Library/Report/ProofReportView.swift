@@ -19,7 +19,7 @@ struct ProofReportView: View {
             VStack(spacing: 0) {
                 if let result {
                     SummaryStrip(summary: result.report.summary)
-                    PDFPreview(data: result.pdf)
+                    PDFKitView(source: .data(result.pdf))
                         .accessibilityLabel("Report preview")
                 } else {
                     Spacer()
@@ -99,20 +99,4 @@ private struct SummaryStrip: View {
             Text("\(n) \(label)").font(Theme.mono(.caption, weight: .semibold)).foregroundStyle(n > 0 ? color : Theme.secondary)
         }
     }
-}
-
-/// PDFKit's own view: zoom, scroll and VoiceOver reading come with it.
-private struct PDFPreview: UIViewRepresentable {
-    let data: Data
-
-    func makeUIView(context: Context) -> PDFView {
-        let view = PDFView()
-        view.autoScales = true
-        view.displayMode = .singlePageContinuous
-        view.backgroundColor = UIColor(Theme.ground)
-        view.document = PDFDocument(data: data)
-        return view
-    }
-
-    func updateUIView(_ view: PDFView, context: Context) {}
 }
