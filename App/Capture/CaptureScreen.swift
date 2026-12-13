@@ -1245,11 +1245,13 @@ private struct FocusIndicator: View {
     }
 }
 
-/// Zoom stops (each lens, plus 2× from the main lens), in the style of the Camera app: the
-/// stop in use shows the exact zoom. Pinching the viewfinder zooms between them.
-/// Reads the zoom from the controller itself, so a pinch redraws these buttons alone, not
-/// the whole capture screen. A tick marks each stop the zoom passes.
-/// Dragging along the stops opens the zoom dial in their place.
+/// Zoom stops (each lens, plus 2× from the main lens), as in the Camera app: the stops on one
+/// track of dark-tinted glass, so their numbers read over any scene, and the stop in use a disc
+/// of the eye's pale that slides between them and shows the exact zoom. Pinching the viewfinder
+/// zooms between them. Dragging along the track opens the zoom dial in its place, with a detent
+/// and a selection haptic at each stop; the focal length shows only on the dial.
+/// Reads the zoom from the controller itself, so a pinch redraws these buttons alone, not the
+/// whole capture screen.
 private struct ZoomStops: View {
     let camera: CameraController
     let orientation: DeviceOrientation
@@ -1258,10 +1260,12 @@ private struct ZoomStops: View {
     let scrub: (Double, Bool) -> Void
     @State private var scrubStart: Double?
     @State private var rowWidth: CGFloat = 0
+    @Namespace private var track
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var lenses: [CameraController.Lens] { camera.lenses }
     private var zoom: Double { camera.zoom }
+    private var stops: [Double] { ZoomPlanner.stops(lenses.map(\.zoomLens)) }
     /// The main lens's focal length times the zoom against it.
     private var millimetres: Double { (lenses.first { $0.factor == 1 }?.millimetres ?? 0) * zoom }
     private var scrubbing: Bool { scrubStart != nil }
@@ -1269,17 +1273,14 @@ private struct ZoomStops: View {
     private var trackWidth: CGFloat { min(max(rowWidth - 32, 220), 420) }
     /// The bead's centre travels the track less the bead's own width.
     private var dial: ZoomDial { ZoomDial(range: camera.zoomRange, width: Double(trackWidth - ZoomDialView.bead)) }
-    /// The step of the dial's scale the zoom is on, for a tick of feedback; nil when not dragging.
-    private var dialStep: Int? {
-        guard scrubbing else { return nil }
-        return ZoomDialView.step(of: zoom, on: dial)
-    }
+
+    static let stop: CGFloat = 36
 
     var body: some View {
-        let stops = ZoomPlanner.stops(lenses.map(\.zoomLens))
+        let stops = stops
         // The stop in use: the largest at or below the zoom.
         let active = stops.last { $0 <= zoom * 1.002 } ?? stops.first
-        HStack(spacing: 10) {
+        HStack(spacing: 2) {
             ForEach(stops, id: \.self) { stop in
                 let on = stop == active
                 Button { select(stop) } label: {
@@ -1287,22 +1288,33 @@ private struct ZoomStops: View {
                         .font(.system(size: 12, weight: .semibold, design: .monospaced))
                         .foregroundStyle(on ? Theme.onPale : Theme.primary)
                         .fixedSize()
-                        // Only the label turns: animating a turn of Liquid Glass makes it
-                        // balloon mid-turn.
+                        // Only the label turns: animating a turn of glass makes it balloon.
                         .upright(orientation)
-                        .frame(width: 40, height: 40)
-                        .modifier(StopBacking(on: on))
+                        .frame(width: Self.stop, height: Self.stop)
+                        .background {
+                            if on {
+                                Circle().fill(Theme.eye)
+                                    .matchedGeometryEffect(id: "in use", in: track)
+                            }
+                        }
                         .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .accessibilityLabel(Self.describe(stop, lenses: lenses))
                 .accessibilityValue(on ? "Zoom \(ZoomPlanner.label(zoom))×, \(FocalLength.label(millimetres))" : "")
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
+        .padding(.horizontal, 2)
+        // One track, tinted dark so the numbers never pick up the scene's colour.
+        .background { Color.clear.glass(Capsule(), tint: Theme.ground.opacity(0.6)) }
+        // The disc slides to the stop in use; with Reduce Motion it moves at once.
+        .animation(reduceMotion ? nil : Theme.Motion.control.animation, value: active)
         // While dragging, the stops give way to the dial. The buttons stay, unseen, so the
         // drag that opened the dial carries on.
         .opacity(scrubbing ? 0 : 1)
-        .scaleEffect(scrubbing && !reduceMotion ? 0.9 : 1)
+        .scaleEffect(scrubbing && !reduceMotion ? 0.94 : 1)
         .frame(maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
         .overlay {
@@ -1313,32 +1325,21 @@ private struct ZoomStops: View {
                     .allowsHitTesting(false)
             }
         }
-        .motion(.control, value: scrubbing)
+        .motion(.panel, value: scrubbing)
         .contentShape(Rectangle())
         .simultaneousGesture(DragGesture(minimumDistance: 14).onChanged { value in
             let start = scrubStart ?? zoom
             scrubStart = start
-            scrub(dial.dragged(from: start, by: Double(value.translation.width)), false)
+            scrub(ZoomDial.detent(dial.dragged(from: start, by: Double(value.translation.width)), stops: stops), false)
         }.onEnded { value in
             let start = scrubStart ?? zoom
             scrubStart = nil
-            scrub(dial.dragged(from: start, by: Double(value.translation.width)), true)
+            scrub(ZoomDial.detent(dial.dragged(from: start, by: Double(value.translation.width)), stops: stops), true)
         })
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Zoom")
-        .sensoryFeedback(Theme.Haptic.selection.feedback, trigger: stops.last { $0 <= zoom * 1.002 })
-        // A light tick for each step of the scale the bead passes, as on a detented ring.
-        .sensoryFeedback(trigger: dialStep) { old, new in
-            old != nil && new != nil ? .impact(weight: .light, intensity: 0.5) : nil
-        }
-    }
-
-    /// The stop in use is the pale of the eye; the others are glass.
-    private struct StopBacking: ViewModifier {
-        let on: Bool
-        func body(content: Content) -> some View {
-            if on { content.background(Theme.eye, in: Circle()) } else { content.glass(Circle(), interactive: true) }
-        }
+        // A selection haptic at each stop: a tap, a pinch or a drag that reaches one.
+        .sensoryFeedback(Theme.Haptic.selection.feedback, trigger: active)
     }
 
     static func describe(_ stop: Double, lenses: [CameraController.Lens]) -> String {
@@ -1363,12 +1364,6 @@ private struct ZoomDialView: View {
     let millimetres: Double
     let orientation: DeviceOrientation
 
-    /// The mark of the scale nearest `zoom`.
-    static func step(of zoom: Double, on dial: ZoomDial) -> Int {
-        guard zoom > 0, dial.range.lowerBound > 0 else { return 0 }
-        return Int((log2(zoom / dial.range.lowerBound) * perDoubling).rounded())
-    }
-
     var body: some View {
         // The bead's centre, in the track's coordinates.
         let x = Self.bead / 2 + CGFloat(dial.position(of: zoom))
@@ -1390,7 +1385,7 @@ private struct ZoomDialView: View {
             scale(beadAt: x)
                 .frame(height: Self.track)
             Text(ZoomPlanner.label(zoom) + "×")
-                .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                .font(Theme.TypeScale.hudValue.weight(.semibold))
                 .foregroundStyle(Theme.primary)
                 .upright(orientation)
                 .frame(width: Self.bead, height: Self.bead)
