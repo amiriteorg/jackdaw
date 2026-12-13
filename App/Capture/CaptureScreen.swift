@@ -48,6 +48,9 @@ struct CaptureScreen: View {
     @State private var timer = CaptureTimer()
     /// Frame guides, false colour, the re-take overlay and the lens check.
     @State private var aids = ViewfinderAids()
+    /// The last frame is held, blurred, over the picture while a mode change rebuilds the
+    /// camera (CameraPreview.Cover).
+    @State private var modeCover = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     enum Gate: String, Identifiable { case library, settings, retake; var id: String { rawValue } }
@@ -69,59 +72,15 @@ struct CaptureScreen: View {
     }
     private var recordingStart: Date? { camera.recordingStarted ?? recorder.startedAt }
 
+    /// The HUD row at the top and the three tiers of controls at the bottom: fixed heights, so
+    /// nothing moves when what they hold changes. The tiers are the zoom stops or the manual
+    /// band (52), the mode picker (44) and the shutter row (80), 6 apart, 4 above the edge.
+    static let hudHeight: CGFloat = 44
+    static let controlsHeight: CGFloat = 52 + 6 + 44 + 6 + 80 + 4
+
     var body: some View {
-        ZStack {
-            Theme.ground.ignoresSafeArea()
-            loupe
-            if mode != .audio { LensSwitchCover(camera: camera) }
-            if model.settings.showGrid, mode != .audio, camera.state == .ready, !discreet {
-                HorizonLevel().ignoresSafeArea()
-            }
-            if let focus, mode != .audio { FocusIndicator(mark: focus, camera: camera) }
-            if stalled, mode != .audio, camera.state == .ready, !busy {
-                CameraStalled(reason: camera.interruption) { Task { await camera.recover() } }
-            }
-            if flash { Color.white.opacity(0.55).ignoresSafeArea().allowsHitTesting(false) }
-            VStack(spacing: 0) {
-                hud
-                // Recording tools: the timecode while video records.
-                if mode == .video, camera.recordingStarted != nil {
-                    HStack { TimecodeTag(rate: model.settings.videoFrameRate); Spacer() }
-                        .padding(.horizontal, 16)
-                }
-                if showManual, mode == .photo, !discreet {
-                    HStack { HistogramView(camera: camera); Spacer() }
-                        .padding(.horizontal, 16)
-                        .padding(.top, 4)
-                        .transition(.opacity)
-                }
-                if model.settings.showGrid, model.settings.recordSensors, mode != .audio, !discreet {
-                    // The overlay reads the providers itself, so a new fix or heading redraws
-                    // the overlay alone, not the whole capture screen.
-                    SolarOverlay(sensors: sensors, location: location, showSun: model.settings.recordLocation)
-                    .padding(.top, 2)
-                }
-                ViewfinderAidsBar(aids: aids, mode: mode, falseColour: falseColourShown, discreet: discreet)
-                Spacer()
-                if let toast {
-                    Text(toast)
-                        .font(.footnote.monospacedDigit().weight(.medium))
-                        .foregroundStyle(Theme.primary)
-                        .padding(.horizontal, 14).padding(.vertical, 8)
-                        .glass(Capsule())
-                        .transition(.opacity)
-                        .padding(.bottom, 10)
-                }
-                controls
-            }
-            if busy, !discreet { RecordingRing() }
-            if timer.isRunning, !discreet {
-                TimerOverlay(timer: timer, cancel: { timer.cancel() })
-                    .transition(.opacity)
-            }
-            // The hands-on first run, when it is running; never over discreet mode.
-            if !discreet { FirstRunCoach(cameraAvailable: camera.state == .ready, busy: busy) }
-            if discreet { DiscreetCover(since: recordingStart, onReveal: { setDiscreet(false) }) }
+        GeometryReader { proxy in
+            screen(in: proxy.size)
         }
         .statusBarHidden(discreet)
         .persistentSystemOverlays(discreet ? .hidden : .automatic)
@@ -162,7 +121,17 @@ struct CaptureScreen: View {
         .alert(errorTitle ?? "Capture failed", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil; errorTitle = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(error ?? "") }
-        .task(id: mode) { focus = nil; await configureForMode() }
+        // Between photo and video the last frame is held, blurred, until the camera is rebuilt
+        // and the picture has had its time to change shape.
+        .onChange(of: mode) { old, new in if old != .audio, new != .audio { modeCover = true } }
+        .task(id: mode) {
+            focus = nil
+            let started = ContinuousClock.now
+            await configureForMode()
+            guard modeCover else { return }
+            try? await Task.sleep(until: started + .seconds(Theme.Motion.media.duration) + .milliseconds(80))
+            if !Task.isCancelled { modeCover = false }
+        }
         // A black viewfinder with no word is the worst outcome: after a moment without
         // frames, say so and offer a restart.
         .task(id: camera.isStreaming) {
@@ -242,6 +211,90 @@ struct CaptureScreen: View {
         }
     }
 
+    private func screen(in size: CGSize) -> some View {
+        ZStack {
+            Theme.ground.ignoresSafeArea()
+            stage(in: size)
+            if flash { Color.white.opacity(0.55).ignoresSafeArea().allowsHitTesting(false) }
+            VStack(spacing: 0) {
+                hud
+                if showManual, mode == .photo, !discreet {
+                    HStack { HistogramView(camera: camera); Spacer() }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 4)
+                        .transition(.opacity)
+                }
+                if model.settings.showGrid, model.settings.recordSensors, mode != .audio, !discreet {
+                    // The overlay reads the providers itself, so a new fix or heading redraws
+                    // the overlay alone, not the whole capture screen.
+                    SolarOverlay(sensors: sensors, location: location, showSun: model.settings.recordLocation)
+                    .padding(.top, 2)
+                }
+                ViewfinderAidsBar(aids: aids, mode: mode, falseColour: falseColourShown, discreet: discreet)
+                Spacer()
+                if let toast {
+                    Text(toast)
+                        .font(.footnote.monospacedDigit().weight(.medium))
+                        .foregroundStyle(Theme.primary)
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .glass(Capsule())
+                        .transition(.opacity)
+                        .padding(.bottom, 10)
+                }
+                controls
+            }
+            if busy, !discreet, model.settings.recordingEdge { RecordingRing() }
+            if timer.isRunning, !discreet {
+                TimerOverlay(timer: timer, cancel: { timer.cancel() })
+                    .transition(.opacity)
+            }
+            // The hands-on first run, when it is running; never over discreet mode.
+            if !discreet { FirstRunCoach(cameraAvailable: camera.state == .ready, busy: busy) }
+            if discreet { DiscreetCover(since: recordingStart, onReveal: { setDiscreet(false) }) }
+        }
+    }
+
+    /// The picture: the camera's frame where `CaptureLayout` puts it for the mode, or the
+    /// dictaphone's face in the room between the HUD and the controls. A mode change animates
+    /// the frame to its new shape and crossfades the faces (Motion.media; a crossfade with
+    /// Reduce Motion).
+    private func stage(in size: CGSize) -> some View {
+        let picture = mode == .video
+            ? CaptureLayout.centred(in: size, aspect: 16.0 / 9)
+            : CaptureLayout.photo(in: size, aspect: 4.0 / 3, top: Self.hudHeight, bottom: Self.controlsHeight)
+        let room = CGRect(x: 0, y: Self.hudHeight, width: size.width,
+                          height: max(size.height - Self.hudHeight - Self.controlsHeight, 0))
+        return ZStack {
+            if mode == .audio {
+                DictaphoneFace(recorder: recorder, markers: markers, stereo: model.settings.stereoAudio)
+                    .frame(width: room.width, height: room.height)
+                    .position(x: room.midX, y: room.midY)
+                    .transition(.fadeUp)
+            } else {
+                cameraStage
+                    .frame(width: picture.width, height: picture.height)
+                    .position(x: picture.midX, y: picture.midY)
+                    // The frame takes its new shape under the held frame; with Reduce Motion it
+                    // changes at once there and only the crossfade shows.
+                    .animation(reduceMotion ? nil : Theme.Motion.media.animation, value: mode)
+                    .transition(.opacity)
+            }
+        }
+        .motion(.media, value: mode)
+    }
+
+    /// The camera's picture and what sits on it, in the picture's own coordinates.
+    private var cameraStage: some View {
+        ZStack {
+            loupe
+            if model.settings.showGrid, camera.state == .ready, !discreet { HorizonLevel() }
+            if let focus { FocusIndicator(mark: focus, camera: camera) }
+            if stalled, camera.state == .ready, !busy {
+                CameraStalled(reason: camera.interruption) { Task { await camera.recover() } }
+            }
+        }
+    }
+
     /// Pre-roll listens only while the dictaphone is on screen, idle and in front. (A named
     /// property: inline, the condition was too much for the type checker in the body.)
     private var preRollWanted: Bool {
@@ -288,8 +341,12 @@ struct CaptureScreen: View {
                 viewfinder
                 #if DEBUG
                 // Letterboxed, as the real viewfinder shows the frame whole.
-                if CameraController.isFake, mode != .audio {
-                    FakeScene().aspectRatio(mode == .video ? 9.0 / 16 : 3.0 / 4, contentMode: .fit).allowsHitTesting(false)
+                if CameraController.isFake {
+                    // The stand-in has no frames to hold: its scene is blurred as the cover would be.
+                    FakeScene()
+                        .blur(radius: modeCover ? 24 : camera.switchingLens ? 6 : 0)
+                        .motion(.feedback, value: modeCover || camera.switchingLens)
+                        .allowsHitTesting(false)
                 }
                 #endif
                 if manualControl == .focus, showManual, mode == .photo { PeakingOverlay(camera: camera) }
@@ -299,7 +356,7 @@ struct CaptureScreen: View {
             // Magnified around the point last tapped, or the middle; with Reduce Motion, no
             // zoom (peaking still shows what is sharp).
             .scaleEffect(focusing && !reduceMotion ? Self.loupeScale : 1, anchor: loupeAnchor(in: proxy.size))
-            .animation(.snappy(duration: 0.22), value: focusing)
+            .motion(.control, value: focusing)
         }
         .clipped()
         .onChange(of: manualWants, initial: true) { _, wants in
@@ -332,93 +389,92 @@ struct CaptureScreen: View {
         let open = showManual && mode != .audio && scenePhase == .active && !showLibrary && !showSettings
         return ManualWants(analysis: .init(histogram: open && mode == .photo, peaking: open && mode == .photo && manualControl == .focus,
                                            zebras: open && zebrasWanted,
-                                           falseColour: open && falseColourShown, frameTap: aids.wantsFrame && mode == .photo),
+                                           falseColour: falseColourShown && scenePhase == .active && !showLibrary && !showSettings,
+                                           frameTap: aids.wantsFrame && mode == .photo),
                            live: open)
     }
 
     @ViewBuilder private var viewfinder: some View {
-        switch mode {
-        case .photo, .video:
-            switch camera.state {
-            case .ready, .idle:
-                CameraPreview(
-                    session: camera.session,
-                    showGrid: model.settings.showGrid,
-                    onFocus: { devicePoint, viewPoint, lock in
-                        camera.focus(at: devicePoint, lock: lock)
-                        focus = FocusMark(point: viewPoint, locked: lock)
-                        UIImpactFeedbackGenerator(style: lock ? .medium : .light).impactOccurred()
-                    },
-                    onExposureDrag: { delta in
-                        guard focus != nil else { return }
-                        // ±3 EV, as the EV dial and the Camera Control reach.
-                        camera.setExposureBias(min(max(camera.exposureBias + Float(delta / 120), -3), 3))
-                    },
-                    onPinch: { scale, ended in
-                        let start = pinchStart ?? camera.zoom
-                        pinchStart = ended ? nil : start
-                        if ended {
-                            Task { await camera.setZoom(start * scale, final: true, forVideo: mode == .video, video: model.settings.videoFormat) }
-                        } else {
-                            camera.pinch(to: start * scale)
-                        }
+        switch camera.state {
+        case .ready, .idle:
+            CameraPreview(
+                session: camera.session,
+                showGrid: model.settings.showGrid,
+                onFocus: { devicePoint, viewPoint, lock in
+                    camera.focus(at: devicePoint, lock: lock)
+                    focus = FocusMark(point: viewPoint, locked: lock)
+                    (lock ? Theme.Haptic.success : Theme.Haptic.selection).play()
+                },
+                onExposureDrag: { delta in
+                    guard focus != nil else { return }
+                    // ±3 EV, as the EV dial and the Camera Control reach.
+                    camera.setExposureBias(min(max(camera.exposureBias + Float(delta / 120), -3), 3))
+                },
+                onPinch: { scale, ended in
+                    let start = pinchStart ?? camera.zoom
+                    pinchStart = ended ? nil : start
+                    if ended {
+                        Task { await camera.setZoom(start * scale, final: true, forVideo: mode == .video, video: model.settings.videoFormat) }
+                    } else {
+                        camera.pinch(to: start * scale)
                     }
-                )
-                .ignoresSafeArea(edges: .horizontal)
-            case .unavailable(let message):
-                Text(message).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(40)
-            }
-        case .audio:
-            DictaphoneFace(recorder: recorder, markers: markers, stereo: model.settings.stereoAudio)
+                },
+                cover: modeCover ? .mode : camera.switchingLens ? .lens : nil,
+                reduceMotion: reduceMotion
+            )
+            .ignoresSafeArea(edges: .horizontal)
+        case .unavailable(let message):
+            Text(message).font(.callout).foregroundStyle(Theme.secondary).multilineTextAlignment(.center).padding(40)
         }
     }
 
     // MARK: - HUD
 
+    /// One row of chips, the same in every mode. Idle: the format, the timer, location, what is
+    /// set by hand and warnings, and settings at the end. Recording: the clock (with the level
+    /// under it in video), the timecode in video, and the markers. Storage shows only when it is
+    /// running low.
     private var hud: some View {
         HStack(spacing: 6) {
-            // The dictaphone's face carries its own large clock, waveform and markers, so
-            // the HUD doesn't repeat them.
-            if let start = recordingStart, mode != .audio {
-                RecordingClock(since: start)
-                if mode == .video { LevelBar(camera: camera).frame(width: 46) }
+            // The recording clock is in the same place in every mode; the dictaphone's level is
+            // its waveform, so only video's clock carries a level line.
+            if let start = recordingStart {
+                RecordingClock(since: start, camera: mode == .video ? camera : nil)
+                if mode == .video, camera.recordingStarted != nil {
+                    TimecodeTag(rate: model.settings.videoFrameRate)
+                }
                 if !markers.isEmpty {
-                    HUDTag("\(markers.count) MARK", tone: .attention)
-                        .accessibilityElement(children: .ignore)
+                    Chip("\(markers.count) MARK", tone: .attention)
+                        .fixedSize()
                         .accessibilityLabel(markers.count == 1 ? "1 marker" : "\(markers.count) markers")
                 }
-            } else if recordingStart == nil {
+            } else {
                 specTags
             }
             // A walkthrough step files captures in its own folder, in place of the folder tag.
             FieldToolsTags(busy: busy) { open(.library) }
             if !model.settings.captureFolder.isEmpty, FieldTools.shared.captureTarget == nil { folderTag }
             Spacer(minLength: 4)
-            if let storage = StorageEstimate.label(mode: mode, raw: rawActive, video: model.settings.videoFormat) {
-                HUDTag(storage.replacingOccurrences(of: "≈ ", with: ""), symbol: mode == .photo ? "photo.stack" : "internaldrive",
-                       tone: storage == "LOW" ? .warning : .plain)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(storage == "LOW" ? "Storage low" : (mode == .photo ? "Room for about \(storage.replacingOccurrences(of: "≈ ", with: "")) photos" : "Recording time left, about \(storage.replacingOccurrences(of: "≈ ", with: ""))"))
+            if let storage = StorageEstimate.lowLabel(mode: mode, raw: rawActive, video: model.settings.videoFormat) {
+                let amount = storage.replacingOccurrences(of: "≈ ", with: "")
+                Chip(amount, symbol: mode == .photo ? "photo.stack" : "internaldrive",
+                     tone: storage == "LOW" ? .live : .attention)
+                    .fixedSize()
+                    .accessibilityLabel(storage == "LOW" ? "Storage low"
+                                        : mode == .photo ? "Storage low: room for about \(amount) photos" : "Storage low: about \(amount) left")
             }
             if !busy {
-                Button { open(.settings) } label: {
-                    Image(systemName: "slider.horizontal.3")
-                        .upright(orientation)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Theme.primary)
-                        .frame(width: HUDTag.height + 6, height: HUDTag.height + 6)
-                        .glass(Circle(), interactive: true)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+                IconButton(symbol: "slider.horizontal.3", label: "Settings", diameter: Chip.height, orientation: orientation) {
+                    open(.settings)
                 }
-                .accessibilityLabel("Settings")
             }
         }
         .padding(.leading, 16)
         // The settings button's 44 pt hit area insets its circle by 8 pt; without it
-        // (while recording), the last tag needs the full 16 pt to mirror the leading edge.
+        // (while recording), the last chip needs the full 16 pt to mirror the leading edge.
         .padding(.trailing, busy ? 16 : 8)
-        .frame(height: 48)
+        .frame(height: Self.hudHeight)
+        .motion(.control, value: recordingStart == nil)
     }
 
     private var rawActive: Bool { model.settings.photoFormat == .raw && camera.rawSupported }
@@ -434,7 +490,7 @@ struct CaptureScreen: View {
                 }
             }
         } label: {
-            QuickTag(HUDTag(settings.captureFolder, symbol: "folder", trailing: "chevron.down"))
+            Chip(settings.captureFolder, symbol: "folder", trailing: "chevron.down")
                 .frame(maxWidth: 120)
         }
         .disabled(busy)
@@ -459,7 +515,7 @@ struct CaptureScreen: View {
                 Toggle("Grid and level", isOn: $settings.showGrid)
                 ViewfinderAidsMenu(aids: aids, mode: .photo) { open(.retake) }
             } label: {
-                QuickTag(HUDTag(rawActive ? "RAW" : "JPEG", trailing: "chevron.down"))
+                Chip(rawActive ? "RAW" : "JPEG", trailing: "chevron.down").fixedSize()
             }
             .accessibilityLabel("Photo format, \(rawActive ? "RAW" : "JPEG")")
             TimerTag(timer: timer)
@@ -477,10 +533,11 @@ struct CaptureScreen: View {
                 ViewfinderAidsMenu(aids: aids, mode: .video) { open(.retake) }
             } label: {
                 HStack(spacing: 6) {
-                    QuickTag(HUDTag((camera.videoCodecLabel.isEmpty ? "VIDEO" : camera.videoCodecLabel.uppercased()) + " · \(settings.videoFrameRate)",
-                                    trailing: "chevron.down"))
-                    if camera.logActive { HUDTag("LOG") }
+                    Chip((camera.videoCodecLabel.isEmpty ? "VIDEO" : camera.videoCodecLabel.uppercased()) + " · \(settings.videoFrameRate)",
+                         trailing: "chevron.down")
+                    if camera.logActive { Chip("LOG") }
                 }
+                .fixedSize()
             }
             .accessibilityLabel("Video format, \(camera.videoCodecLabel.isEmpty ? "video" : camera.videoCodecLabel)")
             if camera.microphoneOff {
@@ -490,7 +547,7 @@ struct CaptureScreen: View {
                         if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                     }
                 } label: {
-                    QuickTag(HUDTag("NO SOUND", symbol: "mic.slash.fill", tone: .warning, trailing: "chevron.down"))
+                    Chip("NO SOUND", symbol: "mic.slash.fill", tone: .live, trailing: "chevron.down").fixedSize()
                 }
                 .accessibilityLabel("No sound. Microphone access is off, so video records without sound.")
             }
@@ -503,7 +560,7 @@ struct CaptureScreen: View {
                 Toggle("Pre-roll", isOn: $settings.preRoll)
                 Text("24-bit WAV, no processing")
             } label: {
-                QuickTag(HUDTag("WAV 24/48", trailing: "chevron.down"))
+                Chip("WAV 24/48", trailing: "chevron.down").fixedSize()
             }
             .accessibilityLabel("Recording format, WAV 24-bit")
             .accessibilityHint("Stereo, live transcript and pre-roll")
@@ -512,14 +569,14 @@ struct CaptureScreen: View {
             ExposureTag(camera: camera) {
                 camera.releaseFocus()
                 focus = nil
-                UISelectionFeedbackGenerator().selectionChanged()
+                Theme.Haptic.selection.play()
             }
             // Something is set by hand: say so on the viewfinder, a tap opens the controls.
             if !camera.manual.isEmpty, !showManual {
                 Button {
-                    withAnimation(.snappy(duration: 0.28)) { showManual = true }
+                    withMotion(.panel) { showManual = true }
                 } label: {
-                    QuickTag(HUDTag(ManualPanel.summary(camera), symbol: "dial.medium", tone: .accent))
+                    Chip(ManualPanel.summary(camera), symbol: "dial.medium", tone: .selected)
                 }
                 .accessibilityLabel("Manual settings on")
                 .accessibilityValue(ManualPanel.summary(camera))
@@ -539,7 +596,7 @@ struct CaptureScreen: View {
             LocationTag(location: location, on: settings.recordLocation)
         }
         if model.identity == nil, model.identityError != nil {
-            HUDTag("NOT SIGNING", tone: .warning)
+            Chip("NOT SIGNING", tone: .live).fixedSize()
         }
     }
 
@@ -549,67 +606,88 @@ struct CaptureScreen: View {
     /// aside so the two don't overlap; the shutter row stays.
     private var underCameraControl: Bool { camera.cameraControlFullscreen }
 
+    /// Three fixed tiers in the band below the photo (over the picture in video): the zoom
+    /// stops or the manual band, then the mode picker, then the shutter row. Each keeps its
+    /// height whatever it holds, so the mode picker never moves; no tier is text.
     private var controls: some View {
-        VStack(spacing: 14) {
-            // Manual controls: not while recording, so the settings signed with a recording
-            // are the ones it was made with.
-            if showManual, mode != .audio, !busy {
-                ManualPanel(camera: camera, selected: $manualControl, focusing: $focusing,
-                            falseColour: mode == .photo ? $aids.falseColour : nil)
-                    .padding(.horizontal, 12)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .opacity(underCameraControl ? 0 : 1)
+        VStack(spacing: 6) {
+            // (a) The zoom stops, or the manual band in their place. Manual controls not while
+            // recording, so the settings signed with a recording are the ones it was made with;
+            // zoom stays while video records: a pinch still zooms (on the same lens).
+            ZStack {
+                if showManual, mode != .audio, !busy {
+                    ManualPanel(camera: camera, selected: $manualControl, focusing: $focusing)
+                        .padding(.horizontal, 12)
+                        .transition(.panel)
+                } else if mode != .audio, !camera.lenses.isEmpty, !recorder.isRecording {
+                    ZoomStops(camera: camera, orientation: orientation, select: { stop in
+                        Task { await camera.setZoom(stop, final: true, forVideo: mode == .video, video: model.settings.videoFormat) }
+                    }, scrub: { zoom, ended in
+                        if ended {
+                            Task { await camera.setZoom(zoom, final: true, forVideo: mode == .video, video: model.settings.videoFormat) }
+                        } else {
+                            camera.pinch(to: zoom)
+                        }
+                    })
+                    .transition(.panel)
+                }
             }
-            // Zoom stays visible while recording: a pinch still zooms (on the same lens).
-            if mode != .audio, !camera.lenses.isEmpty, !recorder.isRecording {
-                ZoomStops(camera: camera, orientation: orientation, select: { stop in
-                    Task { await camera.setZoom(stop, final: true, forVideo: mode == .video, video: model.settings.videoFormat) }
-                }, scrub: { zoom, ended in
-                    if ended {
-                        Task { await camera.setZoom(zoom, final: true, forVideo: mode == .video, video: model.settings.videoFormat) }
-                    } else {
-                        camera.pinch(to: zoom)
-                    }
-                })
-                .opacity(underCameraControl ? 0 : 1)
+            .frame(height: 52)
+            .opacity(underCameraControl ? 0 : 1)
+            // (b) The mode picker stays put: it dims while the manual band is open (a mode
+            // tapped then closes the band) or a timer runs. While recording, the lock hint.
+            ZStack {
+                if busy {
+                    RecordLockHint(locked: recordLocked, progress: lockProgress, orientation: orientation)
+                        .transition(.pop)
+                } else {
+                    ModePicker(mode: Binding(get: { router.mode }, set: { new in
+                        if showManual { showManual = false; manualControl = nil }
+                        router.mode = new
+                    }))
+                    .opacity(modePickerDimmed ? 0.35 : 1)
+                    .disabled(timer.isRunning)
+                    .transition(.opacity)
+                }
             }
-            // While the manual controls are open, they take the mode picker's place; the
-            // MANUAL tool closes them again.
-            if !busy, !timer.isRunning, !showManual {
-                ModePicker(mode: Binding(get: { router.mode }, set: { router.mode = $0 }))
-                    .opacity(underCameraControl ? 0 : 1)
-            }
-            // While recording, the lock hint and, once locked, the Stop control.
-            if busy {
-                RecordLockBar(locked: recordLocked, progress: lockProgress, orientation: orientation, stop: stopLockedRecording)
-            }
+            .frame(height: 44)
+            .opacity(underCameraControl ? 0 : 1)
+            // (c) The shutter row.
             HStack {
                 leftSlot.frame(width: 64, height: 64)
                 Spacer()
-                ShutterButton(mode: mode, recording: busy || timer.isRunning, locked: busy && recordLocked, action: shutter)
+                Shutter(camera: camera, location: location, mode: mode, recording: busy || timer.isRunning,
+                        locked: busy && recordLocked, lock: lockAction, action: shutterTapped)
                     .highPriorityGesture(lockSwipe, including: busy && !recordLocked ? .all : .subviews)
-                    .accessibilityActions {
-                        if busy && !recordLocked { Button("Lock recording", action: lockRecording) }
-                    }
                 Spacer()
                 rightSlot.frame(width: 64, height: 64)
             }
+            .frame(height: 80)
             .padding(.horizontal, 26)
-            // One line in the gap above the shutter row: what the next capture signs, or what
-            // a control just touched does. Not while recording, and never in discreet mode.
-            .overlay(alignment: .top) {
-                if !busy, !discreet {
-                    ShutterReadout(camera: camera, location: location, mode: mode,
-                                   control: showManual ? (manualControl?.rawValue ?? "manual") : nil)
-                        .visualEffect { content, proxy in content.offset(y: -proxy.size.height - 1) }
-                }
-            }
         }
-        .animation(.easeOut(duration: 0.2), value: underCameraControl)
-        .padding(.bottom, 20)
-        .padding(.top, 14)
-        .background(LinearGradient(colors: [.black.opacity(0), .black.opacity(0.75), .black], startPoint: .top, endPoint: .bottom))
+        .motion(.panel, value: showManual)
+        .motion(.panel, value: busy)
+        .motion(.control, value: underCameraControl)
+        .padding(.bottom, 4)
+        .frame(height: Self.controlsHeight, alignment: .bottom)
+        // Video runs under the controls: a scrim keeps them legible. Below a photo the band
+        // is the ground already.
+        .background {
+            LinearGradient(colors: [.black.opacity(0), .black.opacity(0.7)], startPoint: .top, endPoint: .bottom)
+                .padding(.top, -24)
+                .ignoresSafeArea(edges: .bottom)
+                .opacity(mode == .video ? 1 : 0)
+                .allowsHitTesting(false)
+        }
     }
+
+    /// VoiceOver's way to lock the recording under way; nil when there is none to lock.
+    private var lockAction: (() -> Void)? {
+        guard busy, !recordLocked else { return nil }
+        return { lockRecording() }
+    }
+
+    private var modePickerDimmed: Bool { (showManual && mode != .audio) || timer.isRunning }
 
     @ViewBuilder private var leftSlot: some View {
         if busy && mode != .photo {
@@ -627,14 +705,20 @@ struct CaptureScreen: View {
     @ViewBuilder private var rightSlot: some View {
         if (busy && mode != .photo) || timer.isRunning {
             RoundTool(symbol: "eye.slash.fill", label: "Discreet mode", caption: "DARK", orientation: orientation) { setDiscreet(true) }
-        } else if mode != .audio, !busy, camera.state == .ready {
+        } else if mode != .audio, !busy {
+            // Never vanishes: while the camera isn't ready (starting, changing lens or mode) it
+            // dims and waits, so the control a thumb reaches for is still there.
             RoundTool(symbol: "dial.medium", label: "Manual controls", caption: "MANUAL",
-                      on: showManual || !camera.manual.isEmpty, orientation: orientation) {
-                withAnimation(.snappy(duration: 0.28)) {
+                      on: showManual || !camera.manual.isEmpty,
+                      hint: CaptureReadout.spoken(CaptureReadout.hint(forControl: "manual") ?? ""), orientation: orientation) {
+                withMotion(.panel) {
                     showManual.toggle()
                     if !showManual { manualControl = nil }
                 }
             }
+            .disabled(camera.state != .ready)
+            .opacity(camera.state == .ready ? 1 : 0.4)
+            .motion(.control, value: camera.state == .ready)
         } else {
             Color.clear
         }
@@ -670,11 +754,18 @@ struct CaptureScreen: View {
         }
     }
 
+    /// The on-screen shutter: the one stop control of a locked recording.
+    private func shutterTapped() {
+        if busy, recordLocked { stopLockedRecording(); return }
+        shutter()
+    }
+
+    /// The shutter, a volume button or the Camera Control.
     private func shutter() {
-        // A locked recording ends only from its Stop control: the shutter, a volume button
-        // or the Camera Control can't end it by accident. In discreet mode, without a word.
+        // A locked recording ends only from the on-screen shutter: a volume button or the
+        // Camera Control can't end it by accident. In discreet mode, without a word.
         if busy, recordLocked {
-            if !discreet { show(toast: "Recording locked · tap Stop to end it") }
+            if !discreet { show(toast: "Recording locked · tap the shutter to stop") }
             return
         }
         // A running self-timer or series: the shutter stops it.
@@ -704,8 +795,8 @@ struct CaptureScreen: View {
         // No haptic or announcement in discreet mode (it can't be locked from there now,
         // but nothing there may give the phone away).
         guard !discreet else { return }
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        AccessibilityNotification.Announcement("Recording locked. Use Stop recording to end it.").post()
+        Theme.Haptic.success.play()
+        AccessibilityNotification.Announcement("Recording locked. Only the shutter stops it.").post()
     }
 
     private func stopLockedRecording() {
@@ -719,7 +810,7 @@ struct CaptureScreen: View {
         else { return }
         markers.append(offset)
         liveActivity.update(markers: markers.count)
-        UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+        Theme.Haptic.shutter.play()
         show(toast: "Marker \(markers.count) at \(Self.clock(offset))")
     }
 
@@ -746,11 +837,11 @@ struct CaptureScreen: View {
     private func show(toast text: String) {
         // Discreet mode shows and says nothing.
         guard !discreet else { return }
-        withAnimation(.easeOut(duration: 0.12)) { toast = text }
+        withMotion(.feedback) { toast = text }
         AccessibilityNotification.Announcement(text.replacingOccurrences(of: " · ", with: ", ")).post()
         Task {
             try? await Task.sleep(for: .seconds(1.6))
-            withAnimation(.easeIn(duration: 0.2)) { if toast == text { toast = nil } }
+            withMotion(.exit) { if toast == text { toast = nil } }
         }
     }
 
@@ -771,7 +862,7 @@ struct CaptureScreen: View {
         guard camera.photoSlotFree(raw: raw) else { return }
         let aidNotes = aids.captureNotes(for: .photo)
         let url = model.newScratchURL(extension: raw && camera.rawSupported ? "dng" : "jpg")
-        if !discreet { UIImpactFeedbackGenerator(style: .rigid).impactOccurred() }
+        if !discreet { Theme.Haptic.shutter.play() }
         if model.settings.screenFlash, !discreet, !UIAccessibility.isReduceMotionEnabled, !UIAccessibility.prefersCrossFadeTransitions {
             flash = true
             Task { try? await Task.sleep(for: .milliseconds(70)); flash = false }
@@ -801,7 +892,7 @@ struct CaptureScreen: View {
                     // A small preview from the file's own embedded thumbnail: a few
                     // milliseconds, off the main thread, before the file moves to the queue.
                     let preview = await Task.detached(priority: .userInitiated) { Self.preview(of: file) }.value
-                    withAnimation(.snappy(duration: 0.25)) { lastShot = preview }
+                    withMotion(.control) { lastShot = preview }
                     submit(file, kind: .photo, format: format, context: context, saved: "Photo saved · signing")
                 }
             case .failure(let failure):
@@ -825,7 +916,7 @@ struct CaptureScreen: View {
         let url = model.newScratchURL(extension: "mov")
         let aidNotes = aids.captureNotes(for: .video)
         markers = []
-        UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+        Theme.Haptic.recordStart.play()
         camera.startRecording(to: url) { result in
             if case .failure(let failure) = result, case CameraError.notStreaming = failure, !retried {
                 Task {
@@ -840,7 +931,7 @@ struct CaptureScreen: View {
                 }
                 return
             }
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            Theme.Haptic.recordStop.play()
             let marks = markers
             switch result {
             case .success(let (duration, settings)):
@@ -908,10 +999,10 @@ struct CaptureScreen: View {
         let env = model.settings.recordSensors ? sensors.snapshot(at: capturedAt, location: fix, heading: location.latestHeading) : nil
         let url = model.newScratchURL(extension: "wav")
         markers = []
-        UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+        Theme.Haptic.recordStart.play()
         Task {
             await recorder.start(to: url) { result in
-                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                Theme.Haptic.recordStop.play()
                 let marks = markers
                 switch result {
                 case .success(let (file, duration, settings)):
@@ -984,84 +1075,24 @@ private struct LocationTag: View {
         // A fix goes stale after two minutes without a new one; look again every few seconds.
         TimelineView(.periodic(from: .now, by: 5)) { _ in
             let (tag, spoken) = state
-            QuickTag(tag).accessibilityLabel(spoken)
+            tag.fixedSize().accessibilityLabel(spoken)
         }
     }
 
-    private var state: (HUDTag, String) {
-        guard on else { return (HUDTag("NO GPS", tone: .dim, trailing: "chevron.down"), "Location off") }
+    private var state: (Chip, String) {
+        guard on else { return (Chip("NO GPS", tone: .quiet, trailing: "chevron.down"), "Location off") }
         guard location.allowed else {
-            return (HUDTag("GPS", symbol: "exclamationmark.triangle.fill", tone: .warning, trailing: "chevron.down"),
+            return (Chip("GPS", symbol: "exclamationmark.triangle.fill", tone: .live, trailing: "chevron.down"),
                     "Location not allowed. Captures are saved without it.")
         }
         guard let fix = location.current else {
-            return (HUDTag("GPS …", tone: .attention, trailing: "chevron.down"), "Finding location. Captures until then are saved without it.")
+            return (Chip("GPS …", tone: .attention, trailing: "chevron.down"), "Finding location. Captures until then are saved without it.")
         }
         let metres = Int(fix.horizontalAccuracy.rounded())
         if metres > 100 {
-            return (HUDTag("GPS ±\(metres)M", tone: .attention, trailing: "chevron.down"), "Location on, accurate to \(metres) metres")
+            return (Chip("GPS ±\(metres)M", tone: .attention, trailing: "chevron.down"), "Location on, accurate to \(metres) metres")
         }
-        return (HUDTag("GPS", tone: .plain, trailing: "chevron.down"), "Location on, accurate to \(metres) metres")
-    }
-}
-
-struct HUDTag: View {
-    enum Tone { case plain, dim, accent, attention, warning }
-    /// Every chip on the HUD shares this height, so the row aligns.
-    static let height: CGFloat = 24
-    let text: String
-    var symbol: String?
-    var tone: Tone = .plain
-    /// A trailing glyph, such as the chevron on a tag that opens a menu.
-    var trailing: String?
-
-    init(_ text: String, symbol: String? = nil, tone: Tone = .plain, trailing: String? = nil) {
-        self.text = text
-        self.symbol = symbol
-        self.tone = tone
-        self.trailing = trailing
-    }
-
-    var body: some View {
-        HStack(spacing: 4) {
-            if let symbol { Image(systemName: symbol).font(.system(size: 10, weight: .semibold)).accessibilityHidden(true) }
-            Text(text).font(.system(size: 11, weight: .semibold, design: .monospaced))
-            if let trailing { Image(systemName: trailing).font(.system(size: 8, weight: .bold)).opacity(0.7).accessibilityHidden(true) }
-        }
-        .lineLimit(1)
-        .padding(.horizontal, 9)
-        .frame(height: Self.height)
-        .foregroundStyle(foreground)
-        .modifier(Backing(tone: tone))
-        // The viewfinder keeps a fixed size; at large text sizes a long press shows the tag
-        // enlarged, as the system's Camera does.
-        .accessibilityShowsLargeContentViewer {
-            if let symbol { Image(systemName: symbol) }
-            Text(text)
-        }
-    }
-
-    private var foreground: Color {
-        switch tone {
-        case .plain: Theme.primary
-        case .dim: Theme.secondary
-        case .accent: Theme.onPale
-        case .attention, .warning: .black
-        }
-    }
-
-    /// Glass over the viewfinder; the pale of the eye for an active setting; state colours
-    /// only for states.
-    private struct Backing: ViewModifier {
-        let tone: Tone
-        func body(content: Content) -> some View {
-            switch tone {
-            case .plain, .dim: content.glass(Capsule())
-            case .accent: content.background(Theme.eye, in: Capsule())
-            case .attention: content.background(Theme.attention, in: Capsule())
-            case .warning: content.background(Theme.live, in: Capsule())
-            }
-        }
+        return (Chip("GPS", tone: .neutral, trailing: "chevron.down"), "Location on, accurate to \(metres) metres")
     }
 }
 
@@ -1087,17 +1118,14 @@ private struct CameraStalled: View {
     }
 }
 
-/// A HUD tag that is also a control: the full 44 pt row height is its touch area.
-private struct QuickTag: View {
-    let tag: HUDTag
-    init(_ tag: HUDTag) { self.tag = tag }
-    var body: some View {
-        tag.frame(minHeight: 44).contentShape(Rectangle()).accessibilityElement(children: .ignore)
-    }
-}
-
+/// The clock chip while recording: a red dot and the running time. In video, the sound level
+/// rides under the time as a thin line (green, amber near clipping, red at it); silent, it is
+/// not drawn at all.
 private struct RecordingClock: View {
     let since: Date
+    /// The camera, for its sound level in video; nil for none.
+    var camera: CameraController?
+
     var body: some View {
         TimelineView(.periodic(from: since, by: 1)) { context in
             HStack(spacing: 6) {
@@ -1106,8 +1134,12 @@ private struct RecordingClock: View {
             }
             .foregroundStyle(Theme.primary)
             .padding(.horizontal, 10)
-            .frame(height: HUDTag.height)
+            .frame(height: Chip.height)
+            .overlay(alignment: .bottom) {
+                if let camera { LevelLine(camera: camera).padding(.horizontal, 12).padding(.bottom, 3) }
+            }
             .glass(Capsule())
+            .frame(minHeight: 44)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Recording")
             .accessibilityValue(CaptureScreen.spoken(context.date.timeIntervalSince(since)))
@@ -1115,20 +1147,19 @@ private struct RecordingClock: View {
     }
 }
 
-/// A brief blur over the viewfinder while a physical lens change (RAW) swaps the camera and
-/// the new lens settles. Reads the controller itself.
-private struct LensSwitchCover: View {
+/// Reads the level itself: it changes every 80 ms while recording.
+private struct LevelLine: View {
     let camera: CameraController
+    private var level: Float { camera.audioLevel }
 
     var body: some View {
-        ZStack {
-            Rectangle().fill(.ultraThinMaterial)
-            Color.black.opacity(0.15)
+        GeometryReader { proxy in
+            Capsule()
+                .fill(level > 0.92 ? Theme.live : level > 0.75 ? Theme.attention : Theme.intact)
+                .frame(width: proxy.size.width * CGFloat(min(max(level, 0), 1)), height: 2)
+                .opacity(level > 0.02 ? 1 : 0)
         }
-        .opacity(camera.switchingLens ? 1 : 0)
-        .animation(.easeOut(duration: camera.switchingLens ? 0.06 : 0.22), value: camera.switchingLens)
-        .allowsHitTesting(false)
-        .ignoresSafeArea()
+        .frame(height: 2)
         .accessibilityHidden(true)
     }
 }
@@ -1142,30 +1173,13 @@ private struct ExposureTag: View {
     var body: some View {
         if camera.isLocked || camera.exposureBias != 0 {
             Button(action: release) {
-                QuickTag(HUDTag(camera.isLocked ? "AE/AF LOCK" : String(format: "EV %+.1f", camera.exposureBias),
-                                tone: .accent, trailing: "xmark"))
+                Chip(camera.isLocked ? "AE/AF LOCK" : String(format: "EV %+.1f", camera.exposureBias),
+                     tone: .selected, trailing: "xmark")
+                    .fixedSize()
             }
             .accessibilityLabel(camera.isLocked ? "Focus and exposure locked" : "Exposure compensation")
             .accessibilityHint("Releases it")
         }
-    }
-}
-
-/// Reads the level itself: it changes every 80 ms while recording.
-private struct LevelBar: View {
-    let camera: CameraController
-    private var level: Float { camera.audioLevel }
-    var body: some View {
-        GeometryReader { proxy in
-            ZStack(alignment: .leading) {
-                Rectangle().fill(.white.opacity(0.18))
-                Rectangle().fill(level > 0.92 ? Theme.live : level > 0.75 ? Theme.attention : Theme.intact)
-                    .frame(width: proxy.size.width * CGFloat(level))
-            }
-        }
-        .frame(height: 6)
-        .clipShape(RoundedRectangle(cornerRadius: 1))
-        .accessibilityLabel("Audio level")
     }
 }
 
@@ -1188,7 +1202,7 @@ private struct FocusIndicator: View {
             // centred on the point tapped.
             .overlay(alignment: .leading) { exposureScale.offset(x: 72 + 6) }
             .overlay(alignment: .topLeading) {
-                if mark.locked { HUDTag("AE/AF LOCK", tone: .accent).fixedSize().offset(y: 78) }
+                if mark.locked { Chip("AE/AF LOCK", tone: .selected).face.fixedSize().offset(y: 78) }
             }
             .position(mark.point)
         .opacity(visible || mark.locked || bias != 0 ? 1 : 0.0)
@@ -1196,7 +1210,7 @@ private struct FocusIndicator: View {
         .task(id: mark.id) {
             visible = true
             try? await Task.sleep(for: .seconds(1.4))
-            withAnimation(.easeOut(duration: 0.3)) { visible = false }
+            withMotion(.exit) { visible = false }
         }
     }
 
@@ -1235,11 +1249,13 @@ private struct FocusIndicator: View {
     }
 }
 
-/// Zoom stops (each lens, plus 2× from the main lens), in the style of the Camera app: the
-/// stop in use shows the exact zoom. Pinching the viewfinder zooms between them.
-/// Reads the zoom from the controller itself, so a pinch redraws these buttons alone, not
-/// the whole capture screen. A tick marks each stop the zoom passes.
-/// Dragging along the stops opens the zoom dial in their place.
+/// Zoom stops (each lens, plus 2× from the main lens), as in the Camera app: the stops on one
+/// track of dark-tinted glass, so their numbers read over any scene, and the stop in use a disc
+/// of the eye's pale that slides between them and shows the exact zoom. Pinching the viewfinder
+/// zooms between them. Dragging along the track opens the zoom dial in its place, with a detent
+/// and a selection haptic at each stop; the focal length shows only on the dial.
+/// Reads the zoom from the controller itself, so a pinch redraws these buttons alone, not the
+/// whole capture screen.
 private struct ZoomStops: View {
     let camera: CameraController
     let orientation: DeviceOrientation
@@ -1248,10 +1264,12 @@ private struct ZoomStops: View {
     let scrub: (Double, Bool) -> Void
     @State private var scrubStart: Double?
     @State private var rowWidth: CGFloat = 0
+    @Namespace private var track
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var lenses: [CameraController.Lens] { camera.lenses }
     private var zoom: Double { camera.zoom }
+    private var stops: [Double] { ZoomPlanner.stops(lenses.map(\.zoomLens)) }
     /// The main lens's focal length times the zoom against it.
     private var millimetres: Double { (lenses.first { $0.factor == 1 }?.millimetres ?? 0) * zoom }
     private var scrubbing: Bool { scrubStart != nil }
@@ -1259,86 +1277,73 @@ private struct ZoomStops: View {
     private var trackWidth: CGFloat { min(max(rowWidth - 32, 220), 420) }
     /// The bead's centre travels the track less the bead's own width.
     private var dial: ZoomDial { ZoomDial(range: camera.zoomRange, width: Double(trackWidth - ZoomDialView.bead)) }
-    /// The step of the dial's scale the zoom is on, for a tick of feedback; nil when not dragging.
-    private var dialStep: Int? {
-        guard scrubbing else { return nil }
-        return ZoomDialView.step(of: zoom, on: dial)
-    }
+
+    static let stop: CGFloat = 36
 
     var body: some View {
-        let stops = ZoomPlanner.stops(lenses.map(\.zoomLens))
+        let stops = stops
         // The stop in use: the largest at or below the zoom.
         let active = stops.last { $0 <= zoom * 1.002 } ?? stops.first
-        VStack(spacing: 2) {
-            HStack(spacing: 10) {
-                ForEach(stops, id: \.self) { stop in
-                    let on = stop == active
-                    Button { select(stop) } label: {
-                        Text(on ? ZoomPlanner.label(zoom) + "×" : ZoomPlanner.label(stop))
-                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(on ? Theme.onPale : Theme.primary)
-                            .fixedSize()
-                            // Only the label turns: animating a turn of Liquid Glass makes it
-                            // balloon mid-turn.
-                            .upright(orientation)
-                            .frame(width: 40, height: 40)
-                            .modifier(StopBacking(on: on))
-                            .frame(width: 44, height: 44)
-                    }
-                    .accessibilityLabel(Self.describe(stop, lenses: lenses))
-                    .accessibilityValue(on ? "Zoom \(ZoomPlanner.label(zoom))×, \(FocalLength.label(millimetres))" : "")
-                    .accessibilityAddTraits(on ? .isSelected : [])
+        HStack(spacing: 2) {
+            ForEach(stops, id: \.self) { stop in
+                let on = stop == active
+                Button { select(stop) } label: {
+                    Text(on ? ZoomPlanner.label(zoom) + "×" : ZoomPlanner.label(stop))
+                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(on ? Theme.onPale : Theme.primary)
+                        .fixedSize()
+                        // Only the label turns: animating a turn of glass makes it balloon.
+                        .upright(orientation)
+                        .frame(width: Self.stop, height: Self.stop)
+                        .background {
+                            if on {
+                                Circle().fill(Theme.eye)
+                                    .matchedGeometryEffect(id: "in use", in: track)
+                            }
+                        }
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
-            }
-            // The focal length photographers compare lenses by, for the framing now.
-            if millimetres > 0 {
-                Text(FocalLength.label(millimetres))
-                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                    .foregroundStyle(Theme.secondary)
-                    .contentTransition(.numericText())
-                    .accessibilityHidden(true)
+                .buttonStyle(.plain)
+                .accessibilityLabel(Self.describe(stop, lenses: lenses))
+                .accessibilityValue(on ? "Zoom \(ZoomPlanner.label(zoom))×, \(FocalLength.label(millimetres))" : "")
+                .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
+        .padding(.horizontal, 2)
+        // One track, tinted dark so the numbers never pick up the scene's colour.
+        .background { Color.clear.glass(Capsule(), tint: Theme.ground.opacity(0.6)) }
+        // The disc slides to the stop in use; with Reduce Motion it moves at once.
+        .animation(reduceMotion ? nil : Theme.Motion.control.animation, value: active)
         // While dragging, the stops give way to the dial. The buttons stay, unseen, so the
         // drag that opened the dial carries on.
         .opacity(scrubbing ? 0 : 1)
-        .scaleEffect(scrubbing && !reduceMotion ? 0.9 : 1)
+        .scaleEffect(scrubbing && !reduceMotion ? 0.94 : 1)
         .frame(maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
         .overlay {
             if scrubbing {
                 ZoomDialView(dial: dial, zoom: zoom, stops: stops, millimetres: millimetres, orientation: orientation)
                     .frame(width: trackWidth)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.85)))
+                    .transition(.pop)
                     .allowsHitTesting(false)
             }
         }
-        .animation(.snappy(duration: 0.22), value: scrubbing)
+        .motion(.panel, value: scrubbing)
         .contentShape(Rectangle())
         .simultaneousGesture(DragGesture(minimumDistance: 14).onChanged { value in
             let start = scrubStart ?? zoom
             scrubStart = start
-            scrub(dial.dragged(from: start, by: Double(value.translation.width)), false)
+            scrub(ZoomDial.detent(dial.dragged(from: start, by: Double(value.translation.width)), stops: stops), false)
         }.onEnded { value in
             let start = scrubStart ?? zoom
             scrubStart = nil
-            scrub(dial.dragged(from: start, by: Double(value.translation.width)), true)
+            scrub(ZoomDial.detent(dial.dragged(from: start, by: Double(value.translation.width)), stops: stops), true)
         })
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Zoom")
-        .sensoryFeedback(.selection, trigger: stops.last { $0 <= zoom * 1.002 })
-        // A light tick for each step of the scale the bead passes, as on a detented ring.
-        .sensoryFeedback(trigger: dialStep) { old, new in
-            old != nil && new != nil ? .impact(weight: .light, intensity: 0.5) : nil
-        }
-    }
-
-    /// The stop in use is the pale of the eye; the others are glass.
-    private struct StopBacking: ViewModifier {
-        let on: Bool
-        func body(content: Content) -> some View {
-            if on { content.background(Theme.eye, in: Circle()) } else { content.glass(Circle(), interactive: true) }
-        }
+        // A selection haptic at each stop: a tap, a pinch or a drag that reaches one.
+        .sensoryFeedback(Theme.Haptic.selection.feedback, trigger: active)
     }
 
     static func describe(_ stop: Double, lenses: [CameraController.Lens]) -> String {
@@ -1363,12 +1368,6 @@ private struct ZoomDialView: View {
     let millimetres: Double
     let orientation: DeviceOrientation
 
-    /// The mark of the scale nearest `zoom`.
-    static func step(of zoom: Double, on dial: ZoomDial) -> Int {
-        guard zoom > 0, dial.range.lowerBound > 0 else { return 0 }
-        return Int((log2(zoom / dial.range.lowerBound) * perDoubling).rounded())
-    }
-
     var body: some View {
         // The bead's centre, in the track's coordinates.
         let x = Self.bead / 2 + CGFloat(dial.position(of: zoom))
@@ -1390,7 +1389,7 @@ private struct ZoomDialView: View {
             scale(beadAt: x)
                 .frame(height: Self.track)
             Text(ZoomPlanner.label(zoom) + "×")
-                .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                .font(Theme.TypeScale.hudValue.weight(.semibold))
                 .foregroundStyle(Theme.primary)
                 .upright(orientation)
                 .frame(width: Self.bead, height: Self.bead)
@@ -1457,7 +1456,7 @@ private struct ModePicker: View {
             ForEach(CaptureMode.allCases) { candidate in
                 Button {
                     mode = candidate
-                    UISelectionFeedbackGenerator().selectionChanged()
+                    Theme.Haptic.selection.play()
                 } label: {
                     VStack(spacing: 5) {
                         Text(candidate.label)
@@ -1474,6 +1473,7 @@ private struct ModePicker: View {
         }
         .padding(.horizontal, 6)
         .glass(Capsule())
+        .motion(.control, value: mode)
         .gesture(DragGesture(minimumDistance: 30).onEnded { value in
             let all = CaptureMode.allCases
             guard let index = all.firstIndex(of: mode) else { return }
@@ -1483,52 +1483,14 @@ private struct ModePicker: View {
     }
 }
 
-private struct ShutterButton: View {
-    let mode: CaptureMode
-    let recording: Bool
-    /// The recording is locked: the shutter doesn't stop it, the Stop control above does.
-    var locked = false
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            ZStack {
-                // The icon's pale ringed eye: a glass ring, the pale eye, a dark iris ring and
-                // the pupil. Video and audio have a red pupil; recording, it becomes stop.
-                Circle().strokeBorder(Theme.eye, lineWidth: 4).frame(width: 80, height: 80)
-                    .glass(Circle())
-                Circle().fill(Theme.eye).frame(width: 64, height: 64)
-                    .overlay(Circle().strokeBorder(Theme.onPale.opacity(0.22), lineWidth: 1.5).padding(13))
-                if recording {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Theme.live).frame(width: 28, height: 28)
-                        .overlay { if locked { Image(systemName: "lock.fill").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.onPale) } }
-                } else if mode == .photo {
-                    Circle().fill(Theme.onPale).frame(width: 14, height: 14)
-                } else {
-                    Circle().fill(Theme.live).frame(width: 30, height: 30)
-                }
-            }
-            .animation(.snappy(duration: 0.25), value: recording)
-            .contentShape(Circle())
-        }
-        .buttonStyle(ShutterPress())
-        .accessibilityLabel(recording ? (locked ? "Recording locked" : "Stop") : mode == .photo ? "Take photo" : "Record")
-        .accessibilityHint(locked ? "Use Stop recording to end it" : "")
-    }
-
-    private struct ShutterPress: ButtonStyle {
-        func makeBody(configuration: Configuration) -> some View {
-            configuration.label.scaleEffect(configuration.isPressed ? 0.94 : 1)
-        }
-    }
-}
-
 private struct RoundTool: View {
     let symbol: String
     let label: String
     let caption: String
     /// Pale when what it opens is on.
     var on = false
+    /// What it does, for VoiceOver.
+    var hint = ""
     /// The icon and caption turn with the phone; the glass behind them doesn't (animating a
     /// turn of Liquid Glass makes it balloon mid-turn).
     let orientation: DeviceOrientation
@@ -1546,6 +1508,7 @@ private struct RoundTool: View {
             .modifier(RoundBacking(on: on))
         }
         .accessibilityLabel(label)
+        .accessibilityHint(hint)
         .accessibilityAddTraits(on ? .isSelected : [])
         .accessibilityShowsLargeContentViewer {
             Image(systemName: symbol)
@@ -1578,7 +1541,7 @@ private struct LibraryButton: View {
                 Group {
                     if let shot {
                         Image(uiImage: shot).resizable().scaledToFill()
-                            .transition(.scale(scale: 0.6).combined(with: .opacity))
+                            .transition(.pop)
                     } else {
                         Thumbnail(item: latest)
                     }
@@ -1662,9 +1625,9 @@ private struct FakeScene: View {
 // MARK: - Viewfinder aids
 
 extension CaptureScreen {
-    /// False colour is on and can be read: photo mode with the manual controls open, and
-    /// not while the focus dial is (peaking is amber too, and owns the picture then).
+    /// False colour is on (the photo format menu) and can be read: photo mode, and not while
+    /// the focus dial is open (peaking is amber too, and owns the picture then).
     fileprivate var falseColourShown: Bool {
-        aids.falseColour && showManual && mode == .photo && manualControl != .focus && !discreet
+        aids.falseColour && mode == .photo && !(showManual && manualControl == .focus) && !discreet
     }
 }

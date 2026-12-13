@@ -16,7 +16,12 @@ final class PlayerModel {
     private(set) var isPlaying = false
     private(set) var frameRate: Double = 30
     var rate: Float = 1 { didSet { if isPlaying { player.rate = rate } } }
+    /// Silences playback only; the file's sound is untouched.
+    var muted = false { didSet { player.isMuted = muted } }
     private var observer: Any?
+    /// Scrubbing: the seek under way, and where the finger has moved since.
+    private var seeking = false
+    private var pendingScrub: Double?
     private var previousAudio: (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)?
 
     init(url: URL) {
@@ -62,10 +67,50 @@ final class PlayerModel {
 
     func skip(_ seconds: Double) { seek(to: time + seconds) }
 
-    /// Step one frame (video): pauses and moves exactly one frame.
+    /// Follows a finger along the filmstrip: exact frames, one seek at a time, always ending
+    /// on where the finger is now (a seek asked for while one runs waits, replacing any other
+    /// waiting).
+    func scrub(to seconds: Double) {
+        let clamped = max(0, min(seconds, duration > 0 ? duration : seconds))
+        time = clamped
+        if player.rate != 0 { player.pause(); isPlaying = false }
+        guard !seeking else { pendingScrub = clamped; return }
+        seeking = true
+        player.seek(to: CMTime(seconds: clamped, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.seeking = false
+                if let next = self.pendingScrub {
+                    self.pendingScrub = nil
+                    self.scrub(to: next)
+                }
+            }
+        }
+    }
+
+    /// Step frames (video): pauses and moves exactly that many frames, with the player
+    /// item's own frame stepping where it can, else an exact seek to that frame.
     func step(_ frames: Int) {
         player.pause()
-        player.currentItem?.step(byCount: frames)
+        isPlaying = false
+        guard let item = player.currentItem else { return }
+        let before = player.currentTime().seconds
+        if frames > 0 ? item.canStepForward : item.canStepBackward {
+            item.step(byCount: frames)
+        } else {
+            let target = VideoScrub.stepped(from: time, by: frames, fps: frameRate, duration: duration)
+            seek(to: VideoScrub.time(ofFrame: target, fps: frameRate) + 0.25 / max(frameRate, 1))
+            return
+        }
+        // Stepping reports no time jump: read the new position once it lands.
+        Task { @MainActor [weak self] in
+            for _ in 0..<20 {
+                try? await Task.sleep(for: .milliseconds(25))
+                guard let self else { return }
+                let now = self.player.currentTime().seconds
+                if now.isFinite, abs(now - before) > 1e-4 { self.time = now; return }
+            }
+        }
     }
 
     /// Pauses, and hands back the audio session as it was before playing (the camera's
@@ -152,7 +197,8 @@ struct Timeline: View {
                             .offset(x: width * marker / model.duration)
                     }
                 }
-                Rectangle().fill(Theme.live).frame(width: 2).offset(x: width * progress - 1)
+                // Eye Pale: red means live or recording.
+                Rectangle().fill(Theme.eye).frame(width: 2).offset(x: width * progress - 1)
             }
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0).onChanged { value in
@@ -190,7 +236,7 @@ struct Transport: View {
                     // Balances the speed menu on the right, so play sits in the middle.
                     Color.clear.frame(width: 44, height: 44).accessibilityHidden(true)
                 }
-                button("gobackward.10", "Back 10 seconds") { model.skip(-10) }
+                button("gobackward.15", "Back 15 seconds") { model.skip(-15) }
                 Button { model.toggle() } label: {
                     Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: 22, weight: .semibold))
@@ -200,7 +246,7 @@ struct Transport: View {
                         .overlay(Circle().strokeBorder(.white.opacity(0.5), lineWidth: 1))
                 }
                 .accessibilityLabel(model.isPlaying ? "Pause" : "Play")
-                button("goforward.10", "Forward 10 seconds") { model.skip(10) }
+                button("goforward.15", "Forward 15 seconds") { model.skip(15) }
                 if video {
                     button("forward.frame.fill", "Next frame") { model.step(1) }
                 } else {
@@ -261,7 +307,7 @@ struct ZoomablePhoto: View {
         ZoomableImage(url: url)
             .ignoresSafeArea()
             .overlay(alignment: .topTrailing) {
-                CircleButton(symbol: "xmark", label: "Close") { dismiss() }.padding(16)
+                IconButton(symbol: "xmark", label: "Close") { dismiss() }.padding(16)
             }
             .statusBarHidden()
             .preferredColorScheme(.dark)

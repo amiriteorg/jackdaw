@@ -6,15 +6,6 @@ import SwiftUI
 /// markers (to jump to and name) one tap apart below. Voice boost, the generated summary and
 /// a disguised-voice copy wait in the More menu. Nothing here writes to the recording.
 struct RecordingPlayerView: View {
-    let id: UUID
-    @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    @State private var player: RecordingPlayer?
-    @State private var peaks: [Float] = []
-    @State private var tab: Tab = .transcript
-    @State private var sheet: Sheet?
-    @State private var copySaved = false
-
     enum Tab: String, CaseIterable, Identifiable {
         case transcript = "Transcript", markers = "Markers"
         var id: String { rawValue }
@@ -25,31 +16,69 @@ struct RecordingPlayerView: View {
         var id: String { rawValue }
     }
 
-    private var item: EvidenceItem? { model.items.first { $0.id == id } }
+    let id: UUID
+    /// Where to start: a marker or a transcript line tapped on the details screen.
+    var start: TimeInterval?
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            Group {
-                if let item, let player {
-                    content(item, player)
-                } else {
-                    ProgressView()
+            RecordingPlayerPanel(id: id, start: start)
+                .padding(.top, 12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Theme.ground)
+                .navigationTitle("Player")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
                 }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Theme.ground)
-            .navigationTitle("Player")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+        }
+    }
+}
+
+/// The player itself, as the full-screen player shows it and as the viewer shows it inline:
+/// one player for a recording, wherever it is played.
+struct RecordingPlayerPanel: View {
+    let id: UUID
+    var start: TimeInterval?
+    /// False while another page of the viewer is showing: playback pauses.
+    var active = true
+    /// Jumps asked for from the viewer's info panel.
+    var commands: ViewerCommands?
+    /// In the viewer, between pages: the tabs are chips, since a segmented control takes the
+    /// sideways swipe that moves to the next item.
+    var inline = false
+    @Environment(AppModel.self) private var model
+    @State private var player: RecordingPlayer?
+    @State private var peaks: [Float] = []
+    @State private var tab: RecordingPlayerView.Tab = .transcript
+    @State private var sheet: RecordingPlayerView.Sheet?
+    @State private var copySaved = false
+
+    private var item: EvidenceItem? { model.items.first { $0.id == id } }
+
+    var body: some View {
+        Group {
+            if let item, let player {
+                content(item, player)
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .task {
+        .task(id: active) {
+            guard active else { player?.pause(); return }
             guard let item, player == nil else { return }
             let url = model.mediaURL(for: item)
-            player = RecordingPlayer(url: url)
+            let made = RecordingPlayer(url: url)
+            player = made
+            if let start { made.seek(to: start) }
             if (item.markers ?? []).isEmpty == false, item.transcript == nil { tab = .markers }
             peaks = await Waveform.peaks(of: url, bins: 300)
+        }
+        .onChange(of: commands?.seek) { _, request in
+            guard let request, request.item == id, let player else { return }
+            player.seek(to: request.time)
+            if !player.isPlaying { player.play() }
         }
         .sheet(item: $sheet) { which in
             switch which {
@@ -72,22 +101,36 @@ struct RecordingPlayerView: View {
                     Spacer()
                     Text(Self.timecode(player.duration)).font(Theme.mono(.subheadline)).foregroundStyle(Theme.tertiary)
                 }
-                .accessibilityHidden(true)
+                // Position, then length: the waveform above also says the position.
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("player.times")
             }
             PlayerTransport(player: player, item: item, open: { sheet = $0 })
             notes(player)
-            Picker("Show", selection: $tab) {
-                ForEach(Tab.allCases) { Text($0.rawValue).tag($0) }
+            if inline {
+                HStack(spacing: Theme.Space.s) {
+                    ForEach(RecordingPlayerView.Tab.allCases) { choice in
+                        Button { withMotion(.control) { tab = choice } } label: {
+                            Chip(choice.rawValue, tone: tab == choice ? .selected : .quiet, surface: .content, mono: false)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(tab == choice ? [.isSelected] : [])
+                    }
+                    Spacer(minLength: 0)
+                }
+            } else {
+                Picker("Show", selection: $tab) {
+                    ForEach(RecordingPlayerView.Tab.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .padding(.top, 4)
             }
-            .pickerStyle(.segmented)
-            .padding(.top, 4)
             switch tab {
             case .transcript: TranscriptPane(item: item, player: player)
             case .markers: MarkersPane(item: item, player: player)
             }
         }
         .padding(.horizontal, 16)
-        .padding(.top, 12)
     }
 
     /// Only what is true now: voice boost while it is on (a tap turns it off), a playback
@@ -139,7 +182,7 @@ struct RecordingPlayerView: View {
 }
 
 /// The whole recording as a waveform: drag or tap anywhere to go there, tap a flag to jump to
-/// its marker. Played part Frost, the rest Dim Steel, the playhead red.
+/// its marker. Played part Frost, the rest Dim Steel, the playhead Eye Pale.
 private struct ScrubWaveform: View {
     let player: RecordingPlayer
     let peaks: [Float]
@@ -169,7 +212,8 @@ private struct ScrubWaveform: View {
                     guard player.duration > 0 else { return }
                     player.seek(to: Double(max(0, min(1, value.location.x / width))) * player.duration)
                 })
-                Rectangle().fill(Theme.live).frame(width: 2).offset(x: width * progress - 1).allowsHitTesting(false)
+                // Eye Pale: red means live or recording.
+                Rectangle().fill(Theme.eye).frame(width: 2).offset(x: width * progress - 1).allowsHitTesting(false)
                 if player.duration > 0 {
                     ForEach(Array(markers.enumerated()), id: \.offset) { index, marker in
                         Button { player.seek(to: marker) } label: {
@@ -189,7 +233,7 @@ private struct ScrubWaveform: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Waveform")
-        .accessibilityValue(RecordingPlayerView.timecode(player.time))
+        .accessibilityValue(RecordingPlayerPanel.timecode(player.time))
         .accessibilityAdjustableAction { direction in player.skip(direction == .increment ? 15 : -15) }
     }
 }
@@ -220,6 +264,7 @@ private struct PlayerTransport: View {
             .accessibilityValue(Self.label(player.rate))
             Spacer()
             button("gobackward.15", "Back 15 seconds") { player.skip(-15) }
+                .accessibilityIdentifier("player.back")
             Spacer()
             Button { player.toggle() } label: {
                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
@@ -233,6 +278,7 @@ private struct PlayerTransport: View {
             .accessibilityIdentifier("player.play")
             Spacer()
             button("goforward.15", "Forward 15 seconds") { player.skip(15) }
+                .accessibilityIdentifier("player.forward")
             Spacer()
             Menu {
                 Toggle(isOn: Binding(get: { player.voiceBoost }, set: { player.voiceBoost = $0 })) {
@@ -319,6 +365,7 @@ private struct TranscriptPane: View {
                         }
                     }
                     .scrollDismissesKeyboard(.interactively)
+                    .scrollBounceBehavior(.basedOnSize)
                     .onChange(of: current) { _, line in
                         guard let line, !searching, player.isPlaying else { return }
                         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { proxy.scrollTo(line, anchor: .center) }
@@ -327,6 +374,7 @@ private struct TranscriptPane: View {
             }
         } else if let transcript = item.transcript {
             ScrollView { Text(transcript.text).font(.body).foregroundStyle(Theme.primary).textSelection(.enabled) }
+                .scrollBounceBehavior(.basedOnSize)
         } else {
             Card {
                 Text("Speech recognition runs on this iPhone only; audio never leaves it. The transcript is a machine aid and is not part of the signed recording.")
@@ -451,6 +499,9 @@ private struct MarkersPane: View {
                 }
             }
         }
+        // Scrolls (and takes a drag) only when the list is longer than its room, so a sideways
+        // swipe over a short list still moves the viewer to the next item.
+        .scrollBounceBehavior(.basedOnSize)
         .alert(naming.map { "Name marker \($0 + 1)" } ?? "", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
             TextField("Name", text: $draft)
             Button("Save") {

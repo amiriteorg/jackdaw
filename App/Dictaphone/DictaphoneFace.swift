@@ -1,42 +1,48 @@
 import JackdawKit
 import SwiftUI
 
-/// The dictaphone's face. Idle: the glass orb, the clock at zero and one quiet line. While
-/// recording the orb steps back and the clock and the scrolling waveform (with the markers on
-/// it) are the whole face. Everything else waits one tap away: one line names the input and
-/// opens the markers to name them, and the live transcript, when on, is one line that opens.
+/// The dictaphone's face, in the room between the HUD and the capture screen's three tiers,
+/// like the photo and video picture. Its running clock is the HUD's recording chip, in the
+/// same place as video's, so the face is the input: the waveform, one row of quiet dots at rest
+/// (lifting with the level while pre-roll listens) that fills from the right as it records,
+/// with the markers on it. Under it one line names the input and opens the markers to name
+/// them, and the live transcript, when on, is one line that opens.
 struct DictaphoneFace: View {
     let recorder: AudioRecorder
     let markers: [TimeInterval]
     /// Stereo is chosen for the next recording (Settings, or the format tag's menu).
     let stereo: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The marker being named, and the name being typed.
     @State private var naming: Int?
     @State private var draft = ""
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// What is open under the waveform: the markers, or the live transcript in full.
     @State private var showMarkers = false
     @State private var transcriptOpen = false
 
     var body: some View {
-        VStack(spacing: 20) {
-            Spacer(minLength: 8)
-            if !recorder.isRecording {
-                // The waves run the width of the screen; the glass sits in the middle. They move
-                // with the input only while pre-roll listens: otherwise the microphone is off.
-                VoiceOrb(level: recorder.level, active: recorder.isPreRolling)
-                    .frame(maxWidth: .infinity)
-                    .frame(minHeight: 90, maxHeight: 260)
-                    .layoutPriority(-1)
-                    .transition(.opacity)
+        GeometryReader { proxy in
+            face
+                // The waveform's place: the same whatever opens under it.
+                .padding(.top, proxy.size.height * 0.24)
+                .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
+        }
+    }
+
+    private var face: some View {
+        VStack(spacing: Theme.Space.l) {
+            ZStack {
+                if recorder.isRecording {
+                    LiveWaveform(recorder: recorder, markers: markers)
+                        .transition(.opacity)
+                } else {
+                    // The microphone is off unless pre-roll listens: then the dots lift with it.
+                    RestingWaveform(capacity: recorder.history.capacity, level: recorder.isPreRolling ? recorder.level : 0)
+                        .transition(.opacity)
+                }
             }
-            clock
-            if recorder.isRecording {
-                LiveWaveform(recorder: recorder, markers: markers)
-                    .frame(height: 88)
-                    .padding(.horizontal, 24)
-                    .transition(.opacity)
-            }
+            .frame(height: 120)
+            .padding(.horizontal, Theme.Space.xl)
             VStack(spacing: 6) {
                 details
                 if recorder.isRecording, let live = recorder.liveTranscriber {
@@ -45,11 +51,10 @@ struct DictaphoneFace: View {
                 }
             }
             if showMarkers, recorder.isRecording, !markers.isEmpty { markerList }
-            Spacer(minLength: 8)
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: recorder.isRecording)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: showMarkers)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: transcriptOpen)
+        .motion(.media, value: recorder.isRecording)
+        .motion(.panel, value: showMarkers)
+        .motion(.panel, value: transcriptOpen)
         // One thing open at a time; nothing stays open into the next recording.
         .onChange(of: showMarkers) { _, open in if open { transcriptOpen = false } }
         .onChange(of: transcriptOpen) { _, open in if open { showMarkers = false } }
@@ -66,20 +71,6 @@ struct DictaphoneFace: View {
             Button("Cancel", role: .cancel) { naming = nil }
         } message: {
             Text("The time is signed into the recording; the name is a note kept with it, not signed.")
-        }
-    }
-
-    @ViewBuilder private var clock: some View {
-        if let start = recorder.startedAt {
-            TimelineView(.periodic(from: start, by: 1)) { context in
-                Theme.clockText(CaptureScreen.clock(context.date.timeIntervalSince(start)), size: 64)
-                    .foregroundStyle(Theme.primary)
-                    .accessibilityLabel("Recorded")
-                    .accessibilityValue(CaptureScreen.spoken(context.date.timeIntervalSince(start)))
-            }
-        } else {
-            Theme.clockText("00:00", size: 56)
-                .foregroundStyle(Theme.tertiary)
         }
     }
 
@@ -123,7 +114,9 @@ struct DictaphoneFace: View {
     private var statusLine: some View {
         Text(statusText)
             .foregroundStyle(warning ? AnyShapeStyle(Theme.attention) : AnyShapeStyle(Theme.secondary))
-            .lineLimit(2)
+            // Two lines at most at ordinary sizes; at the accessibility sizes it wraps rather than
+            // being cut (there is room under the waveform).
+            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 5 : 2)
     }
 
     private var warning: Bool { recorder.isInterrupted || (recorder.isRecording && recorder.stereoUnavailable) }
@@ -138,7 +131,7 @@ struct DictaphoneFace: View {
             return recorder.channels == 2 ? "\(input) · stereo" : input
         }
         if recorder.isPreRolling { return "Pre-roll on · the last 10 s are kept in memory and start the recording" }
-        return stereo ? "Runs when locked · stereo where the microphones allow" : "Runs when locked"
+        return stereo ? "Keeps recording when the phone locks · stereo where the microphones allow" : "Keeps recording when the phone locks"
     }
 
     // MARK: - Markers
@@ -159,7 +152,7 @@ struct DictaphoneFace: View {
             .scrollBounceBehavior(.basedOnSize)
             .onAppear { proxy.scrollTo(markers.count - 1, anchor: .bottom) }
             .onChange(of: markers.count) { _, count in
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { proxy.scrollTo(count - 1, anchor: .bottom) }
+                withMotion(.panel) { proxy.scrollTo(count - 1, anchor: .bottom) }
             }
         }
         .padding(.horizontal, 24)
@@ -191,6 +184,33 @@ struct DictaphoneFace: View {
     }
 }
 
+/// The waveform at rest: one row of quiet dots where the bars will be, the same pitch and
+/// width. While pre-roll listens the middle of the row lifts with the level; with the
+/// microphone off nothing moves.
+private struct RestingWaveform: View {
+    let capacity: Int
+    let level: Float
+
+    var body: some View {
+        Canvas { context, size in
+            let count = max(capacity, 1)
+            let bar = size.width / CGFloat(count)
+            let mid = size.height / 2
+            for i in 0..<count {
+                let u = (CGFloat(i) + 0.5) / CGFloat(count)
+                // Gathered in the middle, as a voice is.
+                let envelope = exp(-pow((u - 0.5) / 0.18, 2))
+                let h = max(LiveWaveform.rest, CGFloat(level) * size.height * 0.6 * envelope)
+                context.fill(Path(roundedRect: CGRect(x: CGFloat(i) * bar, y: mid - h / 2, width: max(1, bar * 0.6), height: h),
+                                  cornerRadius: 1),
+                             with: .color(level > 0.02 ? Theme.secondary : LiveWaveform.restColour))
+            }
+        }
+        .motion(.feedback, value: level)
+        .accessibilityHidden(true)
+    }
+}
+
 /// The last few seconds of the input as a scrolling waveform, newest at the right, with the
 /// markers dropped in that time. Levels near clipping turn amber, then red, as the level bar
 /// did. With Reduce Motion it steps once a second instead of scrolling.
@@ -203,6 +223,9 @@ struct LiveWaveform: View {
     static func color(for level: Float) -> Color {
         level > 0.92 ? Theme.live : level > 0.75 ? Theme.attention : Theme.primary
     }
+    /// A bar's height at silence, and the colour of the bars not yet recorded: a row of dots.
+    static let rest: CGFloat = 2
+    static let restColour = Theme.tertiary.opacity(0.45)
 
     var body: some View {
         let frame = reduceMotion ? (stepped ?? (recorder.history, recorder.currentTime)) : (recorder.history, recorder.currentTime)
@@ -210,10 +233,15 @@ struct LiveWaveform: View {
             let history = frame.0
             let bar = size.width / CGFloat(history.capacity)
             let mid = size.height / 2
-            context.fill(Path(CGRect(x: 0, y: mid - 0.5, width: size.width, height: 1)), with: .color(Theme.hairline))
             let offset = history.capacity - history.levels.count
+            // Not recorded yet: the resting dots, so the row is whole from the start.
+            for i in 0..<max(offset, 0) {
+                context.fill(Path(roundedRect: CGRect(x: CGFloat(i) * bar, y: mid - Self.rest / 2, width: max(1, bar * 0.6), height: Self.rest),
+                                  cornerRadius: 1),
+                             with: .color(Self.restColour))
+            }
             for (i, level) in history.levels.enumerated() {
-                let h = max(1.5, CGFloat(level) * size.height)
+                let h = max(Self.rest, CGFloat(level) * size.height)
                 let x = CGFloat(offset + i) * bar
                 context.fill(Path(roundedRect: CGRect(x: x, y: mid - h / 2, width: max(1, bar * 0.6), height: h), cornerRadius: 1),
                              with: .color(Self.color(for: level)))

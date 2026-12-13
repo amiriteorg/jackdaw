@@ -69,7 +69,8 @@ struct ExportMenu: View {
                 Label(count == 1 ? "Export 1 item" : "Export \(count) items", systemImage: "square.and.arrow.up")
             }
         } label: {
-            if exporting { ProgressView() } else { Text("Export") }
+            // An icon, as the other actions in the bar: a word was cut off at the edge.
+            if exporting { ProgressView() } else { Image(systemName: "square.and.arrow.up") }
         }
         .disabled(count == 0 || exporting)
         .accessibilityLabel("Export")

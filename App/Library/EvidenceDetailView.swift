@@ -32,6 +32,8 @@ struct EvidenceDetailView: View {
     @State private var confirmMaps = false
     /// The recording player and the disguised-voice copy (App/Dictaphone).
     @State private var showPlayer = false
+    /// Where the player starts: a marker or transcript line tapped here.
+    @State private var playerStart: TimeInterval?
     @State private var disguising = false
     /// "Compare with…" (LibraryTools.swift).
     @State private var tool: LibraryTool?
@@ -83,7 +85,7 @@ struct EvidenceDetailView: View {
             .fullScreenCover(isPresented: $covering) { CoverAreasView(item: item) { savedCopy = $0.id } }
             .sheet(isPresented: $editing) { EditCopyView(item: item) { savedCopy = $0.id } }
             .sheet(isPresented: $disguising) { DisguiseCopyView(item: item) { savedCopy = $0.id } }
-            .fullScreenCover(isPresented: $showPlayer) { RecordingPlayerView(id: item.id) }
+            .fullScreenCover(isPresented: $showPlayer) { RecordingPlayerView(id: item.id, start: playerStart) }
             .libraryTools($tool) { savedCopy = $0.id }
             .sheet(isPresented: $showInspector) {
                 ForensicInspectorView(
@@ -156,7 +158,8 @@ struct EvidenceDetailView: View {
             } message: { Text(cleanCopyError ?? "") }
             .task {
                 let url = model.mediaURL(for: item)
-                if item.kind == .video || item.kind == .audio, playback == nil { playback = PlayerModel(url: url) }
+                // A recording plays in its one player (RecordingPlayerView); here, only its waveform.
+                if item.kind == .video, playback == nil { playback = PlayerModel(url: url) }
                 if item.kind == .audio, peaks.isEmpty { peaks = await Waveform.peaks(of: url) }
                 facts = await MediaFacts.of(url: url, kind: item.kind)
                 await verify(item, log: false)
@@ -390,15 +393,14 @@ struct EvidenceDetailView: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous))
         case .audio:
+            // One player per recording: the waveform here opens it.
             Card {
-                if let playback {
-                    Timeline(model: playback, peaks: peaks, markers: item.markers ?? [])
-                    Transport(model: playback, video: false)
-                }
-                Button {
-                    playback?.stop()
-                    showPlayer = true
-                } label: { Label("Open player", systemImage: "waveform") }
+                WaveformPreview(peaks: peaks, markers: item.markers ?? [], duration: item.duration ?? 0)
+                    .frame(height: 64)
+                    .contentShape(Rectangle())
+                    .onTapGesture { openPlayer(at: nil) }
+                    .accessibilityHidden(true)
+                Button { openPlayer(at: nil) } label: { Label("Open player", systemImage: "waveform") }
                     .buttonStyle(PillButtonStyle(prominent: false))
             }
         case .log:
@@ -424,6 +426,7 @@ struct EvidenceDetailView: View {
             VStack(spacing: 0) {
                 ForEach(Array(marks.enumerated()), id: \.offset) { index, offset in
                     Button {
+                        if item.kind == .audio { openPlayer(at: offset); return }
                         playback?.seek(to: offset)
                         if playback?.isPlaying == false { playback?.toggle() }
                     } label: {
@@ -480,7 +483,7 @@ struct EvidenceDetailView: View {
                 if transcript.segments.isEmpty {
                     Text(transcript.text).font(.body).foregroundStyle(Theme.primary).textSelection(.enabled)
                 } else {
-                    TranscriptLines(transcript: transcript, playback: playback)
+                    TranscriptLines(transcript: transcript, playback: playback) { openPlayer(at: $0) }
                 }
             } else {
                 Text("Speech recognition runs on this iPhone only; audio never leaves it. The transcript is a machine aid and is not part of the signed recording.")
@@ -493,6 +496,11 @@ struct EvidenceDetailView: View {
             }
             if let transcribeError { Text(transcribeError).font(.caption).foregroundStyle(Theme.live) }
         }
+    }
+
+    private func openPlayer(at time: TimeInterval?) {
+        playerStart = time
+        showPlayer = true
     }
 
     /// Makes a clean copy (no location, device or capture details) and opens the share sheet
@@ -767,6 +775,8 @@ private struct PhotoPreview: View {
 private struct TranscriptLines: View {
     let transcript: Transcript
     let playback: PlayerModel?
+    /// Opens the recording's player at a line.
+    let open: (TimeInterval) -> Void
 
     struct Line: Identifiable {
         let id: Int
@@ -798,8 +808,9 @@ private struct TranscriptLines: View {
             ForEach(lines) { line in
                 let current = (playback?.time ?? -1) >= line.start && (playback?.time ?? -1) < line.end
                 Button {
-                    playback?.seek(to: line.start)
-                    if playback?.isPlaying == false { playback?.toggle() }
+                    guard let playback else { open(line.start); return }
+                    playback.seek(to: line.start)
+                    if !playback.isPlaying { playback.toggle() }
                 } label: {
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
                         Text(CaptureScreen.clock(line.start)).font(Theme.mono(.caption)).foregroundStyle(Theme.tertiary)
@@ -813,6 +824,35 @@ private struct TranscriptLines: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+            }
+        }
+    }
+}
+
+/// A recording's waveform as a still picture, with its markers: a preview of what the player
+/// plays, not a second player.
+private struct WaveformPreview: View {
+    let peaks: [Float]
+    let markers: [TimeInterval]
+    let duration: TimeInterval
+
+    var body: some View {
+        Canvas { context, size in
+            let mid = size.height / 2
+            guard !peaks.isEmpty else {
+                context.fill(Path(CGRect(x: 0, y: mid - 1, width: size.width, height: 2)), with: .color(Theme.tertiary))
+                return
+            }
+            let bar = size.width / CGFloat(peaks.count)
+            for (i, peak) in peaks.enumerated() {
+                let h = max(1.5, CGFloat(peak) * size.height)
+                context.fill(Path(CGRect(x: CGFloat(i) * bar, y: mid - h / 2, width: max(1, bar * 0.7), height: h)),
+                             with: .color(Theme.secondary))
+            }
+            guard duration > 0 else { return }
+            for marker in markers {
+                let x = size.width * CGFloat(marker / duration)
+                context.fill(Path(CGRect(x: x - 1, y: 0, width: 2, height: size.height)), with: .color(Theme.attention))
             }
         }
     }

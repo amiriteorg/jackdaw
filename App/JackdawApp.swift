@@ -18,6 +18,8 @@ struct JackdawApp: App {
             UserDefaults.standard.set(true, forKey: IntroView.seenKey)
         }
         _model = State(initialValue: AppModel())
+        // Development builds keep iOS's hang reports on the phone (HangReports).
+        HangReports.shared.start()
         #if DEBUG
         // Does what the dictaphone control does on a cold launch, for UI tests.
         if ProcessInfo.processInfo.arguments.contains("-JackdawStartDictaphone") {

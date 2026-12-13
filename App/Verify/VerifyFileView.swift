@@ -11,6 +11,7 @@ struct VerifyFileView: View {
     @State private var result: Result?
     @State private var reportURL: URL?
     @State private var showInspector = false
+    @State private var viewing = false
 
     struct Result {
         var format: String?
@@ -32,6 +33,12 @@ struct VerifyFileView: View {
                         verdict(result)
                         if let report = result.report, report.state != .missing {
                             details(report)
+                        }
+                        // Shown only for files the app can show; nothing is copied into the library.
+                        if FileViewer.kind(of: url) != nil {
+                            Section {
+                                Button { viewing = true } label: { Label("View file", systemImage: "eye") }
+                            }
                         }
                         Section("Forensics") {
                             Button {
@@ -82,6 +89,7 @@ struct VerifyFileView: View {
                     expectedAudioChunkHashes: result?.report.flatMap { $0.isIntact && !$0.signedAudioChunkHashes.isEmpty ? $0.signedAudioChunkHashes : nil }
                 )
             }
+            .fullScreenCover(isPresented: $viewing) { FileViewer(url: url) }
             .task { result = await Self.check(url) }
         }
     }

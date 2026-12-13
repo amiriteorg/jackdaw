@@ -21,11 +21,11 @@ struct FirstRunCoach: View {
                 card(step)
                     .padding(.horizontal, 16)
                     .padding(.top, 56)
-                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                    .transition(reduceMotion ? .opacity : .offset(y: -12).combined(with: .opacity))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .animation(reduceMotion ? .linear(duration: 0.15) : .snappy(duration: 0.3), value: guide.step)
+        .motion(.panel, value: guide.step)
         .onChange(of: model.items.map(\.id)) { _, _ in guide.observe(library: model.items, pending: model.pendingCount) }
         .onChange(of: model.pendingCount) { _, pending in guide.observe(library: model.items, pending: pending) }
         .onChange(of: guide.step) { _, step in
@@ -51,11 +51,19 @@ struct FirstRunCoach: View {
                 } else if step == .sealed {
                     Image(systemName: "checkmark.seal.fill").foregroundStyle(Theme.intact).accessibilityHidden(true)
                 }
-                Text(FirstRun.line(step, guide.experience, cameraAvailable: cameraAvailable))
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.primary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                    Text(FirstRun.line(step, guide.experience, cameraAvailable: cameraAvailable))
+                        .font(Theme.TypeScale.body)
+                        .foregroundStyle(Theme.primary)
+                    // How the controls work: taught here, once, not written over the viewfinder.
+                    if let tip = FirstRun.tip(step, guide.experience, cameraAvailable: cameraAvailable) {
+                        Text(tip)
+                            .font(Theme.TypeScale.support)
+                            .foregroundStyle(Theme.secondary)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             switch step {
             case .ask:

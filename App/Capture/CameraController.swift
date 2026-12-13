@@ -37,7 +37,10 @@ final class CameraController {
     }
 
     private(set) var state: State = .idle
-    private(set) var isRecording = false
+    private(set) var isRecording = false {
+        // One lens is held for a whole recording: the Camera Control's zoom pauses meanwhile.
+        didSet { if isRecording != oldValue { worker.setZoomControlEnabled(!isRecording) } }
+    }
     /// When the first frame of the recording under way was captured; nil until the movie
     /// output has started writing, so the clock and markers count from the file's start.
     private(set) var recordingStarted: Date?
@@ -72,9 +75,7 @@ final class CameraController {
     /// it came from the end of a pinch or a tapped stop, so it may still move to the best lens.
     private var pendingPinch: (zoom: Double, final: Bool)?
     /// Zoom against the main lens (0.5 … 20): the lens's own factor times its digital zoom.
-    private(set) var zoom: Double = 1 {
-        didSet { if zoom != oldValue { worker.showZoomOnControl(zoom) } }
-    }
+    private(set) var zoom: Double = 1
     /// How the next photo or recording is turned, in degrees (90 = portrait for the back
     /// camera, 0 and 180 = landscape). Set from the phone's orientation.
     var captureAngle: CGFloat = 90
@@ -190,10 +191,8 @@ final class CameraController {
             merged.force = waiting.force || new.force
             return merged
         }) { [weak self] request in await self?.performRebuild(request) }
-        worker.setControlHandlers(.init(zoom: { [weak self] wanted in
-            self?.cameraControlZoom(to: wanted)
-        }, settled: { [weak self] in
-            self?.cameraControlSettled()
+        worker.setControlHandlers(.init(zoom: { [weak self] shown in
+            self?.cameraControlZoomed(to: shown)
         }, bias: { [weak self] bias in
             Task { @MainActor in self?.setExposureBias(bias) }
         }, fullscreen: { [weak self] full in
@@ -328,21 +327,13 @@ final class CameraController {
         if virtualLensIDs.indices.contains(index) { currentLensID = virtualLensIDs[index] }
     }
 
-    /// The Camera Control is zooming: as a pinch does, crossing lenses as it goes.
-    private var cameraControlZooming = false
-
-    private func cameraControlZoom(to wanted: Double) {
-        cameraControlZooming = true
-        pinch(to: wanted)
-    }
-
-    /// The Camera Control was let go: settle on the best lens for the zoom, as at the end of
-    /// a pinch.
-    private func cameraControlSettled() {
-        guard cameraControlZooming else { return }
-        cameraControlZooming = false
-        guard let request = lastRequest else { return }
-        Task { await setZoom(zoom, final: true, forVideo: request.forVideo, video: request.video) }
+    /// The Camera Control's zoom slider moved the camera (it drives the device itself, as in
+    /// the Camera app): show where it is. Never set the zoom back from here; doing so fed the
+    /// device's factor back as the shown zoom and jumped the other way.
+    private func cameraControlZoomed(to shown: Double) {
+        guard !isRecording, !switchingLens else { return }
+        zoom = shown
+        noteVirtualLens()
     }
 
     func selectLens(_ lens: Lens, forVideo: Bool, video: VideoFormat) async {
@@ -1592,10 +1583,9 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
 
     /// What the Camera Control's controls report back to the controller.
     struct ControlHandlers: Sendable {
-        /// The zoom picker asked for a zoom (against the main lens).
+        /// The Camera Control's zoom slider moved the camera to this zoom (against the main
+        /// lens).
         var zoom: @MainActor @Sendable (Double) -> Void
-        /// The Camera Control was let go.
-        var settled: @MainActor @Sendable () -> Void
         /// The exposure slider was moved.
         var bias: @Sendable (Float) -> Void
         /// The Camera Control's overlay filled the screen (true) or went back (false).
@@ -1603,51 +1593,41 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
     }
     private var controlHandlers: ControlHandlers?
     private var biasControl: AVCaptureSlider?
-    private var zoomControl: AVCaptureIndexPicker?
-    /// The zooms the picker offers, smallest first; it lists them largest first.
-    private var controlZooms: [Double] = []
+    private var zoomControl: AVCaptureSystemZoomSlider?
     /// What the installed controls were built from, so they're rebuilt only when it changes
     /// (not when a pinch moves to another lens of the same set).
     private var controlsKey: String?
-    /// A finger is on the Camera Control: the picker isn't moved from here meanwhile.
-    private var controlsActive = false
 
     func setControlHandlers(_ handlers: ControlHandlers) { queue.async { self.controlHandlers = handlers } }
 
-    /// The Camera Control (iPhone 16 and later): zoom across the lenses, and exposure
-    /// compensation in third stops. On `queue`.
+    /// The Camera Control (iPhone 16 and later): zoom, and exposure compensation in third
+    /// stops. On `queue`.
     ///
-    /// Zoom is Jackdaw's own picker, not the system zoom slider: the system slider runs like
-    /// any slider, larger values the other way from the Camera app's zoom, which puts the
-    /// longer zooms to the left as Jackdaw's own zoom dial does. Listing the zooms largest
-    /// first makes the same slide zoom the same way as in the Camera app.
+    /// Zoom is the system zoom slider, the Camera app's own: it moves the device's zoom
+    /// directly (across the lenses on the multi-lens camera), follows zoom set elsewhere by
+    /// itself, and slides the way the Camera app does. Its action only reports the device's
+    /// factor, turned here into the zoom shown against the main lens.
     private func installControls(session: AVCaptureSession, camera: AVCaptureDevice, info: Info) {
         guard session.supportsControls, let handlers = controlHandlers else { return }
-        let lenses = info.lenses.map(\.zoomLens)
-        let range = info.virtualZoom?.range ?? ZoomPlanner.range(lenses)
-        let zooms = ZoomPlanner.controlStops(range: range, marks: ZoomPlanner.stops(lenses))
         // The same third stops, within ±3, as the EV dial on screen.
         let low = max(camera.minExposureTargetBias, -3), high = min(camera.maxExposureTargetBias, 3)
         let thirds = stride(from: (low * 3).rounded(.up), through: (high * 3).rounded(.down), by: 1).map { $0 / 3 }
-        let key = "\(zooms) \(thirds)"
-        guard !zooms.isEmpty, controlsKey != key else { return }
+        // The slider belongs to one device: rebuilt when the camera (not just the zoom) changes.
+        let key = "\(camera.uniqueID) \(thirds)"
+        guard controlsKey != key else { return }
         controlsKey = key
         session.beginConfiguration()
         defer { session.commitConfiguration() }
         session.setControlsDelegate(self, queue: queue)
         for control in session.controls { session.removeControl(control) }
 
-        let zoom = AVCaptureIndexPicker("Zoom", symbolName: "plus.magnifyingglass",
-                                        localizedIndexTitles: zooms.reversed().map { ZoomPlanner.label($0) + "×" })
-        controlZooms = zooms
-        let factor = Double(camera.videoZoomFactor)
-        let now = info.virtualZoom.map { $0.zoom(forDevice: factor) }
-            ?? (info.lenses.first { $0.id == camera.uniqueID }?.factor ?? 1) * factor
-        zoom.selectedIndex = controlIndex(of: now)
-        zoom.setActionQueue(queue) { [weak self] index in
-            guard let self, self.controlZooms.indices.contains(self.controlZooms.count - 1 - index) else { return }
-            let wanted = self.controlZooms[self.controlZooms.count - 1 - index]
-            DispatchQueue.main.async { MainActor.assumeIsolated { handlers.zoom(wanted) } }
+        // Device factor to the zoom shown: the virtual camera's mapping, or this lens's own
+        // factor times its digital zoom.
+        let virtual = info.virtualZoom
+        let lensFactor = info.lenses.first { $0.id == camera.uniqueID }?.factor ?? 1
+        let zoom = AVCaptureSystemZoomSlider(device: camera) { factor in
+            let shown = virtual.map { $0.zoom(forDevice: Double(factor)) } ?? lensFactor * Double(factor)
+            DispatchQueue.main.async { MainActor.assumeIsolated { handlers.zoom(shown) } }
         }
         zoomControl = zoom
 
@@ -1661,21 +1641,9 @@ private final class CameraWorker: NSObject, @unchecked Sendable {
         }
     }
 
-    /// The picker's index for the zoom nearest `zoom` (largest first).
-    private func controlIndex(of zoom: Double) -> Int {
-        guard let nearest = controlZooms.indices.min(by: { abs(log(controlZooms[$0] / zoom)) < abs(log(controlZooms[$1] / zoom)) })
-        else { return 0 }
-        return controlZooms.count - 1 - nearest
-    }
-
-    /// Shows a zoom set elsewhere (a pinch, a zoom stop) on the picker, unless a finger is on
-    /// the Camera Control.
-    func showZoomOnControl(_ zoom: Double) {
-        queue.async {
-            guard let control = self.zoomControl, !self.controlsActive, zoom > 0 else { return }
-            let index = self.controlIndex(of: zoom)
-            if control.selectedIndex != index { control.selectedIndex = index }
-        }
+    /// Pauses the Camera Control's zoom while recording (one lens per recording).
+    func setZoomControlEnabled(_ enabled: Bool) {
+        queue.async { self.zoomControl?.isEnabled = enabled }
     }
 
     /// Shows compensation set elsewhere (the EV dial, a tap that resets it) on the slider.
@@ -2013,9 +1981,7 @@ private final class PhotoHandler: NSObject, AVCapturePhotoCaptureDelegate, @unch
 }
 
 extension CameraWorker: AVCaptureSessionControlsDelegate {
-    func sessionControlsDidBecomeActive(_ session: AVCaptureSession) {
-        controlsActive = true
-    }
+    func sessionControlsDidBecomeActive(_ session: AVCaptureSession) {}
 
     func sessionControlsWillEnterFullscreenAppearance(_ session: AVCaptureSession) {
         controlHandlers?.fullscreen(true)
@@ -2026,8 +1992,6 @@ extension CameraWorker: AVCaptureSessionControlsDelegate {
     }
 
     func sessionControlsDidBecomeInactive(_ session: AVCaptureSession) {
-        controlsActive = false
         controlHandlers?.fullscreen(false)
-        if let settled = controlHandlers?.settled { DispatchQueue.main.async { MainActor.assumeIsolated { settled() } } }
     }
 }

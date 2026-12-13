@@ -48,4 +48,14 @@ actor IntegrityChecker {
         guard !Task.isCancelled else { return nil }
         return .of(recorded: expectedSHA256, current: hash, report: try? ProvenanceVerifier.verify(fileAt: url, mimeType: mimeType))
     }
+
+    /// The same check, keeping the Content Credentials report for the viewer's info panel.
+    func inspect(url: URL, mimeType: String, expectedSHA256: String) -> (verdict: IntegrityVerdict, report: VerificationReport?)? {
+        guard !Task.isCancelled else { return nil }
+        let hash = try? Hashing.sha256Hex(ofFileAt: url)
+        guard let hash, hash == expectedSHA256 else { return (.of(recorded: expectedSHA256, current: hash, report: nil), nil) }
+        guard !Task.isCancelled else { return nil }
+        let report = try? ProvenanceVerifier.verify(fileAt: url, mimeType: mimeType)
+        return (.of(recorded: expectedSHA256, current: hash, report: report), report)
+    }
 }

@@ -53,6 +53,46 @@ enum DebugSeed {
         if ProcessInfo.processInfo.arguments.contains("-JackdawSeedMore") { await more(model) }
         if ProcessInfo.processInfo.arguments.contains("-JackdawSeedRaw") { raw(model) }
         if ProcessInfo.processInfo.arguments.contains("-JackdawSeedBig") { big(model) }
+        if ProcessInfo.processInfo.arguments.contains("-JackdawSeedVideo") { await video(model) }
+        if ProcessInfo.processInfo.arguments.contains("-JackdawSeedLog") { noiseLog(model) }
+    }
+
+    /// `-JackdawSeedVideo` as well: a 6 s video with markers at 1.5 s and 4 s, for the
+    /// viewer's player (filmstrip, frame steps, markers, saving a frame).
+    @MainActor
+    private static func video(_ model: AppModel) async {
+        let url = model.newScratchURL(extension: "mov")
+        guard (try? await movie(at: url, seconds: 6, portrait: false, hue: 0.58)) != nil else { return }
+        let context = model.captureContext(at: Date().addingTimeInterval(-600), location: nil, duration: 6,
+                                           settings: ["camera": "Back Wide", "pipeline": "Generated sample (debug)", "codec": "H.264",
+                                                      "resolution": "1280 × 720", "frame_rate": "30 fps"],
+                                           markers: [1.5, 4.0])
+        model.submit(file: url, kind: .video, format: .quickTime, context: context)
+    }
+
+    /// `-JackdawSeedLog` as well: a two-minute noise log with a clip and a mark, signed like
+    /// the sound level meter's.
+    @MainActor
+    private static func noiseLog(_ model: AppModel) {
+        let start = Date().addingTimeInterval(-1200)
+        let readings = (0..<120).map { (second: Int) -> NoiseReading in
+            let t = Double(second)
+            let loud: Double = second >= 60 && second < 72 ? 1 : 0
+            let leq: Double = 48 + 6 * sin(t / 9) + 14 * loud
+            let lmax: Double = 56 + 7 * sin(t / 7) + 16 * loud
+            return NoiseLog.rounded(NoiseReading(second: second, leq: leq, lmax: lmax))
+        }
+        let log = NoiseLog(startedAt: start, endedAt: start.addingTimeInterval(120), calibrationOffset: 0, sampleRate: 48_000,
+                           deviceModel: DeviceInfo.modelIdentifier, systemVersion: UIDevice.current.systemVersion,
+                           appVersion: "debug", input: "Generated sample (debug)", threshold: 65, holdSeconds: 5,
+                           readings: readings, markers: [30], clips: [.init(start: 60, seconds: 12)])
+        let file = model.newScratchURL(extension: MediaFormat.svg.fileExtension)
+        guard (try? Data(log.svg().utf8).write(to: file, options: .atomic)) != nil else { return }
+        var context = model.captureContext(at: start, location: nil, duration: 120,
+                                           settings: ["readings": "120, one per second (LAeq 1 s, LAFmax)", "input": "Generated sample (debug)"],
+                                           markers: [30])
+        context.libraryTitle = "Noise log"
+        model.submit(file: file, kind: .log, format: .svg, context: context)
     }
 
     /// `-JackdawSeedBig` as well: four 48 MP JPEGs with sensor-like grain (about 15 MB each),

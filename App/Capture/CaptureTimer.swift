@@ -132,7 +132,7 @@ final class CaptureTimer {
 }
 
 /// The HUD tag that chooses the timer: off, a 3 or 10 second self-timer, or the
-/// intervalometer with its interval and photo count.
+/// series (a photo every so often) with its interval and photo count.
 struct TimerTag: View {
     @Bindable var timer: CaptureTimer
 
@@ -142,7 +142,7 @@ struct TimerTag: View {
                 Text("Off").tag(CaptureTimer.Mode.off)
                 Text("Self-timer, 3 s").tag(CaptureTimer.Mode.selfTimer3)
                 Text("Self-timer, 10 s").tag(CaptureTimer.Mode.selfTimer10)
-                Text("Intervalometer").tag(CaptureTimer.Mode.interval)
+                Text("Series").tag(CaptureTimer.Mode.interval)
             }
             if timer.mode == .interval {
                 Picker("Every", selection: $timer.interval) {
@@ -159,9 +159,9 @@ struct TimerTag: View {
         } label: {
             Group {
                 if let label = timer.shortLabel {
-                    HUDTag(label, symbol: "timer", tone: .accent, trailing: "chevron.down")
+                    Chip(label, symbol: "timer", tone: .selected, trailing: "chevron.down").face
                 } else {
-                    HUDTag("", symbol: "timer", tone: .plain, trailing: "chevron.down")
+                    Chip("", symbol: "timer", trailing: "chevron.down").face
                 }
             }
             .frame(minHeight: 44)

@@ -76,4 +76,14 @@ public enum FirstRun {
             return ""
         }
     }
+
+    /// How the capture controls work, under the capture step's line: the tips the capture
+    /// screen used to write over the viewfinder. Nil for the other steps, and when the camera
+    /// isn't there to try them on.
+    public static func tip(_ step: Step, _ experience: Experience, cameraAvailable: Bool = true) -> String? {
+        guard step == .take, cameraAvailable else { return nil }
+        return experience == .new
+            ? "Touch and hold the round button to see what it will sign into the photo."
+            : "Touch and hold the shutter to see what the next capture signs. MANUAL sets focus, shutter, ISO, white balance and EV, signed with each capture."
+    }
 }
