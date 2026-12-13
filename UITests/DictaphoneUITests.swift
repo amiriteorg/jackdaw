@@ -172,9 +172,14 @@ final class DictaphoneUITests: XCTestCase {
         playerPlay.tap()
         XCTAssertTrue(waitForLabel(playerPlay, "Pause"), "playback did not start")
         Thread.sleep(forTimeInterval: 1.5)
-        app.buttons["Forward 15 seconds"].tap()  // past the 14 s end: stops there
+        // The full player's own buttons: the inline player behind it skips 15 s too.
+        let forward = app.buttons["player.forward"]
+        XCTAssertEqual(forward.label, "Forward 15 seconds")
+        forward.tap()  // past the 14 s end: stops there
         XCTAssertTrue(waitForLabel(playerPlay, "Play", timeout: 5), "skipping past the end did not stop")
-        app.buttons["Back 15 seconds"].tap()
+        let back = app.buttons["player.back"]
+        XCTAssertEqual(back.label, "Back 15 seconds")
+        back.tap()
         snap("player-transport")
         app.buttons["Done"].tap()
         // The original still verifies after all of that.

@@ -220,6 +220,7 @@ private struct PlayerTransport: View {
             .accessibilityValue(Self.label(player.rate))
             Spacer()
             button("gobackward.15", "Back 15 seconds") { player.skip(-15) }
+                .accessibilityIdentifier("player.back")
             Spacer()
             Button { player.toggle() } label: {
                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
@@ -233,6 +234,7 @@ private struct PlayerTransport: View {
             .accessibilityIdentifier("player.play")
             Spacer()
             button("goforward.15", "Forward 15 seconds") { player.skip(15) }
+                .accessibilityIdentifier("player.forward")
             Spacer()
             Menu {
                 Toggle(isOn: Binding(get: { player.voiceBoost }, set: { player.voiceBoost = $0 })) {
