@@ -57,48 +57,14 @@ final class AudioRecorder: NSObject {
     /// capture screen still holds this one's markers until its completion has read them.
     private(set) var isFinishing = false
     /// Stereo was set up on the session, so a mono recording has to undo it.
-    /// Only touched on `sessionQueue`.
-    nonisolated(unsafe) private static var stereoPreferred = false
-
-    /// Audio-session work happens here, never on the main thread. Activating or deactivating
-    /// the session and starting an engine block until the audio system answers, which took
-    /// seconds while the camera was letting go of the microphone (a 6 s hang on opening the
-    /// dictaphone). One serial queue also keeps them in the order they were asked for.
-    nonisolated static let sessionQueue = DispatchQueue(label: "org.amirite.jackdaw.audio-session", qos: .userInitiated)
-
-    nonisolated static func onSessionQueue<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
-        try await withCheckedThrowingContinuation { continuation in
-            sessionQueue.async { continuation.resume(with: Result { try work() }) }
-        }
-    }
-
-    /// What the session gives once active: read on `sessionQueue` with the activation.
-    struct ActiveSession: Sendable {
-        var input: String
-        var sampleRate: Double
-        var stereoLayout: String?
-    }
-
-    /// Sets up and activates the session for recording. On `sessionQueue`.
-    nonisolated private static func activate(stereo: Bool) throws -> ActiveSession {
-        let session = try configureSession(stereo: stereo)
-        return ActiveSession(input: describe(session.currentRoute.inputs.first), sampleRate: session.sampleRate,
-                             stereoLayout: stereoLayout(session))
-    }
-
-    /// Deactivates the session, letting other audio resume. Queued, not waited for.
-    nonisolated static func deactivateSession() {
-        sessionQueue.async { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
-    }
-    /// Arming in flight is abandoned when this moves on (disarmed, or a recording took over).
-    private var armGeneration = 0
+    private static var stereoPreferred = false
 
     #if DEBUG
     static let debugMediaReset = Notification.Name("JackdawDebugMediaServicesReset")
     #endif
 
-    nonisolated static let sampleRate = 48_000.0
-    nonisolated static let bitDepth = 24
+    static let sampleRate = 48_000.0
+    static let bitDepth = 24
 
     private static func fileSettings(channels: Int) -> [String: Any] {
         [
@@ -112,7 +78,7 @@ final class AudioRecorder: NSObject {
         ]
     }
 
-    nonisolated private static func configureSession(stereo: Bool) throws -> AVAudioSession {
+    private static func configureSession(stereo: Bool = DictaphoneOptions.stereo) throws -> AVAudioSession {
         let session = AVAudioSession.sharedInstance()
         // No Bluetooth options: HFP would drop the microphone to 16 kHz narrowband.
         try session.setCategory(.record, mode: .measurement)
@@ -124,7 +90,7 @@ final class AudioRecorder: NSObject {
 
     /// Asks for the built-in microphones' stereo pattern. Only when they are the input in
     /// use: a headset or USB microphone someone plugged in stays theirs.
-    nonisolated private static func preferStereo(_ session: AVAudioSession) {
+    private static func preferStereo(_ session: AVAudioSession) {
         let current = session.currentRoute.inputs.first?.portType
         guard current == nil || current == .builtInMic,
               let mic = session.availableInputs?.first(where: { $0.portType == .builtInMic }),
@@ -143,7 +109,7 @@ final class AudioRecorder: NSObject {
         }
     }
 
-    nonisolated private static func preferMono(_ session: AVAudioSession) {
+    private static func preferMono(_ session: AVAudioSession) {
         guard stereoPreferred else { return }
         stereoPreferred = false
         if let mic = session.availableInputs?.first(where: { $0.portType == .builtInMic }) {
@@ -155,7 +121,7 @@ final class AudioRecorder: NSObject {
 
     /// The stereo layout the session actually gives, read back after it is active; nil when
     /// it gives anything else.
-    nonisolated private static func stereoLayout(_ session: AVAudioSession) -> String? {
+    private static func stereoLayout(_ session: AVAudioSession) -> String? {
         guard session.inputNumberOfChannels >= 2,
               let input = session.currentRoute.inputs.first, input.portType == .builtInMic,
               let source = input.selectedDataSource, source.selectedPolarPattern == .stereo else { return nil }
@@ -167,39 +133,26 @@ final class AudioRecorder: NSObject {
     func armPreRoll(seconds: Double) {
         guard !isRecording, !isStarting, preRoll == nil, AVAudioApplication.shared.recordPermission == .granted,
               MicrophoneBroker.shared.claim(.preRoll) else { return }
-        armGeneration += 1
-        let generation = armGeneration
-        let stereo = DictaphoneOptions.stereo
-        Task {
-            // Off the main thread: activating the session and starting the engine can block.
-            let roll = try? await Self.onSessionQueue { () -> PreRoll in
-                let active = try Self.activate(stereo: stereo)
-                let roll = PreRoll(seconds: seconds, channels: stereo && active.stereoLayout != nil ? 2 : 1)
-                try roll.start()
-                return roll
-            }
-            // Disarmed, or a recording started, while this was setting up: let it go.
-            guard generation == armGeneration, MicrophoneBroker.shared.holder == .preRoll, let roll else {
-                if let roll { Self.sessionQueue.async { roll.stop() } }
-                if generation == armGeneration { disarmPreRoll() }
-                return
-            }
+        do {
+            let stereo = DictaphoneOptions.stereo
+            let session = try Self.configureSession(stereo: stereo)
+            let roll = PreRoll(seconds: seconds, channels: stereo && Self.stereoLayout(session) != nil ? 2 : 1)
+            try roll.start()
             preRoll = roll
             isPreRolling = true
+        } catch {
+            disarmPreRoll()
         }
     }
 
     func disarmPreRoll() {
-        armGeneration += 1
-        let roll = preRoll
+        preRoll?.stop()
         preRoll = nil
         isPreRolling = false
         MicrophoneBroker.shared.release(.preRoll)
-        // Queued behind any arming still running, so the session is never left on.
-        Self.sessionQueue.async { roll?.stop() }
         // Not while the sound level meter has the session: deactivating it would stop the meter.
         if !isRecording, !isStarting, MicrophoneBroker.shared.holder == nil {
-            Self.deactivateSession()
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
     }
 
@@ -226,7 +179,6 @@ final class AudioRecorder: NSObject {
         // Take what the pre-roll kept before the recorder claims the microphone.
         preRollFile = nil
         var kept: (samples: [Float], rate: Double, channels: Int)?
-        armGeneration += 1
         if let roll = preRoll {
             kept = (roll.take(), roll.sampleRate, roll.channels)
             preRoll = nil
@@ -234,9 +186,9 @@ final class AudioRecorder: NSObject {
         }
         do {
             let stereo = DictaphoneOptions.stereo
-            let session = try await Self.onSessionQueue { try Self.activate(stereo: stereo) }
-            inputName = session.input
-            let layout = stereo ? session.stereoLayout : nil
+            let session = try Self.configureSession(stereo: stereo)
+            inputName = Self.describe(session.currentRoute.inputs.first)
+            let layout = stereo ? Self.stereoLayout(session) : nil
             channels = layout == nil ? 1 : 2
             stereoUnavailable = stereo && layout == nil
             // Joined only when it matches the recording; a mono pre-roll can't start a stereo file.
@@ -305,7 +257,7 @@ final class AudioRecorder: NSObject {
     var currentTime: TimeInterval { (recorder?.currentTime ?? 0) + (preRollFile?.seconds ?? 0) }
 
     /// A readable name for the input in use (the system's port names are internal codes).
-    nonisolated static func describe(_ port: AVAudioSessionPortDescription?) -> String {
+    static func describe(_ port: AVAudioSessionPortDescription?) -> String {
         guard let port else { return "" }
         switch port.portType {
         case .builtInMic: return "iPhone microphone"
@@ -409,7 +361,7 @@ final class AudioRecorder: NSObject {
         isInterrupted = false
         startedAt = nil
         level = 0
-        Self.deactivateSession()
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         MicrophoneBroker.shared.release(.dictaphone)
         let completion = completion
         self.completion = nil
