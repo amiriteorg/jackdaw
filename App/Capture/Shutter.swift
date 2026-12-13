@@ -49,24 +49,27 @@ struct Shutter: View {
         let line = CaptureReadout.line(spec)
         ShutterButton(mode: mode, recording: recording, locked: locked, spoken: recording ? nil : CaptureReadout.spoken(line),
                       pressed: pressed, action: tapped)
-            .overlay(alignment: .top) {
-                if let shown {
-                    Text(shown)
-                        .font(Theme.TypeScale.support.monospacedDigit().weight(.medium))
-                        .foregroundStyle(Theme.primary)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(3)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, Theme.Space.s)
-                        .glass(RoundedRectangle(cornerRadius: Theme.Radius.inset, style: .continuous), tint: Theme.ground)
-                        .frame(width: 320)
-                        .fixedSize(horizontal: false, vertical: true)
-                        // Above the shutter, clear of it, over the mode picker for the moment it shows.
-                        .visualEffect { content, proxy in content.offset(y: -proxy.size.height - Theme.Space.s) }
-                        .allowsHitTesting(false)
-                        .accessibilityLabel(CaptureReadout.spoken(shown))
-                        .transition(.pop)
+            // Above the shutter, clear of it, over the mode picker for the moment it shows: laid
+            // out over a space the shutter's height, so where it is drawn is where it is.
+            .overlay(alignment: .bottom) {
+                VStack(spacing: Theme.Space.s) {
+                    if let shown {
+                        Text(shown)
+                            .font(Theme.TypeScale.support.monospacedDigit().weight(.medium))
+                            .foregroundStyle(Theme.primary)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(3)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, Theme.Space.s)
+                            .glass(RoundedRectangle(cornerRadius: Theme.Radius.inset, style: .continuous), tint: Theme.ground)
+                            .frame(width: 320)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityLabel(CaptureReadout.spoken(shown))
+                            .transition(.pop)
+                    }
+                    Color.clear.frame(width: 80, height: 80)
                 }
+                .allowsHitTesting(false)
             }
             .onChange(of: line) { _, new in if shown != nil { shown = new } }
             .onChange(of: recording) { _, now in if now { hide() } }
