@@ -26,11 +26,17 @@ targets:
         product: JackdawKit
       - package: JackdawKit
         product: JackdawCore
+      # Into the app wrapper's Extensions folder itself. XcodeGen's default copies to
+      # $(BUILT_PRODUCTS_DIR)/$(EXTENSIONS_FOLDER_PATH), which in an archive is a different
+      # path to the same app, and the archive warns that the extension is misplaced.
       - target: JackdawLockedCapture
+        copy:
+          destination: wrapper
+          subpath: Extensions
       - target: JackdawControls
     postBuildScripts:
-      - name: Fix C2PAC MinimumOSVersion
-        path: scripts/fix-c2pac-plist.sh
+      - name: Drop the empty C2PAC stub
+        path: scripts/c2pac-embed.sh
         basedOnDependencyAnalysis: false
     settings:
       base:
