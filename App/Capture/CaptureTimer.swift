@@ -159,9 +159,9 @@ struct TimerTag: View {
         } label: {
             Group {
                 if let label = timer.shortLabel {
-                    HUDTag(label, symbol: "timer", tone: .accent, trailing: "chevron.down")
+                    Chip(label, symbol: "timer", tone: .selected, trailing: "chevron.down").face
                 } else {
-                    HUDTag("", symbol: "timer", tone: .plain, trailing: "chevron.down")
+                    Chip("", symbol: "timer", trailing: "chevron.down").face
                 }
             }
             .frame(minHeight: 44)

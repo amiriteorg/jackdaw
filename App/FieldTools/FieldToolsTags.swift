@@ -29,7 +29,7 @@ struct FieldToolsTags: View {
                     }
                     .foregroundStyle(Theme.primary)
                     .padding(.horizontal, 9)
-                    .frame(height: HUDTag.height)
+                    .frame(height: Chip.height)
                     .glass(Capsule())
                 }
                 .frame(minHeight: 44)
@@ -66,10 +66,8 @@ struct FieldToolsTags: View {
                     Label("Stop capturing for the walkthrough", systemImage: "xmark")
                 }
             } label: {
-                HUDTag(target.title, symbol: "checklist", tone: .accent, trailing: "chevron.down")
+                Chip(target.title, symbol: "checklist", tone: .selected, trailing: "chevron.down")
                     .frame(maxWidth: 150)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
             }
             .disabled(busy)
             .accessibilityLabel("Capturing for walkthrough step \(target.title), filed in \(target.folder)")

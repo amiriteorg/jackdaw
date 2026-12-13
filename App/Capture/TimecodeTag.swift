@@ -13,7 +13,7 @@ struct TimecodeTag: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: reduceMotion ? 1 : 1 / Double(max(rate, 1)))) { context in
             let code = Timecode(timeOfDay: context.date, rate: rate)
-            HUDTag("TC \(code)")
+            Chip("TC \(code)")
                 .fixedSize()
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Timecode")

@@ -16,13 +16,13 @@ struct Chip: View {
 
     let text: String
     var symbol: String?
-    var trailing: String?
     var tone: Tone = .neutral
+    var trailing: String?
     var surface: Surface = .media
     /// Values are mono (the Compared-Data rule); a word that isn't a value is SF.
     var mono = true
 
-    init(_ text: String, symbol: String? = nil, trailing: String? = nil, tone: Tone = .neutral,
+    init(_ text: String, symbol: String? = nil, tone: Tone = .neutral, trailing: String? = nil,
          surface: Surface = .media, mono: Bool = true) {
         self.text = text
         self.symbol = symbol

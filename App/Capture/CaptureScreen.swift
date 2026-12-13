@@ -205,11 +205,6 @@ struct CaptureScreen: View {
             if flash { Color.white.opacity(0.55).ignoresSafeArea().allowsHitTesting(false) }
             VStack(spacing: 0) {
                 hud
-                // Recording tools: the timecode while video records.
-                if mode == .video, camera.recordingStarted != nil {
-                    HStack { TimecodeTag(rate: model.settings.videoFrameRate); Spacer() }
-                        .padding(.horizontal, 16)
-                }
                 if showManual, mode == .photo, !discreet {
                     HStack { HistogramView(camera: camera); Spacer() }
                         .padding(.horizontal, 16)
@@ -413,16 +408,21 @@ struct CaptureScreen: View {
 
     // MARK: - HUD
 
+    /// One row of chips. Idle: the format, the timer, location, what is set by hand and
+    /// warnings, and settings at the end. Recording: the clock (with the level under it in
+    /// video), the timecode and the markers. Storage shows only when it is running low.
     private var hud: some View {
         HStack(spacing: 6) {
             // The dictaphone's face carries its own large clock, waveform and markers, so
             // the HUD doesn't repeat them.
             if let start = recordingStart, mode != .audio {
-                RecordingClock(since: start)
-                if mode == .video { LevelBar(camera: camera).frame(width: 46) }
+                RecordingClock(since: start, camera: mode == .video ? camera : nil)
+                if mode == .video, camera.recordingStarted != nil {
+                    TimecodeTag(rate: model.settings.videoFrameRate)
+                }
                 if !markers.isEmpty {
-                    HUDTag("\(markers.count) MARK", tone: .attention)
-                        .accessibilityElement(children: .ignore)
+                    Chip("\(markers.count) MARK", tone: .attention)
+                        .fixedSize()
                         .accessibilityLabel(markers.count == 1 ? "1 marker" : "\(markers.count) markers")
                 }
             } else if recordingStart == nil {
@@ -432,31 +432,26 @@ struct CaptureScreen: View {
             FieldToolsTags(busy: busy) { open(.library) }
             if !model.settings.captureFolder.isEmpty, FieldTools.shared.captureTarget == nil { folderTag }
             Spacer(minLength: 4)
-            if let storage = StorageEstimate.label(mode: mode, raw: rawActive, video: model.settings.videoFormat) {
-                HUDTag(storage.replacingOccurrences(of: "≈ ", with: ""), symbol: mode == .photo ? "photo.stack" : "internaldrive",
-                       tone: storage == "LOW" ? .warning : .plain)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(storage == "LOW" ? "Storage low" : (mode == .photo ? "Room for about \(storage.replacingOccurrences(of: "≈ ", with: "")) photos" : "Recording time left, about \(storage.replacingOccurrences(of: "≈ ", with: ""))"))
+            if let storage = StorageEstimate.lowLabel(mode: mode, raw: rawActive, video: model.settings.videoFormat) {
+                let amount = storage.replacingOccurrences(of: "≈ ", with: "")
+                Chip(amount, symbol: mode == .photo ? "photo.stack" : "internaldrive",
+                     tone: storage == "LOW" ? .live : .attention)
+                    .fixedSize()
+                    .accessibilityLabel(storage == "LOW" ? "Storage low"
+                                        : mode == .photo ? "Storage low: room for about \(amount) photos" : "Storage low: about \(amount) left")
             }
             if !busy {
-                Button { open(.settings) } label: {
-                    Image(systemName: "slider.horizontal.3")
-                        .upright(orientation)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Theme.primary)
-                        .frame(width: HUDTag.height + 6, height: HUDTag.height + 6)
-                        .glass(Circle(), interactive: true)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+                IconButton(symbol: "slider.horizontal.3", label: "Settings", diameter: Chip.height, orientation: orientation) {
+                    open(.settings)
                 }
-                .accessibilityLabel("Settings")
             }
         }
         .padding(.leading, 16)
         // The settings button's 44 pt hit area insets its circle by 8 pt; without it
-        // (while recording), the last tag needs the full 16 pt to mirror the leading edge.
+        // (while recording), the last chip needs the full 16 pt to mirror the leading edge.
         .padding(.trailing, busy ? 16 : 8)
         .frame(height: Self.hudHeight)
+        .motion(.control, value: recordingStart == nil)
     }
 
     private var rawActive: Bool { model.settings.photoFormat == .raw && camera.rawSupported }
@@ -472,7 +467,7 @@ struct CaptureScreen: View {
                 }
             }
         } label: {
-            QuickTag(HUDTag(settings.captureFolder, symbol: "folder", trailing: "chevron.down"))
+            Chip(settings.captureFolder, symbol: "folder", trailing: "chevron.down")
                 .frame(maxWidth: 120)
         }
         .disabled(busy)
@@ -497,7 +492,7 @@ struct CaptureScreen: View {
                 Toggle("Grid and level", isOn: $settings.showGrid)
                 ViewfinderAidsMenu(aids: aids, mode: .photo) { open(.retake) }
             } label: {
-                QuickTag(HUDTag(rawActive ? "RAW" : "JPEG", trailing: "chevron.down"))
+                Chip(rawActive ? "RAW" : "JPEG", trailing: "chevron.down").fixedSize()
             }
             .accessibilityLabel("Photo format, \(rawActive ? "RAW" : "JPEG")")
             TimerTag(timer: timer)
@@ -515,10 +510,11 @@ struct CaptureScreen: View {
                 ViewfinderAidsMenu(aids: aids, mode: .video) { open(.retake) }
             } label: {
                 HStack(spacing: 6) {
-                    QuickTag(HUDTag((camera.videoCodecLabel.isEmpty ? "VIDEO" : camera.videoCodecLabel.uppercased()) + " · \(settings.videoFrameRate)",
-                                    trailing: "chevron.down"))
-                    if camera.logActive { HUDTag("LOG") }
+                    Chip((camera.videoCodecLabel.isEmpty ? "VIDEO" : camera.videoCodecLabel.uppercased()) + " · \(settings.videoFrameRate)",
+                         trailing: "chevron.down")
+                    if camera.logActive { Chip("LOG") }
                 }
+                .fixedSize()
             }
             .accessibilityLabel("Video format, \(camera.videoCodecLabel.isEmpty ? "video" : camera.videoCodecLabel)")
             if camera.microphoneOff {
@@ -528,7 +524,7 @@ struct CaptureScreen: View {
                         if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                     }
                 } label: {
-                    QuickTag(HUDTag("NO SOUND", symbol: "mic.slash.fill", tone: .warning, trailing: "chevron.down"))
+                    Chip("NO SOUND", symbol: "mic.slash.fill", tone: .live, trailing: "chevron.down").fixedSize()
                 }
                 .accessibilityLabel("No sound. Microphone access is off, so video records without sound.")
             }
@@ -541,7 +537,7 @@ struct CaptureScreen: View {
                 Toggle("Pre-roll", isOn: $settings.preRoll)
                 Text("24-bit WAV, no processing")
             } label: {
-                QuickTag(HUDTag("WAV 24/48", trailing: "chevron.down"))
+                Chip("WAV 24/48", trailing: "chevron.down").fixedSize()
             }
             .accessibilityLabel("Recording format, WAV 24-bit")
             .accessibilityHint("Stereo, live transcript and pre-roll")
@@ -557,7 +553,7 @@ struct CaptureScreen: View {
                 Button {
                     withMotion(.panel) { showManual = true }
                 } label: {
-                    QuickTag(HUDTag(ManualPanel.summary(camera), symbol: "dial.medium", tone: .accent))
+                    Chip(ManualPanel.summary(camera), symbol: "dial.medium", tone: .selected)
                 }
                 .accessibilityLabel("Manual settings on")
                 .accessibilityValue(ManualPanel.summary(camera))
@@ -577,7 +573,7 @@ struct CaptureScreen: View {
             LocationTag(location: location, on: settings.recordLocation)
         }
         if model.identity == nil, model.identityError != nil {
-            HUDTag("NOT SIGNING", tone: .warning)
+            Chip("NOT SIGNING", tone: .live).fixedSize()
         }
     }
 
@@ -1042,84 +1038,24 @@ private struct LocationTag: View {
         // A fix goes stale after two minutes without a new one; look again every few seconds.
         TimelineView(.periodic(from: .now, by: 5)) { _ in
             let (tag, spoken) = state
-            QuickTag(tag).accessibilityLabel(spoken)
+            tag.fixedSize().accessibilityLabel(spoken)
         }
     }
 
-    private var state: (HUDTag, String) {
-        guard on else { return (HUDTag("NO GPS", tone: .dim, trailing: "chevron.down"), "Location off") }
+    private var state: (Chip, String) {
+        guard on else { return (Chip("NO GPS", tone: .quiet, trailing: "chevron.down"), "Location off") }
         guard location.allowed else {
-            return (HUDTag("GPS", symbol: "exclamationmark.triangle.fill", tone: .warning, trailing: "chevron.down"),
+            return (Chip("GPS", symbol: "exclamationmark.triangle.fill", tone: .live, trailing: "chevron.down"),
                     "Location not allowed. Captures are saved without it.")
         }
         guard let fix = location.current else {
-            return (HUDTag("GPS …", tone: .attention, trailing: "chevron.down"), "Finding location. Captures until then are saved without it.")
+            return (Chip("GPS …", tone: .attention, trailing: "chevron.down"), "Finding location. Captures until then are saved without it.")
         }
         let metres = Int(fix.horizontalAccuracy.rounded())
         if metres > 100 {
-            return (HUDTag("GPS ±\(metres)M", tone: .attention, trailing: "chevron.down"), "Location on, accurate to \(metres) metres")
+            return (Chip("GPS ±\(metres)M", tone: .attention, trailing: "chevron.down"), "Location on, accurate to \(metres) metres")
         }
-        return (HUDTag("GPS", tone: .plain, trailing: "chevron.down"), "Location on, accurate to \(metres) metres")
-    }
-}
-
-struct HUDTag: View {
-    enum Tone { case plain, dim, accent, attention, warning }
-    /// Every chip on the HUD shares this height, so the row aligns.
-    static let height: CGFloat = 24
-    let text: String
-    var symbol: String?
-    var tone: Tone = .plain
-    /// A trailing glyph, such as the chevron on a tag that opens a menu.
-    var trailing: String?
-
-    init(_ text: String, symbol: String? = nil, tone: Tone = .plain, trailing: String? = nil) {
-        self.text = text
-        self.symbol = symbol
-        self.tone = tone
-        self.trailing = trailing
-    }
-
-    var body: some View {
-        HStack(spacing: 4) {
-            if let symbol { Image(systemName: symbol).font(.system(size: 10, weight: .semibold)).accessibilityHidden(true) }
-            Text(text).font(.system(size: 11, weight: .semibold, design: .monospaced))
-            if let trailing { Image(systemName: trailing).font(.system(size: 8, weight: .bold)).opacity(0.7).accessibilityHidden(true) }
-        }
-        .lineLimit(1)
-        .padding(.horizontal, 9)
-        .frame(height: Self.height)
-        .foregroundStyle(foreground)
-        .modifier(Backing(tone: tone))
-        // The viewfinder keeps a fixed size; at large text sizes a long press shows the tag
-        // enlarged, as the system's Camera does.
-        .accessibilityShowsLargeContentViewer {
-            if let symbol { Image(systemName: symbol) }
-            Text(text)
-        }
-    }
-
-    private var foreground: Color {
-        switch tone {
-        case .plain: Theme.primary
-        case .dim: Theme.secondary
-        case .accent: Theme.onPale
-        case .attention, .warning: .black
-        }
-    }
-
-    /// Glass over the viewfinder; the pale of the eye for an active setting; state colours
-    /// only for states.
-    private struct Backing: ViewModifier {
-        let tone: Tone
-        func body(content: Content) -> some View {
-            switch tone {
-            case .plain, .dim: content.glass(Capsule())
-            case .accent: content.background(Theme.eye, in: Capsule())
-            case .attention: content.background(Theme.attention, in: Capsule())
-            case .warning: content.background(Theme.live, in: Capsule())
-            }
-        }
+        return (Chip("GPS", tone: .neutral, trailing: "chevron.down"), "Location on, accurate to \(metres) metres")
     }
 }
 
@@ -1145,17 +1081,14 @@ private struct CameraStalled: View {
     }
 }
 
-/// A HUD tag that is also a control: the full 44 pt row height is its touch area.
-private struct QuickTag: View {
-    let tag: HUDTag
-    init(_ tag: HUDTag) { self.tag = tag }
-    var body: some View {
-        tag.frame(minHeight: 44).contentShape(Rectangle()).accessibilityElement(children: .ignore)
-    }
-}
-
+/// The clock chip while recording: a red dot and the running time. In video, the sound level
+/// rides under the time as a thin line (green, amber near clipping, red at it); silent, it is
+/// not drawn at all.
 private struct RecordingClock: View {
     let since: Date
+    /// The camera, for its sound level in video; nil for none.
+    var camera: CameraController?
+
     var body: some View {
         TimelineView(.periodic(from: since, by: 1)) { context in
             HStack(spacing: 6) {
@@ -1164,12 +1097,33 @@ private struct RecordingClock: View {
             }
             .foregroundStyle(Theme.primary)
             .padding(.horizontal, 10)
-            .frame(height: HUDTag.height)
+            .frame(height: Chip.height)
+            .overlay(alignment: .bottom) {
+                if let camera { LevelLine(camera: camera).padding(.horizontal, 12).padding(.bottom, 3) }
+            }
             .glass(Capsule())
+            .frame(minHeight: 44)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Recording")
             .accessibilityValue(CaptureScreen.spoken(context.date.timeIntervalSince(since)))
         }
+    }
+}
+
+/// Reads the level itself: it changes every 80 ms while recording.
+private struct LevelLine: View {
+    let camera: CameraController
+    private var level: Float { camera.audioLevel }
+
+    var body: some View {
+        GeometryReader { proxy in
+            Capsule()
+                .fill(level > 0.92 ? Theme.live : level > 0.75 ? Theme.attention : Theme.intact)
+                .frame(width: proxy.size.width * CGFloat(min(max(level, 0), 1)), height: 2)
+                .opacity(level > 0.02 ? 1 : 0)
+        }
+        .frame(height: 2)
+        .accessibilityHidden(true)
     }
 }
 
@@ -1200,30 +1154,13 @@ private struct ExposureTag: View {
     var body: some View {
         if camera.isLocked || camera.exposureBias != 0 {
             Button(action: release) {
-                QuickTag(HUDTag(camera.isLocked ? "AE/AF LOCK" : String(format: "EV %+.1f", camera.exposureBias),
-                                tone: .accent, trailing: "xmark"))
+                Chip(camera.isLocked ? "AE/AF LOCK" : String(format: "EV %+.1f", camera.exposureBias),
+                     tone: .selected, trailing: "xmark")
+                    .fixedSize()
             }
             .accessibilityLabel(camera.isLocked ? "Focus and exposure locked" : "Exposure compensation")
             .accessibilityHint("Releases it")
         }
-    }
-}
-
-/// Reads the level itself: it changes every 80 ms while recording.
-private struct LevelBar: View {
-    let camera: CameraController
-    private var level: Float { camera.audioLevel }
-    var body: some View {
-        GeometryReader { proxy in
-            ZStack(alignment: .leading) {
-                Rectangle().fill(.white.opacity(0.18))
-                Rectangle().fill(level > 0.92 ? Theme.live : level > 0.75 ? Theme.attention : Theme.intact)
-                    .frame(width: proxy.size.width * CGFloat(level))
-            }
-        }
-        .frame(height: 6)
-        .clipShape(RoundedRectangle(cornerRadius: 1))
-        .accessibilityLabel("Audio level")
     }
 }
 
@@ -1246,7 +1183,7 @@ private struct FocusIndicator: View {
             // centred on the point tapped.
             .overlay(alignment: .leading) { exposureScale.offset(x: 72 + 6) }
             .overlay(alignment: .topLeading) {
-                if mark.locked { HUDTag("AE/AF LOCK", tone: .accent).fixedSize().offset(y: 78) }
+                if mark.locked { Chip("AE/AF LOCK", tone: .selected).face.fixedSize().offset(y: 78) }
             }
             .position(mark.point)
         .opacity(visible || mark.locked || bias != 0 ? 1 : 0.0)
