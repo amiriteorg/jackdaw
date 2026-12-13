@@ -430,14 +430,15 @@ struct CaptureScreen: View {
 
     // MARK: - HUD
 
-    /// One row of chips. Idle: the format, the timer, location, what is set by hand and
-    /// warnings, and settings at the end. Recording: the clock (with the level under it in
-    /// video), the timecode and the markers. Storage shows only when it is running low.
+    /// One row of chips, the same in every mode. Idle: the format, the timer, location, what is
+    /// set by hand and warnings, and settings at the end. Recording: the clock (with the level
+    /// under it in video), the timecode in video, and the markers. Storage shows only when it is
+    /// running low.
     private var hud: some View {
         HStack(spacing: 6) {
-            // The dictaphone's face carries its own large clock, waveform and markers, so
-            // the HUD doesn't repeat them.
-            if let start = recordingStart, mode != .audio {
+            // The recording clock is in the same place in every mode; the dictaphone's level is
+            // its waveform, so only video's clock carries a level line.
+            if let start = recordingStart {
                 RecordingClock(since: start, camera: mode == .video ? camera : nil)
                 if mode == .video, camera.recordingStarted != nil {
                     TimecodeTag(rate: model.settings.videoFrameRate)
@@ -447,7 +448,7 @@ struct CaptureScreen: View {
                         .fixedSize()
                         .accessibilityLabel(markers.count == 1 ? "1 marker" : "\(markers.count) markers")
                 }
-            } else if recordingStart == nil {
+            } else {
                 specTags
             }
             // A walkthrough step files captures in its own folder, in place of the folder tag.

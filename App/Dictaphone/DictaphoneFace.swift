@@ -1,12 +1,12 @@
 import JackdawKit
 import SwiftUI
 
-/// The dictaphone's face: the clock, the input under it and one quiet line. The clock holds
-/// one place and one size, idle or recording, so the number never jumps; idle it reads 00:00
-/// in Dim Steel over a flat line (a quiet level while pre-roll listens), and recording it is
-/// Frost over the scrolling waveform with the markers on it. Everything else waits one tap
-/// away: one line names the input and opens the markers to name them, and the live
-/// transcript, when on, is one line that opens.
+/// The dictaphone's face, in the room between the HUD and the capture screen's three tiers,
+/// like the photo and video picture. Its running clock is the HUD's recording chip, in the
+/// same place as video's, so the face is the input: the waveform, one row of quiet dots at rest
+/// (lifting with the level while pre-roll listens) that fills from the right as it records,
+/// with the markers on it. Under it one line names the input and opens the markers to name
+/// them, and the live transcript, when on, is one line that opens.
 struct DictaphoneFace: View {
     let recorder: AudioRecorder
     let markers: [TimeInterval]
@@ -22,27 +22,26 @@ struct DictaphoneFace: View {
     var body: some View {
         GeometryReader { proxy in
             face
-                // The clock's place: the same whatever opens under it.
-                .padding(.top, proxy.size.height * 0.14)
+                // The waveform's place: the same whatever opens under it.
+                .padding(.top, proxy.size.height * 0.24)
                 .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
         }
     }
 
     private var face: some View {
-        VStack(spacing: 20) {
-            clock
+        VStack(spacing: Theme.Space.l) {
             ZStack {
                 if recorder.isRecording {
                     LiveWaveform(recorder: recorder, markers: markers)
                         .transition(.opacity)
                 } else {
-                    // The microphone is off unless pre-roll listens: then a quiet level.
-                    QuietLevel(level: recorder.isPreRolling ? recorder.level : 0)
+                    // The microphone is off unless pre-roll listens: then the dots lift with it.
+                    RestingWaveform(capacity: recorder.history.capacity, level: recorder.isPreRolling ? recorder.level : 0)
                         .transition(.opacity)
                 }
             }
-            .frame(height: 88)
-            .padding(.horizontal, 24)
+            .frame(height: 120)
+            .padding(.horizontal, Theme.Space.xl)
             VStack(spacing: 6) {
                 details
                 if recorder.isRecording, let live = recorder.liveTranscriber {
@@ -71,20 +70,6 @@ struct DictaphoneFace: View {
             Button("Cancel", role: .cancel) { naming = nil }
         } message: {
             Text("The time is signed into the recording; the name is a note kept with it, not signed.")
-        }
-    }
-
-    @ViewBuilder private var clock: some View {
-        if let start = recorder.startedAt {
-            TimelineView(.periodic(from: start, by: 1)) { context in
-                Theme.clockText(CaptureScreen.clock(context.date.timeIntervalSince(start)), size: 64)
-                    .foregroundStyle(Theme.primary)
-                    .accessibilityLabel("Recorded")
-                    .accessibilityValue(CaptureScreen.spoken(context.date.timeIntervalSince(start)))
-            }
-        } else {
-            Theme.clockText("00:00", size: 64)
-                .foregroundStyle(Theme.tertiary)
         }
     }
 
@@ -196,23 +181,29 @@ struct DictaphoneFace: View {
     }
 }
 
-/// The idle input: the waveform's flat line, and while pre-roll listens, the level as a short
-/// line spreading from the middle. Nothing moves when the microphone is off.
-private struct QuietLevel: View {
+/// The waveform at rest: one row of quiet dots where the bars will be, the same pitch and
+/// width. While pre-roll listens the middle of the row lifts with the level; with the
+/// microphone off nothing moves.
+private struct RestingWaveform: View {
+    let capacity: Int
     let level: Float
 
     var body: some View {
-        GeometryReader { proxy in
-            ZStack {
-                Rectangle().fill(Theme.hairline).frame(height: 1)
-                Capsule()
-                    .fill(Theme.secondary)
-                    .frame(width: proxy.size.width * CGFloat(min(max(level, 0), 1)), height: 2)
-                    .opacity(level > 0.02 ? 1 : 0)
-                    .motion(.feedback, value: level)
+        Canvas { context, size in
+            let count = max(capacity, 1)
+            let bar = size.width / CGFloat(count)
+            let mid = size.height / 2
+            for i in 0..<count {
+                let u = (CGFloat(i) + 0.5) / CGFloat(count)
+                // Gathered in the middle, as a voice is.
+                let envelope = exp(-pow((u - 0.5) / 0.18, 2))
+                let h = max(LiveWaveform.rest, CGFloat(level) * size.height * 0.6 * envelope)
+                context.fill(Path(roundedRect: CGRect(x: CGFloat(i) * bar, y: mid - h / 2, width: max(1, bar * 0.6), height: h),
+                                  cornerRadius: 1),
+                             with: .color(level > 0.02 ? Theme.secondary : LiveWaveform.restColour))
             }
-            .frame(width: proxy.size.width, height: proxy.size.height)
         }
+        .motion(.feedback, value: level)
         .accessibilityHidden(true)
     }
 }
@@ -229,6 +220,9 @@ struct LiveWaveform: View {
     static func color(for level: Float) -> Color {
         level > 0.92 ? Theme.live : level > 0.75 ? Theme.attention : Theme.primary
     }
+    /// A bar's height at silence, and the colour of the bars not yet recorded: a row of dots.
+    static let rest: CGFloat = 2
+    static let restColour = Theme.tertiary.opacity(0.45)
 
     var body: some View {
         let frame = reduceMotion ? (stepped ?? (recorder.history, recorder.currentTime)) : (recorder.history, recorder.currentTime)
@@ -236,10 +230,15 @@ struct LiveWaveform: View {
             let history = frame.0
             let bar = size.width / CGFloat(history.capacity)
             let mid = size.height / 2
-            context.fill(Path(CGRect(x: 0, y: mid - 0.5, width: size.width, height: 1)), with: .color(Theme.hairline))
             let offset = history.capacity - history.levels.count
+            // Not recorded yet: the resting dots, so the row is whole from the start.
+            for i in 0..<max(offset, 0) {
+                context.fill(Path(roundedRect: CGRect(x: CGFloat(i) * bar, y: mid - Self.rest / 2, width: max(1, bar * 0.6), height: Self.rest),
+                                  cornerRadius: 1),
+                             with: .color(Self.restColour))
+            }
             for (i, level) in history.levels.enumerated() {
-                let h = max(1.5, CGFloat(level) * size.height)
+                let h = max(Self.rest, CGFloat(level) * size.height)
                 let x = CGFloat(offset + i) * bar
                 context.fill(Path(roundedRect: CGRect(x: x, y: mid - h / 2, width: max(1, bar * 0.6), height: h), cornerRadius: 1),
                              with: .color(Self.color(for: level)))
