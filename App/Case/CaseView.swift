@@ -133,9 +133,10 @@ private struct CaseGraph: View {
             VStack(spacing: 12) {
                 GeometryReader { geo in
                     let size = geo.size
+                    let positions = layout  // the nested function below isn't on the main actor
                     Canvas { context, _ in
                         func point(_ node: String) -> CGPoint? {
-                            layout[node].map { CGPoint(x: $0.x * size.width, y: $0.y * size.height) }
+                            positions[node].map { CGPoint(x: $0.x * size.width, y: $0.y * size.height) }
                         }
                         for (a, b) in graph.edges {
                             guard let p = point(a), let q = point(b) else { continue }

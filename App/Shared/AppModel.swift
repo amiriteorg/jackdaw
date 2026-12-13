@@ -264,7 +264,7 @@ final class AppModel {
     /// Renders `item` with `regions` covered in `style` and signs the result as a new item.
     func makeCoveredCopy(of item: EvidenceItem, regions: [CGRect], style: CoverRenderer.Style = .black) async throws -> EvidenceItem {
         if identity == nil { await loadIdentity() }
-        guard let identity else { throw SigningKeyUnavailable(reason: identityError) }
+        guard identity != nil else { throw SigningKeyUnavailable(reason: identityError) }
         let source = mediaURL(for: item)
         let rendered = Self.copyURL(extension: "jpg")
         let count = regions.count

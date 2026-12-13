@@ -145,7 +145,7 @@ public struct EvidenceBundleExporter: Sendable {
         try write(Data(csv.utf8), to: bundle, name: "proof.csv", sums: &sums, prefix: nil)
         if let proofReport { try write(proofReport, to: bundle, name: "proof-report.pdf", sums: &sums, prefix: nil) }
         var keys: [String] = []
-        for chain in chains { if let key = chain.first.flatMap { Self.keyFingerprint(ofCertificate: $0) }, !keys.contains(key) { keys.append(key) } }
+        for chain in chains { if let key = chain.first.flatMap({ Self.keyFingerprint(ofCertificate: $0) }), !keys.contains(key) { keys.append(key) } }
         try write(Data(Self.readme(keyFingerprints: keys).utf8), to: bundle, name: "README.txt", sums: &sums, prefix: nil)
 
         let lines = sums.sorted { $0.1 < $1.1 }.map { "\($0.0)  \($0.1)" }.joined(separator: "\n") + "\n"
